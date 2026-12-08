@@ -95,12 +95,14 @@ export async function resolveTargets(
   // be a second source of truth for the same thing.
   //
   // A channel without built-ins wakes none: the names come from the installed
-  // channel, and a name it does not declare is never looked up.
+  // channel, and a name it does not declare is never looked up. Each name is
+  // both a registry row's name and its tenant id, which is what dispatch checks,
+  // so a row that differs is not woken here only to be refused there.
   for (const name of channel().builtins?.names ?? []) {
     const wakes = name === ADMIN_AGENT_NAME ? isAdmin : isDm;
     if (!wakes) continue;
     const builtin = await getAgent(name);
-    if (builtin?.enabled) add(builtin);
+    if (builtin?.enabled && builtin.tenantId === name) add(builtin);
   }
 
   return [...byName.values()];

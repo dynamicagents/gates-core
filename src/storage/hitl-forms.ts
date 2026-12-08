@@ -64,7 +64,10 @@ export async function getHitlForm(
   return rows[0] ?? null;
 }
 
-/** Record the ts of the posted Block Kit prompt, so it can be updated later. */
+/**
+ * Record the id of the posted prompt, so it can be updated later, or `""` when
+ * the channel was asked and posted nothing to change.
+ */
 export async function setHitlFormMessageTs(
   requestId: string,
   slackMessageTs: string
@@ -86,13 +89,11 @@ export async function saveHitlDraft(
   userId: string,
   draft: schema.HitlDraft
 ): Promise<boolean> {
-  // A Slack user id is alphanumeric; anything else has no place in a JSON path.
-  if (!/^[A-Z0-9]+$/i.test(userId)) return false;
   const db = getDb();
   const rows = await db
     .update(schema.hitlForms)
     .set({
-      draftsJson: sql`json_set(coalesce(${schema.hitlForms.draftsJson}, '{}'), ${`$."${userId}"`}, json(${JSON.stringify(draft)}))`
+      draftsJson: sql`json_set(coalesce(${schema.hitlForms.draftsJson}, '{}'), ${`$."${draftKey(userId)}"`}, json(${JSON.stringify(draft)}))`
     })
     .where(
       and(
@@ -110,7 +111,21 @@ export function hitlDraftOf(
   userId: string
 ): schema.HitlDraft | undefined {
   const drafts = row.draftsJson;
-  return drafts && Object.hasOwn(drafts, userId) ? drafts[userId] : undefined;
+  const key = draftKey(userId);
+  return drafts && Object.hasOwn(drafts, key) ? drafts[key] : undefined;
+}
+
+/**
+ * The key a person's draft is kept under. A channel's user id has any shape,
+ * and the key is spliced into a JSON path, where a `"` would end it. So every
+ * character but a letter or a digit is written as `%` and four hex digits, one
+ * id to one key; an id of letters and digits, as Slack's are, is its own key.
+ */
+function draftKey(userId: string): string {
+  return userId.replace(
+    /[^A-Za-z0-9]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
 }
 
 /** The answers a person supplied in Slack, one per question id. */

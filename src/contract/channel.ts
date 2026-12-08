@@ -114,11 +114,15 @@ export interface TaskLedgerChange {
  */
 export interface ChannelBuiltins<Env extends GateEnv = GateEnv> {
   /**
-   * Agent names the registry reserves for the built-ins. The name `admin` is
-   * reserved by core itself: a built-in so named is dispatched and woken only in
-   * the admin channel, and that is the only built-in core guards that way. A
-   * built-in holding admin powers under any other name gets no such check and
-   * wakes in direct conversations, so it must be called `admin`.
+   * The built-ins, each named once for two things that must be equal: the name
+   * of its row in the agent registry, which routing wakes it by, and that row's
+   * tenant id, which dispatch maps to an identity through `identityFor`. A row
+   * whose tenant id differs from its name is never woken as a built-in. The
+   * name `admin` is reserved by core itself: a built-in so named is dispatched
+   * and woken only in the admin channel, and that is the only built-in core
+   * guards that way. A built-in holding admin powers under any other name gets
+   * no such check and wakes in direct conversations, so it must be called
+   * `admin`.
    */
   names: readonly string[];
   /**

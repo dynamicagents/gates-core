@@ -274,6 +274,8 @@ export const hitlForms = sqliteTable(
     // ts of the posted prompt — used to chat.update it to an answered / expired /
     // canceled state (a Slack response_url expires after ~30 min, and a 7-day TTL
     // far outlives that, so we always update by ts, never response_url).
+    // Null until the channel was asked; `""` once it was asked and posted
+    // nothing it could change later, so a redelivery does not ask it again.
     slackMessageTs: text("slack_message_ts"),
     // The form as received, sanitized: what every rendering is built from, and
     // what an answer's question and option ids are read back against.
@@ -291,8 +293,9 @@ export const hitlForms = sqliteTable(
     answersJson: text("answers_json", { mode: "json" }).$type<
       Record<string, HitlAnswer>
     >(),
-    // A form paged across modals: what each person has entered so far, by Slack
-    // user id, kept between its pages until they send it.
+    // A form paged across modals: what each person has entered so far, keyed by
+    // the channel's user id (escaped: see `draftKey` in hitl-forms), kept
+    // between its pages until they send it.
     draftsJson: text("drafts_json", { mode: "json" }).$type<
       Record<string, HitlDraft>
     >(),

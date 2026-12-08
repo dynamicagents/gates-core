@@ -153,6 +153,35 @@ describe("deliverTask: HITL input-required branch", () => {
     expect(asked()).toHaveLength(1);
   });
 
+  it("does not ask twice on a redelivery when the channel posted nothing to change", async () => {
+    // A channel that shows the question somewhere it cannot later edit.
+    let asks = 0;
+    channel.askHuman = async () => {
+      asks++;
+      return { promptId: null };
+    };
+    await deliver(hitlTask("req-noid"));
+    await deliver(hitlTask("req-noid")); // same requestId redelivered
+
+    expect(asks).toBe(1);
+    expect((await getHitlForm("req-noid"))?.status).toBe("awaiting");
+  });
+
+  it("closes a prompt with no id whose task ended while it was being shown", async () => {
+    // The final status closed the task's prompts before this form existed,
+    // and the task completes mid-ask, so only this delivery can close it.
+    channel.askHuman = async () => {
+      await completeAgentTask("tok-del");
+      return { promptId: null };
+    };
+
+    await deliver(hitlTask("req-noid-raced"));
+
+    // Nothing to update, but the form no longer waits for its TTL.
+    expect((await getHitlForm("req-noid-raced"))?.status).toBe("canceled");
+    expect(updated()).toHaveLength(0);
+  });
+
   it("does not ask when the task completed concurrently", async () => {
     // A stale snapshot: the delivery boundary reads `row` (still pending) before
     // dispatching, then a terminal callback or a stop completes the task before

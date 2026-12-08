@@ -86,6 +86,15 @@ describe("resolveTargets — built-in context routing", () => {
     expect(names(t)).toEqual(["onboarding"]);
   });
 
+  it("wakes no built-in whose row's tenant differs from its name", async () => {
+    // Dispatch maps a built-in by its tenant, so a row woken by a name its
+    // tenant does not match would only be refused there.
+    await env.DB.prepare(
+      "UPDATE agents SET tenant_id = 'other' WHERE name = 'onboarding'"
+    ).run();
+    expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
+  });
+
   it("wakes no built-in for a channel that declares none", async () => {
     // The seeded rows are still there; a channel without built-ins never
     // names them, so neither the admin channel nor a DM reaches one.

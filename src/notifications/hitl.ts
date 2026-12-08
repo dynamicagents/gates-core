@@ -95,13 +95,14 @@ export async function deliverHitlRequest(
 
   if (!created) {
     // A duplicate, unless a prior attempt created the row but crashed before it
-    // could post (no prompt id recorded). Recover that one case; otherwise it is
-    // a true redelivery of an already-shown prompt.
+    // asked the channel (nothing recorded, not even the empty id of a prompt
+    // with none). Recover that one case; otherwise it is a true redelivery of an
+    // already-shown prompt.
     const existing = await getHitlForm(req.requestId);
     if (
       !existing ||
       existing.status !== "awaiting" ||
-      existing.slackMessageTs
+      existing.slackMessageTs !== null
     ) {
       return;
     }
@@ -133,10 +134,12 @@ export async function deliverHitlRequest(
       startedBy: row.startedBy
     }
   );
-  if (!promptId) return;
-  await setHitlFormMessageTs(req.requestId, promptId);
+  // Recorded even when the channel posted nothing to change: the empty id is
+  // what tells a redelivery the channel was already asked.
+  await setHitlFormMessageTs(req.requestId, promptId ?? "");
   // A task that ended while this posted closed its prompts before this one had
-  // a message to update, so it is closed here instead, controls and all.
+  // a message to update, so it is closed here instead, controls and all (a
+  // prompt with no id has none to update, and its form is closed all the same).
   const posted = await getHitlForm(req.requestId);
   const task = await getAgentTaskByToken(token);
   if (

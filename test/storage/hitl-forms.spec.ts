@@ -323,14 +323,40 @@ describe("hitl-forms model", () => {
     expect(hitlDraftOf(row, "U1")).toEqual({ ...one, page: 2 });
     expect(hitlDraftOf(row, "U2")).toEqual(two);
     expect(hitlDraftOf(row, "U3")).toBeUndefined();
-    // Not a key a Slack user id could be.
-    expect(await saveHitlDraft("req-d", 'U1"]', one)).toBe(false);
 
     await claimHitlAnswer("req-d", {
       answeredBy: "U2",
       answers: { q1: { text: "neither" } }
     });
     expect(await saveHitlDraft("req-d", "U1", one)).toBe(false);
+  });
+
+  it("keeps a draft for any channel's user id, each apart from the others", async () => {
+    // The contract puts no shape on a user id, so whatever a channel uses,
+    // including what would end or step through a JSON path, keeps its own draft.
+    const ids = [
+      "U1",
+      "@alice:server",
+      "user-123",
+      "a.b",
+      'x"y',
+      "a\\b",
+      "$[0]",
+      "%0040",
+      "@"
+    ];
+    await createHitlForm(input("req-ids"));
+    for (const [page, id] of ids.entries()) {
+      expect(await saveHitlDraft("req-ids", id, { page, answers: {} })).toBe(
+        true
+      );
+    }
+    const row = (await getHitlForm("req-ids"))!;
+    for (const [page, id] of ids.entries()) {
+      expect(hitlDraftOf(row, id)).toEqual({ page, answers: {} });
+    }
+    // A Slack id is stored under itself, so drafts kept before this read back.
+    expect(row.draftsJson).toHaveProperty("U1");
   });
 
   it("sweeps only resolved rows older than the cutoff", async () => {

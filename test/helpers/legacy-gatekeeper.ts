@@ -9,11 +9,12 @@ import { recordVerifiedOrigin } from "../../src/storage/configs.js";
 import { installTestChannel } from "../../src/testing/index.js";
 
 /**
- * The names `test/wire-literals.spec.ts` was written against in the Slack
- * gatekeeper, mapped onto core, so that spec runs here with only its import
- * paths changed. Its expected values are the wire, and the wire must not move
- * when the code does; this module is what lets the spec prove that without a
- * single edit to its body. Nothing else should import it.
+ * The Slack gatekeeper's names for the paths that put values on the wire,
+ * mapped onto core, for `test/wire-literals.spec.ts`. That spec is new with
+ * core, but its expected values are the ones the Slack gatekeeper sent before
+ * the split, byte for byte: the wire must not move when the code does. Writing
+ * the spec in the old names keeps it readable against what it pins. Nothing
+ * else should import it.
  *
  * Every mapping is one-to-one: the Slack thread ts is the conversation's
  * `threadKey`, the message ts its `messageId`, the Slack user id the caller's
