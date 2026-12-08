@@ -1,0 +1,142 @@
+{
+  "name": "@dynamicagents/gates-core",
+  "version": "0.1.0",
+  "description": "Channel-agnostic core of a Dynamic Agents gatekeeper on Cloudflare Workers: agent auth, the A2A crossing, dispatch, push notifications, human-in-the-loop, and routing, behind one ChannelAdapter contract.",
+  "keywords": [
+    "a2a",
+    "agent2agent",
+    "ai-agents",
+    "cloudflare-workers",
+    "gatekeeper",
+    "zero-trust",
+    "human-in-the-loop"
+  ],
+  "license": "Apache-2.0",
+  "author": "Dynamic Agents",
+  "homepage": "https://github.com/dynamicagents/gates-core#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dynamicagents/gates-core.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dynamicagents/gates-core/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "fixtures",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker/index.d.ts",
+      "import": "./dist/worker/index.js"
+    },
+    "./auth": {
+      "types": "./dist/auth/index.d.ts",
+      "import": "./dist/auth/index.js"
+    },
+    "./a2a": {
+      "types": "./dist/a2a/index.d.ts",
+      "import": "./dist/a2a/index.js"
+    },
+    "./dispatch": {
+      "types": "./dist/dispatch/index.d.ts",
+      "import": "./dist/dispatch/index.js"
+    },
+    "./notifications": {
+      "types": "./dist/notifications/index.d.ts",
+      "import": "./dist/notifications/index.js"
+    },
+    "./hitl": {
+      "types": "./dist/hitl/index.d.ts",
+      "import": "./dist/hitl/index.js"
+    },
+    "./storage": {
+      "types": "./dist/storage/index.d.ts",
+      "import": "./dist/storage/index.js"
+    },
+    "./routing": {
+      "types": "./dist/routing/index.d.ts",
+      "import": "./dist/routing/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
+    "./testing/schema.sql": "./fixtures/schema.sql",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "types": "wrangler types --include-env=false",
+    "types:check": "wrangler types --include-env=false --check && devkit-verify-runtime-types",
+    "format": "prettier --write .",
+    "lint": "eslint .",
+    "check": "npm run verify:peer-ranges && npm run verify:references && npm run types:check && prettier --check . && eslint . && tsc && npm run build && npm run verify:exports",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verify:exports": "devkit-verify-exports",
+    "verify:peer-ranges": "devkit-verify-peer-ranges",
+    "verify:references": "devkit-verify-references",
+    "prepack": "npm run build && npm run verify:exports",
+    "prepublishOnly": "npm run check && npm test",
+    "prepare": "husky || true && npm run build"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "^1.3.0",
+    "@dynamicagents/g2a-protocol": "^0.7.0",
+    "drizzle-orm": "^0.45.4",
+    "jose": "^6.2.19",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@cloudflare/vitest-plugin": ">=1",
+    "vitest": ">=4 <5"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/vitest-plugin": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.2",
+    "@dynamicagents/devkit": "^0.1.0",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "husky": "^9.1.7",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.170.0"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.0"
+    }
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false,
+    "sharp": false,
+    "workerd": false,
+    "core-js-pure": false,
+    "@mongodb-js/zstd": false
+  }
+}

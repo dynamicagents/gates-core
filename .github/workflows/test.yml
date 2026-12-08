@@ -1,0 +1,53 @@
+name: Test
+
+# A PR runs the suite before it merges, and Release keys off the run Test
+# completes on `main`. Why a merge to `main` ships nothing until it carries a
+# bump is one fact with one home: AGENTS.md, under the publishing constraints.
+on:
+  push:
+    branches:
+      - main
+  # Every pull request, not only those into `main`. A stacked PR, one branch
+  # based on another that is still open, targets its parent, and a
+  # `branches: [main]` filter silently reports "no checks" on it. Worse, the
+  # retarget GitHub performs when the parent merges fires `edited`, which is not
+  # in the default event list, so the tests would never run at all and the
+  # branch could reach `main` unverified.
+  pull_request:
+
+# Superseded PR runs are cancelled; main is not, because Release keys off the
+# run that Test completes there.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          # One source of truth with local dev, and with the floor `engines` names.
+          node-version-file: .nvmrc
+
+      - run: npm ci
+
+      # `npm test` alone would pass on code that neither typechecks nor formats:
+      # vitest transpiles specs without checking them, and the type-aware
+      # `no-deprecated` rule only runs here. `check` also builds, which the
+      # export gate below reads.
+      - run: npm run check
+
+      # Inside real workerd, with no credentials and no network.
+      - run: npm test
+
+      # The defects that only fail at a consumer: a subpath resolving to a file
+      # that never emitted, a relative import missing its `.js`, a runtime
+      # subpath able to reach `node:*` or `cloudflare:test`. `prepack` runs this
+      # too, but by then the mistake is already on its way to npm.
+      - run: npm run verify:exports
