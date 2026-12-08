@@ -1,0 +1,78 @@
+import tseslint from "typescript-eslint";
+
+const LINTED_FILES = ["src/**/*.ts", "test/**/*.ts"];
+
+/**
+ * The boundary. Core calls the channel adapter; it never imports a channel, the
+ * agent runtime, or the plugin package. A channel type reaching core would make
+ * every future channel carry Slack's shape, and `@dynamicagents/core` here would
+ * tie the gate to the agent runtime's release train.
+ */
+const BOUNDARY_MESSAGE =
+  "gates-core is channel-agnostic: reach a channel through the ChannelAdapter " +
+  "contract (src/contract/channel.ts), never by importing it.";
+
+export default tseslint.config(
+  {
+    extends: [...tseslint.configs.recommended],
+    files: LINTED_FILES,
+    rules: {
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_"
+        }
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "chat", message: BOUNDARY_MESSAGE },
+            { name: "slackify-markdown", message: BOUNDARY_MESSAGE },
+            { name: "@dynamicagents/core", message: BOUNDARY_MESSAGE },
+            { name: "@dynamicagents/gates-plugins", message: BOUNDARY_MESSAGE }
+          ],
+          patterns: [
+            {
+              group: [
+                "@chat-adapter/*",
+                "chat/*",
+                "slackify-markdown/*",
+                "@dynamicagents/core/*",
+                "@dynamicagents/gates-plugins/*"
+              ],
+              message: BOUNDARY_MESSAGE
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    // Type-aware pass: enables @deprecated detection without switching the
+    // whole config to recommendedTypeChecked and its stricter rule set.
+    files: LINTED_FILES,
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname
+      }
+    },
+    rules: {
+      "@typescript-eslint/no-deprecated": "error"
+    }
+  },
+  {
+    ignores: [
+      "dist/",
+      "node_modules/",
+      ".wrangler/",
+      "worker-configuration.d.ts"
+    ]
+  }
+);

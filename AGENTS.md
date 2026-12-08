@@ -1,0 +1,206 @@
+# AGENTS.md: working in `@dynamicagents/gates-core`
+
+The channel-agnostic core of a Dynamic Agents gatekeeper. It is consumed by
+`@dynamicagents/gates-plugins`, whose subpaths are channels, and deployed by
+`slack-gate` (Looping AI's gatekeeper), which installs a channel and hosts the built-in agents.
+[`README.md`](README.md) covers what the package is, how a gate is installed and
+what each subpath holds. This file holds the rules for changing it.
+
+Because this is a published npm package, most mistakes here fail at a
+consumer's build or, worse, in a deployed gatekeeper. The rules below exist for
+that reason.
+
+**Read this with the workspace's `AGENTS.md`.** The rules that span the gate
+repositories live one level up, in `dev-gates`: where a change goes, the
+release order, and how a pull request is handled. A session started inside this
+repository may never be shown it, because each repository is its own root.
+
+---
+
+## The channel contract
+
+**Core never imports a channel.** It reaches one only through `ChannelAdapter`
+([`src/contract/channel.ts`](src/contract/channel.ts)), which the deploying
+gatekeeper installs with `createGate`. The interface lives here because core is
+the caller, the same way `AgentPlugin` lives in `@dynamicagents/core`. The
+`no-restricted-imports` rule in [`eslint.config.js`](eslint.config.js) holds the
+boundary: no Slack SDK, no `slackify-markdown`, no `@dynamicagents/core` and no
+`@dynamicagents/gates-plugins`. A channel type reaching core would make every
+later channel carry that channel's shape, and the agent runtime here would tie
+the gate to the agent side's release train.
+
+**A change to `ChannelAdapter` bumps `CHANNEL_CONTRACT_VERSION` and the minor.**
+That covers the interface and every type it names (`ChannelBuiltins`,
+`AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs).
+
+- `createGate` asserts the version, so a channel built against another contract
+  fails at startup with a sentence naming both, instead of a missing method at
+  the first message.
+- On 0.x a minor is a hard break. gates-plugins declares this package as a peer
+  inside one minor, so nobody picks up a new contract by accident: someone has
+  to widen the range and notice why.
+- gates-plugins pins the version it targets as a literal in its own spec, so a
+  bump here fails there until the channel is updated.
+
+**The contract is tested without a real channel.** `testChannel` from
+`./testing` is an in-memory adapter, and
+[`test/conformance.spec.ts`](test/conformance.spec.ts) drives dispatch, push,
+delivery, the human-in-the-loop round trip, timeout, cancel and the built-in
+paths through it. If a case there needs a channel's own type, the contract is
+wrong.
+
+---
+
+## Invariants
+
+### Trust anchors stay in core
+
+The adapter answers questions about its channel. It never decides who may do
+what, so each of these stays here even where the adapter supplies an input:
+
+- **The admin-channel check.** `isAdminChannel`
+  ([`src/storage/configs.ts`](src/storage/configs.ts)) is applied by routing
+  ([`src/routing/resolve.ts`](src/routing/resolve.ts)) and again by dispatch
+  before it asks the adapter for the admin's identity. A continuation or a
+  cancel aimed at the admin from another channel is refused here, whatever the
+  adapter would return.
+- **`isBuiltin` before any built-in identity.** Dispatch
+  ([`src/dispatch/dispatch.ts`](src/dispatch/dispatch.ts)) decides a row is a
+  built-in from its `kind` alone, before it consults `channel().builtins`. A
+  remote row whose tenant names a built-in therefore goes over the network as a
+  remote agent and never reaches the built-in's tools. The conformance spec has
+  the case.
+- **The verified-origin write of `public_url`.** The gatekeeper's public origin
+  is the issuer of every token core mints, and the only writer is
+  `recordVerifiedOrigin` (`src/storage/configs.ts`). A channel calls it only
+  from a request it has already authenticated, and it refuses anything but a
+  bare http(s) origin.
+- **Sanitising before storage.** Every string an agent wrote passes through
+  `sanitizeAgentReply` ([`src/a2a/client.ts`](src/a2a/client.ts)), the
+  channel's `sanitize` followed by core's length cap, before any emptiness
+  check and before it is stored, so what is stored is what is shown. Display
+  names pass through the channel's `sanitizeName` on every write. A channel's
+  `sanitize` must not cap length itself, or the cap applies twice.
+
+### Workflow step names and shapes are frozen
+
+A Workflow instance in flight across a deploy resumes on the new code and
+replays its completed steps from their cached outputs. So a step's name, its
+return shape and the Workflow's params do not change: renaming a step or
+reshaping its output breaks every instance in flight at that deploy.
+
+That reaches past core's own `MaintenanceWorkflow`
+([`src/worker/maintenance.ts`](src/worker/maintenance.ts)). A channel's
+Workflows cache values core returns as step outputs, such as routing's
+`ResolvedTarget` and the task rows storage reads, so those shapes are frozen
+too. slack-gate's `test/workflow-replay.spec.ts` feeds old-shape cached
+outputs to the current code.
+
+### Wire literals are pinned
+
+The values core puts on the wire are state on the other side of it: a remote
+agent keys its dedupe on the `messageId`, its memory on the `contextId`, and
+echoes the push `token` back. [`test/wire-literals.spec.ts`](test/wire-literals.spec.ts)
+writes each one out as a literal, through the exported paths that send it, and
+[`test/auth/wire-contract.spec.ts`](test/auth/wire-contract.spec.ts) pins the
+token both sides verify. Update them by hand, and only as part of a deliberate
+wire change: a change there re-keys every remote agent. The names both sides
+spell identically belong to `@dynamicagents/g2a-protocol`, not here.
+
+### The database does not move
+
+Core ships schema ([`src/storage/schema.ts`](src/storage/schema.ts)), never
+migrations: the deploying gatekeeper owns its D1 and its migration history.
+Renaming a table, a column or a drizzle property is a migration in every
+deploying gatekeeper. `fixtures/schema.sql`, published as
+`./testing/schema.sql`, is generated by slack-gate's
+`scripts/export-core-schema.mjs` from its migrations and diffed by its
+`test/db/core-schema-fixture.spec.ts`. Regenerate it there rather than editing
+it here.
+
+---
+
+## Never name a consumer's `Env`
+
+Core reads its bindings through `GateEnv`
+([`src/contract/env.ts`](src/contract/env.ts)), declared structurally, and the
+deploying gatekeeper's generated `Env` satisfies it. The ambient `Env` here is
+generated empty (`wrangler types --include-env=false`), and
+[`src/worker/env.ts`](src/worker/env.ts) is the one place the isolate's `env`
+is narrowed. Specs read bindings through `test/helpers/env.ts` rather than
+widening the ambient type, which would let a stray `env.DB` in `src/`
+typecheck. A channel's credentials and the built-ins' signing key are the
+adapter's to read from the `env` core passes it, so `GateEnv` never grows them.
+
+---
+
+## Publishing constraints
+
+**Development lands on `main`, and a release is a PR that bumps the version.**
+A merge without a bump ships nothing. A version bump reaching `main` is what
+ships it: on the first green Test run for a commit carrying that version,
+[`.github/workflows/release.yml`](.github/workflows/release.yml) calls the
+train's release protocol, dev-agents' `.github/workflows/npm-release.yml`,
+which publishes over OIDC and only then cuts the tag.
+
+`prepare` builds, which is what lets a consumer depend on this package by git
+ref while a change is unreleased; `husky || true` because husky exits non-zero
+outside a git checkout. The order the gate packages release in is the
+workspace's `AGENTS.md`.
+
+---
+
+## Working here
+
+```bash
+npm run check   # peer ranges, comment paths, types:check, prettier, eslint, tsc, build, verify:exports
+npm test        # vitest, inside real workerd
+npm run types   # regenerate worker-configuration.d.ts, then commit it
+```
+
+Run `check`, not only `test`: vitest transpiles specs without typechecking
+them. `check` ends with `verify:exports`, which fails a subpath whose built
+graph reaches a file that never emitted or a package this one does not
+declare. `./testing` is exempt from the runtime-realm rule in
+[`devkit.config.mjs`](devkit.config.mjs) because it is the spec harness, and no
+runtime subpath may import it.
+
+Specs live in `test/`, in a tree that mirrors `src/`, and run inside workerd.
+`wrangler.jsonc` and `test/worker.ts` exist only to give the pool its bindings.
+[`test/setup.ts`](test/setup.ts) clears the JWKS cache and uninstalls the gate
+before every case. A spec that touches storage calls `useStorageReset()` itself,
+which replays the schema fixture.
+
+Order the exported functions of a storage model (`src/storage/`) in CRUD
+sequence: create, read, update, delete. An upsert counts as a create. Helpers
+that delegate to a CRUD function follow their own grouping, after the CRUD
+operations.
+
+A path a comment names is checked by `npm run verify:references`, from the
+`@dynamicagents/devkit` devDependency. A path into another repository is not
+checkable from this checkout, so name that module in prose instead.
+
+---
+
+## Next candidates, not done here
+
+Each is a design of its own, recorded so it is not rediscovered:
+
+- **Task deadlines into core.** Each agent's processing deadline is enforced
+  today by the Slack channel's `ReactionWorkflow`, so a second channel would
+  have to rebuild it. A core-owned deadline would leave the channel only the
+  reaction it shows.
+- **Human-in-the-loop forms scoped by `(token, requestId)`.** A form is keyed by
+  the agent-chosen `requestId` alone, and an answer is not checked against the
+  channel the prompt was shown in. Scoping the form to its task's token, and
+  checking the answering channel, closes both.
+- **local-gatekeeper on gates-core.** Core runs only inside a Worker. Running
+  it on Node needs `waitUntil` injected rather than taken from the runtime, and
+  a Node answer for the SSRF policy outbound agent endpoints are checked
+  against ([`src/a2a/endpoint.ts`](src/a2a/endpoint.ts)).
+- **Per-user authorization.** An agent learns who started a turn only from the
+  turn wrapper core writes into the message text
+  ([`src/dispatch/turn.ts`](src/dispatch/turn.ts)), not from a signed claim, so
+  it has nothing to authorize a person against. A signed user claim on the
+  gatekeeper token is a later design, and a wire change through
+  `@dynamicagents/g2a-protocol` when it comes.

@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    // No `declarationMap` or `sourceMap`: a map's `sources` point at `src/`,
+    // which is not published, so every consumer's test run would warn about a
+    // missing source per module it loads. The emitted `.d.ts` carries the full
+    // types and every doc comment.
+    "outDir": "./dist",
+    "rootDir": "./src"
+  },
+  // Specs live next to the code they test, so they must be excluded explicitly
+  // or `dist/` ships them, and with them `vitest` and `cloudflare:test` imports
+  // in a consumer's runtime graph. `test/` holds the pool's host Worker only.
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts", "test/**/*.ts"]
+}
