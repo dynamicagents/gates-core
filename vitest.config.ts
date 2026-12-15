@@ -14,7 +14,7 @@ const schemaSql = readFileSync(
 
 // A test-only Ed25519 key, so core can mint and publish without a secret. Its
 // private half is public here on purpose: it signs nothing outside the specs.
-const TEST_GATEKEEPER_JWT_PRIVATE_KEY = JSON.stringify({
+const TEST_GATE_JWT_PRIVATE_KEY = JSON.stringify({
   crv: "Ed25519",
   d: "1xgbYpMkLQ7HSsmNt-fKKJq2UFstxDxuzpZ_30tl7bs",
   x: "HozhHMwqLW4u9YAyv3UBLj3tcQrLi9lUA335i3xdFE8",
@@ -42,7 +42,7 @@ export default defineConfig({
       miniflare: {
         bindings: {
           TEST_SCHEMA_SQL: schemaSql,
-          GATEKEEPER_JWT_PRIVATE_KEY: TEST_GATEKEEPER_JWT_PRIVATE_KEY
+          GATE_JWT_PRIVATE_KEY: TEST_GATE_JWT_PRIVATE_KEY
         }
       }
     })

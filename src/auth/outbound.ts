@@ -19,10 +19,7 @@ import { gateEnv } from "../worker/env.js";
  * tamper-proof claims — so endpoint sharing never aliases two logical agents.
  *
  * Algorithm is **EdDSA (Ed25519)**. The private key is a JWK stored in the
- * `GATEKEEPER_JWT_PRIVATE_KEY` secret; its `kid` identifies the key for rotation.
- * That secret keeps its older spelling on purpose: Cloudflare secrets are
- * write-only, so renaming the binding would mean minting a new key and rotating
- * the gate's signing identity (see `GateEnv`).
+ * `GATE_JWT_PRIVATE_KEY` secret; its `kid` identifies the key for rotation.
  */
 
 /**
@@ -96,33 +93,31 @@ type GatePrivateJwk = JWK & {
  * `q`, `dp`, ...). Refusing it here is what makes either impossible.
  */
 function privateJwk(): GatePrivateJwk {
-  const raw = gateEnv().GATEKEEPER_JWT_PRIVATE_KEY;
+  const raw = gateEnv().GATE_JWT_PRIVATE_KEY;
   if (!raw) {
-    throw new Error("GATEKEEPER_JWT_PRIVATE_KEY is not configured");
+    throw new Error("GATE_JWT_PRIVATE_KEY is not configured");
   }
   let jwk: JWK;
   try {
     jwk = JSON.parse(raw) as JWK;
   } catch {
-    throw new Error("GATEKEEPER_JWT_PRIVATE_KEY is not valid JSON");
+    throw new Error("GATE_JWT_PRIVATE_KEY is not valid JSON");
   }
   if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519") {
     throw new Error(
-      "GATEKEEPER_JWT_PRIVATE_KEY must be an Ed25519 key (kty OKP, crv Ed25519)"
+      "GATE_JWT_PRIVATE_KEY must be an Ed25519 key (kty OKP, crv Ed25519)"
     );
   }
   if (!jwk.kid) {
-    throw new Error("GATEKEEPER_JWT_PRIVATE_KEY must include a `kid`");
+    throw new Error("GATE_JWT_PRIVATE_KEY must include a `kid`");
   }
   if (!jwk.x) {
     throw new Error(
-      "GATEKEEPER_JWT_PRIVATE_KEY must include its public point (missing `x`)"
+      "GATE_JWT_PRIVATE_KEY must include its public point (missing `x`)"
     );
   }
   if (!jwk.d) {
-    throw new Error(
-      "GATEKEEPER_JWT_PRIVATE_KEY must be a private key (missing `d`)"
-    );
+    throw new Error("GATE_JWT_PRIVATE_KEY must be a private key (missing `d`)");
   }
   return jwk as GatePrivateJwk;
 }

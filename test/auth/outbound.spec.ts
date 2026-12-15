@@ -61,7 +61,7 @@ describe("getPublicJwks", () => {
     expect(rsa.p).toBeTruthy();
 
     const publish = () =>
-      withEnv({ GATEKEEPER_JWT_PRIVATE_KEY: JSON.stringify(rsa) }, () =>
+      withEnv({ GATE_JWT_PRIVATE_KEY: JSON.stringify(rsa) }, () =>
         getPublicJwks()
       );
     expect(publish).toThrow(/must be an Ed25519 key/);
