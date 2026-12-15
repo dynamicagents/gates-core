@@ -45,6 +45,42 @@ CREATE INDEX `idx_hitl_forms_status_deadline` ON `hitl_forms` (`status`,`deadlin
 --> statement-breakpoint
 CREATE INDEX `idx_hitl_forms_created_at` ON `hitl_forms` (`created_at`);
 --> statement-breakpoint
+CREATE TABLE "workspace_configs" (
+	`key` text PRIMARY KEY NOT NULL,
+	`value` text NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	`updated_at` integer DEFAULT (unixepoch()) NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `agent_channels` (
+	`channel_id` text NOT NULL,
+	`agent_name` text NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	PRIMARY KEY(`channel_id`, `agent_name`),
+	FOREIGN KEY (`agent_name`) REFERENCES `agents`(`name`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE INDEX `idx_agent_channels_agent` ON `agent_channels` (`agent_name`);
+--> statement-breakpoint
+CREATE TABLE "agents" (
+	`name` text PRIMARY KEY NOT NULL,
+	`kind` text NOT NULL,
+	`display_name` text,
+	`icon_url` text,
+	`a2a_endpoint` text NOT NULL,
+	`tenant_id` text NOT NULL,
+	`card_signing_jku` text,
+	`card_signing_kid` text,
+	`enabled` integer DEFAULT true NOT NULL,
+	`notify_on` text NOT NULL,
+	`task_deadline_seconds` integer NOT NULL,
+	`context_scope` text NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	`updated_at` integer DEFAULT (unixepoch()) NOT NULL,
+	CONSTRAINT "agents_name_lowercase" CHECK("name" = lower("name")),
+	CONSTRAINT "agents_tenant_id_nonempty" CHECK("tenant_id" <> '')
+);
+--> statement-breakpoint
 CREATE TABLE "agent_tasks" (
 	`token` text PRIMARY KEY NOT NULL,
 	`task_id` text,
@@ -54,6 +90,7 @@ CREATE TABLE "agent_tasks" (
 	`reply_thread_ts` text,
 	`event_id` text NOT NULL,
 	`started_by` text NOT NULL,
+	`context_id` text NOT NULL,
 	`status` text DEFAULT 'pending' NOT NULL,
 	`cancel_requested` integer DEFAULT 0 NOT NULL,
 	`last_error` text,
@@ -69,41 +106,6 @@ CREATE INDEX `idx_agent_tasks_channel_message_ts` ON `agent_tasks` (`channel_id`
 --> statement-breakpoint
 CREATE INDEX `idx_agent_tasks_event_id` ON `agent_tasks` (`event_id`);
 --> statement-breakpoint
-CREATE TABLE "workspace_configs" (
-	`key` text PRIMARY KEY NOT NULL,
-	`value` text NOT NULL,
-	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
-	`updated_at` integer DEFAULT (unixepoch()) NOT NULL
-);
+INSERT INTO "agents" ("name", "kind", "display_name", "icon_url", "a2a_endpoint", "tenant_id", "card_signing_jku", "card_signing_kid", "enabled", "notify_on", "task_deadline_seconds", "context_scope") VALUES ('admin', 'local', 'Agents Admin', NULL, 'http://admin.local', 'admin', NULL, NULL, 1, 'channel_messages', 3600, 'channel');
 --> statement-breakpoint
-CREATE TABLE "agents" (
-	`name` text PRIMARY KEY NOT NULL,
-	`kind` text NOT NULL,
-	`display_name` text,
-	`icon_url` text,
-	`a2a_endpoint` text NOT NULL,
-	`tenant_id` text NOT NULL,
-	`card_signing_jku` text,
-	`card_signing_kid` text,
-	`enabled` integer DEFAULT true NOT NULL,
-	`notify_on` text NOT NULL,
-	`task_deadline_seconds` integer NOT NULL,
-	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
-	`updated_at` integer DEFAULT (unixepoch()) NOT NULL,
-	CONSTRAINT "agents_name_lowercase" CHECK("name" = lower("name")),
-	CONSTRAINT "agents_tenant_id_nonempty" CHECK("tenant_id" <> '')
-);
---> statement-breakpoint
-CREATE TABLE `agent_channels` (
-	`channel_id` text NOT NULL,
-	`agent_name` text NOT NULL,
-	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
-	PRIMARY KEY(`channel_id`, `agent_name`),
-	FOREIGN KEY (`agent_name`) REFERENCES `agents`(`name`) ON UPDATE no action ON DELETE no action
-);
---> statement-breakpoint
-CREATE INDEX `idx_agent_channels_agent` ON `agent_channels` (`agent_name`);
---> statement-breakpoint
-INSERT INTO "agents" ("name", "kind", "display_name", "icon_url", "a2a_endpoint", "tenant_id", "card_signing_jku", "card_signing_kid", "enabled", "notify_on", "task_deadline_seconds") VALUES ('admin', 'local', 'Agents Admin', NULL, 'http://admin.local', 'admin', NULL, NULL, 1, 'channel_messages', 3600);
---> statement-breakpoint
-INSERT INTO "agents" ("name", "kind", "display_name", "icon_url", "a2a_endpoint", "tenant_id", "card_signing_jku", "card_signing_kid", "enabled", "notify_on", "task_deadline_seconds") VALUES ('onboarding', 'local', 'Onboarding Agent', NULL, 'http://onboarding.local', 'onboarding', NULL, NULL, 1, 'mention', 3600);
+INSERT INTO "agents" ("name", "kind", "display_name", "icon_url", "a2a_endpoint", "tenant_id", "card_signing_jku", "card_signing_kid", "enabled", "notify_on", "task_deadline_seconds", "context_scope") VALUES ('onboarding', 'local', 'Onboarding Agent', NULL, 'http://onboarding.local', 'onboarding', NULL, NULL, 1, 'mention', 3600, 'channel');

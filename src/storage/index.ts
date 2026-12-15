@@ -1,6 +1,6 @@
 /**
  * `@dynamicagents/gates-core/storage`: the drizzle schema and models of the
- * tables core owns. The tables live in the deploying gatekeeper's D1, created
+ * tables core owns. The tables live in the deploying gate's D1, created
  * by its migrations; this package ships the schema, never migration history.
  */
 

@@ -9,12 +9,16 @@ import {
 import { decodeJwt, jwtVerify } from "jose";
 import {
   buildAgentInstanceKey,
+  buildContextId,
   buildDispatchId,
   cancelAgentTask,
+  contextIdFor,
   dispatchToAgent,
   joinAgentTask,
   resumeAgentTask,
-  timeoutAgentTask
+  timeoutAgentTask,
+  type DispatchAgentRef,
+  type DispatchPayload
 } from "../../src/dispatch/index.js";
 import type { CallerContext } from "../../src/dispatch/turn.js";
 import { IDENTITY_CLAIM } from "../../src/auth/outbound.js";
@@ -40,20 +44,27 @@ import {
   installTestChannel,
   type TestChannel
 } from "../../src/testing/index.js";
-import { importGatekeeperPublicKey } from "../helpers/auth.js";
+import { importGatePublicKey } from "../helpers/auth.js";
 import { agentMessage, makeTask } from "../helpers/a2a.js";
 import { useStorageReset } from "../helpers/storage.js";
-import { choiceForm } from "../helpers/hitl.js";
+import { ANSWER_TURN, choiceForm } from "../helpers/hitl.js";
 
 /**
  * Dispatch to a remote agent: the token, the tenant, the turn, and the task's
  * continuations. The built-in path is the conformance spec's, through the test
- * channel's built-ins; the real built-ins are the deploying gatekeeper's.
+ * channel's built-ins; the real built-ins are the deploying gate's.
  */
 
 useStorageReset();
 
 const caller = (id: string): CallerContext => ({ id, displayName: null });
+
+/**
+ * The `contextId` a spec hands `dispatchToAgent`, where which one it is does
+ * not matter: the channel decides it before the dispatch (`contextIdFor`), and
+ * the dispatch sends what it is given.
+ */
+const SENT_CONTEXT = "agent=test&channel=C1";
 
 /** The instant the test channel reads off every message id. */
 const AT = new Date(0).toISOString();
@@ -72,7 +83,7 @@ interface RemotePost {
 /**
  * Record a captured A2A POST. The message arrives as protobuf-JSON, so it is
  * decoded through the generated codec — the specs then assert against the same
- * typed shape the gatekeeper sent.
+ * typed shape the gate sent.
  */
 async function readRpc(
   request: Request,
@@ -224,66 +235,105 @@ function ledgerSignals(): unknown[][] {
 
 // A built-in is a core tenant on this Worker, called the way a remote agent is
 // — signed token, accept-first `SendMessage` — but handed to the mounted A2A
-// endpoint in-process. Core's edge still fetches the gatekeeper's JWKS to verify
+// endpoint in-process. Core's edge still fetches the gate's JWKS to verify
 // the token, which `stubOutbound` routes back into this Worker.
+/**
+ * The `contextId` each scope gives, from one message. Literals, not references:
+ * the agent keeps a session per value, so a changed shape is a change every
+ * agent sees, and has to be typed twice to happen.
+ */
+describe("buildContextId", () => {
+  // A reply in a thread: its channel and its thread key.
+  const WHERE = { channelId: "C1", threadKey: "1700.1" };
+
+  it("gives each scope its shape, always starting with the caller's key", () => {
+    const remote = { key: "remote:alpha" };
+    expect(buildContextId(remote, "agent", WHERE)).toBe("agent=remote%3Aalpha");
+    expect(buildContextId(remote, "channel", WHERE)).toBe(
+      "agent=remote%3Aalpha&channel=C1"
+    );
+    expect(buildContextId(remote, "thread", WHERE)).toBe(
+      "agent=remote%3Aalpha&channel=C1&thread=1700.1"
+    );
+  });
+
+  it("encodes each part, so no value can spell the next part's name", () => {
+    expect(
+      buildContextId({ key: "remote:a&b=c" }, "thread", {
+        channelId: "C&1",
+        threadKey: "1=2"
+      })
+    ).toBe("agent=remote%3Aa%26b%3Dc&channel=C%261&thread=1%3D2");
+  });
+});
+
+describe("contextIdFor", () => {
+  it("resolves the identity the agent is called as in that channel", async () => {
+    expect(
+      await contextIdFor(
+        {
+          name: "alpha",
+          kind: "remote",
+          a2aEndpoint: ENDPOINT,
+          tenantId: "main"
+        },
+        "channel",
+        { channelId: "C1", threadKey: "1700.1" }
+      )
+    ).toBe("agent=remote%3Aalpha&channel=C1");
+  });
+});
+
 describe("dispatchToAgent (remote)", () => {
   it("namespaces remote identity and context per logical agent instance", async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemote(posts);
 
-    await dispatchToAgent(
-      {
-        name: "alpha",
-        kind: "remote",
-        a2aEndpoint: ENDPOINT,
-        tenantId: "main"
+    const alpha: DispatchAgentRef = {
+      name: "alpha",
+      kind: "remote",
+      a2aEndpoint: ENDPOINT,
+      tenantId: "main"
+    };
+    const beta: DispatchAgentRef = { ...alpha, name: "beta" };
+    const alphaPayload: DispatchPayload = {
+      eventId: "Ev-alpha",
+      text: "first",
+      ref: {
+        channelId: "C_SHARED",
+        threadKey: "171813.100",
+        messageId: "171813.100"
       },
-      {
-        eventId: "Ev-alpha",
-        text: "first",
-        ref: {
-          channelId: "C_SHARED",
-          threadKey: "171813.100",
-          messageId: "171813.100"
-        },
-        channelName: "general",
-        caller: caller("U1"),
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
-      }
-    );
+      channelName: "general",
+      caller: caller("U1"),
+      metadata: { agentKind: "remote", tenant: "main" }
+    };
+    const betaPayload: DispatchPayload = {
+      eventId: "Ev-beta",
+      text: "second",
+      ref: {
+        channelId: "C_SHARED",
+        threadKey: "171813.100",
+        messageId: "171813.200"
+      },
+      channelName: null,
+      caller: { ...caller("U2"), displayName: "Grace" },
+      metadata: { agentKind: "remote", tenant: "main" }
+    };
+    // Decided before the dispatch, as the channel's workflow does.
+    const alphaContext = await contextIdFor(alpha, "channel", alphaPayload.ref);
+    const betaContext = await contextIdFor(beta, "channel", betaPayload.ref);
 
-    await dispatchToAgent(
-      {
-        name: "beta",
-        kind: "remote",
-        a2aEndpoint: ENDPOINT,
-        tenantId: "main"
-      },
-      {
-        eventId: "Ev-beta",
-        text: "second",
-        ref: {
-          channelId: "C_SHARED",
-          threadKey: "171813.100",
-          messageId: "171813.200"
-        },
-        channelName: null,
-        caller: { ...caller("U2"), displayName: "Grace" },
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
-      }
-    );
+    await dispatchToAgent(alpha, alphaPayload, alphaContext);
+    await dispatchToAgent(beta, betaPayload, betaContext);
 
     expect(posts).toHaveLength(2);
     expect(posts[0].authorization?.startsWith("Bearer ")).toBe(true);
     expect(posts[1].authorization?.startsWith("Bearer ")).toBe(true);
+    expect(posts[0].message.contextId).toBe(alphaContext);
+    expect(posts[1].message.contextId).toBe(betaContext);
     expect(posts[0].message.contextId).not.toBe(posts[1].message.contextId);
     expect(posts[0].message.contextId).toContain(
       encodeURIComponent("remote:alpha")
@@ -305,7 +355,7 @@ describe("dispatchToAgent (remote)", () => {
       })
     ).toBe(posts[0].message.messageId);
     // No structured provenance on the wire — who/where/when is inlined into the
-    // turn text by the Gatekeeper. Metadata carries only routing extras.
+    // turn text by the Gate. Metadata carries only routing extras.
     expect(posts[0].message.metadata).toMatchObject({
       agentKind: "remote"
     });
@@ -322,13 +372,13 @@ describe("dispatchToAgent (remote)", () => {
     const tokenA = posts[0].authorization?.split(" ")[1] ?? "";
     const tokenB = posts[1].authorization?.split(" ")[1] ?? "";
     const [{ payload: payloadA }, { payload: payloadB }] = await Promise.all([
-      jwtVerify(tokenA, await importGatekeeperPublicKey(), {
-        issuer: "https://gatekeeper.test",
+      jwtVerify(tokenA, await importGatePublicKey(), {
+        issuer: "https://gate.test",
         audience: ENDPOINT,
         algorithms: ["EdDSA"]
       }),
-      jwtVerify(tokenB, await importGatekeeperPublicKey(), {
-        issuer: "https://gatekeeper.test",
+      jwtVerify(tokenB, await importGatePublicKey(), {
+        issuer: "https://gate.test",
         audience: ENDPOINT,
         algorithms: ["EdDSA"]
       })
@@ -349,7 +399,7 @@ describe("dispatchToAgent (remote)", () => {
   });
 
   it("returns contract_violation when required Task acceptance/id is missing", async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemoteContractViolation(posts);
@@ -375,7 +425,8 @@ describe("dispatchToAgent (remote)", () => {
           agentKind: "remote",
           tenant: "main"
         }
-      }
+      },
+      SENT_CONTEXT
     );
 
     expect(result.kind).toBe("error_reply");
@@ -407,13 +458,14 @@ describe("dispatchToAgent (remote)", () => {
           agentKind: "remote",
           tenant: "main"
         }
-      }
+      },
+      SENT_CONTEXT
     );
 
   it("reports a version mismatch specifically, without throwing", async () => {
     // The migration case: an agent still on A2A v0.3 must be named as such,
     // not retried until it degrades into the generic "unreachable" notice.
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemoteRpcError(-32009, posts);
@@ -430,7 +482,7 @@ describe("dispatchToAgent (remote)", () => {
   });
 
   it("says a push-less agent cannot be used at all, not 'try again'", async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemoteRpcError(-32003, []);
 
@@ -439,12 +491,12 @@ describe("dispatchToAgent (remote)", () => {
     expect(result.kind).toBe("error_reply");
     if (result.kind === "error_reply") {
       expect(result.text).toContain("push notifications");
-      expect(result.text).toContain("can't be used with the gatekeeper");
+      expect(result.text).toContain("can't be used with the gate");
     }
   });
 
   it("throws on -32603 so the workflow step still retries", async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemoteRpcError(-32603, []);
 
@@ -482,7 +534,7 @@ describe("buildAgentInstanceKey", () => {
  */
 describe("dispatchToAgent (tenant)", () => {
   const dispatchAs = async (tenantId: string, posts: RemotePost[]) => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts);
     return dispatchToAgent(
@@ -502,7 +554,8 @@ describe("dispatchToAgent (tenant)", () => {
           agentKind: "remote",
           tenant: "main"
         }
-      }
+      },
+      SENT_CONTEXT
     );
   };
 
@@ -515,8 +568,8 @@ describe("dispatchToAgent (tenant)", () => {
     expect(posts.at(-1)?.tenant).toBe("proactive");
   });
 
-  it("binds the same tenant into the gatekeeper token", async () => {
-    // The body says which agent; the token says which agent the gatekeeper
+  it("binds the same tenant into the gate token", async () => {
+    // The body says which agent; the token says which agent the gate
     // authorized. If these could disagree, `tenant` would be an unauthenticated
     // field and a token for one agent would work against any sibling — the
     // remote compares them precisely because both share one `aud`.
@@ -554,7 +607,7 @@ describe("dispatchToAgent (tenant)", () => {
     // exercised at its default value is not a convention that has been tested.
     const custom = "https://remote.example.com/api/v2/agent";
     const posts: RemotePost[] = [];
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts);
 
@@ -575,7 +628,8 @@ describe("dispatchToAgent (tenant)", () => {
           agentKind: "remote",
           tenant: "main"
         }
-      }
+      },
+      SENT_CONTEXT
     );
 
     const sent = posts.at(-1);
@@ -593,7 +647,7 @@ describe("dispatchToAgent (tenant)", () => {
     // — and it cost a round trip on every turn.
     const gets: string[] = [];
     const posts: RemotePost[] = [];
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts, gets);
 
@@ -614,7 +668,8 @@ describe("dispatchToAgent (tenant)", () => {
           agentKind: "remote",
           tenant: "main"
         }
-      }
+      },
+      SENT_CONTEXT
     );
 
     expect(posts.length).toBe(1);
@@ -624,8 +679,8 @@ describe("dispatchToAgent (tenant)", () => {
   it("dispatches a custom agent over HTTP even when its tenant names a built-in", async () => {
     // The escalation guard. `tenantId` is typed by an org admin at
     // registration, so if it alone decided local-vs-remote, registering a
-    // remote agent as tenant `admin` would route the call into this gatekeeper's
-    // own AdminAgent Durable Object — with the gatekeeper's own tools and
+    // remote agent as tenant `admin` would route the call into this gate's
+    // own AdminAgent Durable Object — with the gate's own tools and
     // permissions. `kind` decides that, and `kind` is never admin-supplied.
     const posts: RemotePost[] = [];
     const result = await dispatchAs("admin", posts);
@@ -639,8 +694,8 @@ describe("dispatchToAgent (tenant)", () => {
 });
 
 describe("cancelAgentTask", () => {
-  it("signs a gatekeeper JWT and cancels a remote task", async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+  it("signs a gate JWT and cancels a remote task", async () => {
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemote(posts);
@@ -661,7 +716,7 @@ describe("cancelAgentTask", () => {
 });
 
 // The TTL-timeout continuation: when a HITL prompt expires with no answer, the
-// gatekeeper continues the parked task with a HITL_TIMEOUT DataPart so the agent can
+// gate continues the parked task with a HITL_TIMEOUT DataPart so the agent can
 // finalize. This exercises sendTaskContinuation against a custom agent over HTTP,
 // which the human-answer path (resumeAgentTask) shares.
 describe("timeoutAgentTask (remote continuation)", () => {
@@ -689,7 +744,8 @@ describe("timeoutAgentTask (remote continuation)", () => {
       messageTs: "1700.1",
       replyThreadTs: "1700.1",
       eventId: "Ev-timeout",
-      startedBy: "U1"
+      startedBy: "U1",
+      contextId: "ctx-1"
     });
     // pending → awaiting-input: the task is suspended while the prompt is open.
     await suspendForInput(TOKEN);
@@ -710,7 +766,7 @@ describe("timeoutAgentTask (remote continuation)", () => {
   }
 
   beforeEach(async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
   });
 
@@ -723,8 +779,8 @@ describe("timeoutAgentTask (remote continuation)", () => {
 
     expect(posts).toHaveLength(1);
     const msg = posts[0].message;
-    // Authorized as the signed gatekeeper identity (SYSTEM_CALLER never crosses the
-    // remote boundary — only the gatekeeper-agent JWT does).
+    // Authorized as the signed gate identity (SYSTEM_CALLER never crosses the
+    // remote boundary — only the gate-agent JWT does).
     expect(posts[0].authorization?.startsWith("Bearer ")).toBe(true);
     // A2A multi-turn: continue the same task on the same thread of conversation.
     expect(msg.taskId).toBe(TASK_ID);
@@ -791,6 +847,8 @@ describe("timeoutAgentTask (remote continuation)", () => {
 describe("joinAgentTask (remote)", () => {
   const TOKEN = "tok-join";
   const TASK_ID = "task-1";
+  /** The `contextId` the task was started with, which a join must send. */
+  const TASK_CONTEXT = "agent=remote%3Aalpha&channel=C1";
   const AGENT = {
     name: "alpha",
     kind: "remote" as const,
@@ -807,7 +865,7 @@ describe("joinAgentTask (remote)", () => {
   };
 
   beforeEach(async () => {
-    await recordVerifiedOrigin("https://gatekeeper.test");
+    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     await registerAgent({ ...AGENT, notifyOn: "mention" });
     await createAgentTask({
@@ -818,7 +876,8 @@ describe("joinAgentTask (remote)", () => {
       messageTs: "1700.1",
       replyThreadTs: "1700.1",
       eventId: "Ev-open",
-      startedBy: "U1"
+      startedBy: "U1",
+      contextId: TASK_CONTEXT
     });
   });
 
@@ -828,13 +887,20 @@ describe("joinAgentTask (remote)", () => {
     await suspendForInput(TOKEN);
 
     expect(
-      await joinAgentTask(AGENT, { token: TOKEN, taskId: TASK_ID }, PAYLOAD)
+      await joinAgentTask(
+        AGENT,
+        { token: TOKEN, taskId: TASK_ID, contextId: TASK_CONTEXT },
+        PAYLOAD
+      )
     ).toBe("joined");
 
     expect(posts).toHaveLength(1);
     const msg = posts[0].message;
     expect(msg.taskId).toBe(TASK_ID);
     expect(msg.referenceTaskIds).toEqual([TASK_ID]);
+    // The row's, not one built from the agent's scope now: an agent refuses a
+    // message whose contextId is not its task's.
+    expect(msg.contextId).toBe(TASK_CONTEXT);
     // The dispatch's own id, so a retried step dedupes at the agent.
     expect(msg.messageId).toBe(await buildDispatchId("Ev-join", AGENT));
     expect(partsText(msg.parts)).toContain("one more thing");
@@ -848,7 +914,11 @@ describe("joinAgentTask (remote)", () => {
     const posts: RemotePost[] = [];
     stubRemote(posts);
     expect(
-      await joinAgentTask(AGENT, { token: TOKEN, taskId: null }, PAYLOAD)
+      await joinAgentTask(
+        AGENT,
+        { token: TOKEN, taskId: null, contextId: TASK_CONTEXT },
+        PAYLOAD
+      )
     ).toBe("refused");
     expect(posts).toHaveLength(0);
   });
@@ -860,7 +930,11 @@ describe("joinAgentTask (remote)", () => {
     await suspendForInput(TOKEN);
 
     expect(
-      await joinAgentTask(AGENT, { token: TOKEN, taskId: TASK_ID }, PAYLOAD)
+      await joinAgentTask(
+        AGENT,
+        { token: TOKEN, taskId: TASK_ID, contextId: TASK_CONTEXT },
+        PAYLOAD
+      )
     ).toBe("refused");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
     expect(ledgerSignals()).toEqual([]);
@@ -881,6 +955,24 @@ describe("joinAgentTask (remote)", () => {
     });
     return (await getHitlForm(requestId))!;
   }
+
+  it("sends the answer in the turn it was taken in", async () => {
+    const posts: RemotePost[] = [];
+    stubRemote(posts);
+    await suspendForInput(TOKEN);
+    const form = await answerable("req-turn");
+
+    await resumeAgentTask(form, {
+      answers: { q1: { optionIds: ["q1.o1"] } },
+      answeredBy: "U1",
+      turn: ANSWER_TURN
+    });
+    // Whoever answered, where, and when, as the channel resolved them: the
+    // answer is a turn like any other, and its words cannot spoof a wrapper.
+    expect(partsText(posts[0].message.parts)).toMatch(
+      /^<turn from="Bea" id="U1" channel="general" at="2026-01-01T00:00:00\.000Z">/
+    );
+  });
 
   /** Record the row's status as each send reaches the agent. */
   function statusAtSend(): string[] {
@@ -910,7 +1002,8 @@ describe("joinAgentTask (remote)", () => {
     expect(
       await resumeAgentTask(form, {
         answers: { q1: { optionIds: ["q1.o1"] } },
-        answeredBy: "U1"
+        answeredBy: "U1",
+        turn: ANSWER_TURN
       })
     ).toBe("resumed");
     expect(seen).toEqual(["pending"]);
@@ -926,7 +1019,8 @@ describe("joinAgentTask (remote)", () => {
     expect(
       await resumeAgentTask(form, {
         answers: { q1: { optionIds: ["q1.o1"] } },
-        answeredBy: "U1"
+        answeredBy: "U1",
+        turn: ANSWER_TURN
       })
     ).toBe("refused");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
@@ -952,7 +1046,8 @@ describe("joinAgentTask (remote)", () => {
     expect(
       await resumeAgentTask(form!, {
         answers: { q1: { optionIds: ["q1.o1"] } },
-        answeredBy: "U1"
+        answeredBy: "U1",
+        turn: ANSWER_TURN
       })
     ).toBe("resumed");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("pending");

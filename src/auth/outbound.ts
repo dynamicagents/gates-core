@@ -1,32 +1,35 @@
 import { SignJWT, importJWK, type JWK } from "jose";
 import {
   A2A_JWS_ALG,
-  gatekeeperTokenClaims,
+  gateTokenClaims,
   jwksUrl,
   type RemoteIdentity
 } from "@dynamicagents/g2a-protocol";
 import { gateEnv } from "../worker/env.js";
 
 /**
- * Gatekeeper outbound identity for remote (custom) A2A agents.
+ * Gate outbound identity for remote (custom) A2A agents.
  *
- * Zero-trust, no shared secrets: the gatekeeper holds an Ed25519 private key and
+ * Zero-trust, no shared secrets: the gate holds an Ed25519 private key and
  * publishes only the matching *public* JWKS (see `getPublicJwks` +
  * `/.well-known/jwks.json`). When dispatching to a remote agent it mints a
  * short-lived signed JWT; the remote verifies it against the public JWKS. This
- * proves "this request really came from the gatekeeper" (the remote authenticates
- * the caller, A2A spec §7.4) and carries the calling gatekeeper-agent instance in
+ * proves "this request really came from the gate" (the remote authenticates
+ * the caller, A2A spec §7.4) and carries the calling gate-agent instance in
  * tamper-proof claims — so endpoint sharing never aliases two logical agents.
  *
  * Algorithm is **EdDSA (Ed25519)**. The private key is a JWK stored in the
  * `GATEKEEPER_JWT_PRIVATE_KEY` secret; its `kid` identifies the key for rotation.
+ * That secret keeps its older spelling on purpose — see `wrangler.jsonc`, where
+ * renaming it is what would force the rotation.
  */
 
 /**
  * The claim names and the algorithm, re-exported from the protocol package — the
- * one artifact both sides can share, because **the gatekeeper must never import
- * `@dynamicagents/core`**. Owning them in one place is also what makes a namespace
- * move a single deliberate edit rather than two copies kept in step by a comment.
+ * one artifact both sides can share, because **the gate must never import
+ * `@dynamicagents/agents-core`**. Owning them in one place is also what makes a
+ * namespace move a single deliberate edit rather than two copies kept in step
+ * by a comment.
  */
 export { IDENTITY_CLAIM, TENANT_CLAIM } from "@dynamicagents/g2a-protocol";
 
@@ -34,7 +37,7 @@ export { IDENTITY_CLAIM, TENANT_CLAIM } from "@dynamicagents/g2a-protocol";
 const TOKEN_TTL_SECONDS = 120;
 
 /**
- * Stable identity of the logical gatekeeper-agent instance making a remote call.
+ * Stable identity of the logical gate-agent instance making a remote call.
  * Derived from the registered agent row, not from the endpoint URL, so two
  * distinct agents can safely share one remote service.
  *
@@ -44,18 +47,18 @@ const TOKEN_TTL_SECONDS = 120;
  */
 export type { RemoteIdentity };
 
-interface SignGatekeeperTokenArgs {
+interface SignGateTokenArgs {
   /**
    * Intended recipient — the remote agent's **exact endpoint**, not its origin.
    * See `audienceFor` in {@link file://../a2a/endpoint.ts}.
    */
   audience: string;
   /**
-   * This gatekeeper's public origin — stored in D1 by the fetch isolate on first
+   * This gate's public origin — stored in D1 by the fetch isolate on first
    * request and passed in here so Workflow context (no `Request`) can sign correctly.
    */
   issuer: string;
-  /** Stable gatekeeper-agent identity embedded under {@link IDENTITY_CLAIM}. */
+  /** Stable gate-agent identity embedded under {@link IDENTITY_CLAIM}. */
   identity: RemoteIdentity;
   /**
    * Which agent at `audience` this token authorizes, under {@link TENANT_CLAIM}.
@@ -74,7 +77,7 @@ interface SignGatekeeperTokenArgs {
  * The configured private JWK, narrowed to what this module signs with: an
  * Ed25519 OKP key with its private scalar and a `kid`.
  */
-type GatekeeperPrivateJwk = JWK & {
+type GatePrivateJwk = JWK & {
   kty: "OKP";
   crv: "Ed25519";
   x: string;
@@ -91,7 +94,7 @@ type GatekeeperPrivateJwk = JWK & {
  * deletion instead, one still carrying private members (an RSA key's `p`,
  * `q`, `dp`, ...). Refusing it here is what makes either impossible.
  */
-function privateJwk(): GatekeeperPrivateJwk {
+function privateJwk(): GatePrivateJwk {
   const raw = gateEnv().GATEKEEPER_JWT_PRIVATE_KEY;
   if (!raw) {
     throw new Error("GATEKEEPER_JWT_PRIVATE_KEY is not configured");
@@ -120,18 +123,16 @@ function privateJwk(): GatekeeperPrivateJwk {
       "GATEKEEPER_JWT_PRIVATE_KEY must be a private key (missing `d`)"
     );
   }
-  return jwk as GatekeeperPrivateJwk;
+  return jwk as GatePrivateJwk;
 }
 
 /**
- * Mint a short-lived gatekeeper identity JWT for one remote dispatch. Signed with
- * EdDSA; carries `iss`/`aud`/`sub`/`iat`/`exp`/`jti` plus the gatekeeper-agent
+ * Mint a short-lived gate identity JWT for one remote dispatch. Signed with
+ * EdDSA; carries `iss`/`aud`/`sub`/`iat`/`exp`/`jti` plus the gate-agent
  * identity and tenant claims. The remote agent verifies it against the
- * gatekeeper's public JWKS.
+ * gate's public JWKS.
  */
-export async function signGatekeeperToken(
-  args: SignGatekeeperTokenArgs
-): Promise<string> {
+export async function signGateToken(args: SignGateTokenArgs): Promise<string> {
   const jwk = privateJwk();
   const { issuer } = args;
   const key = await importJWK(jwk, A2A_JWS_ALG);
@@ -141,7 +142,7 @@ export async function signGatekeeperToken(
   // visible instead of at the far end of an HTTP hop.
   if (!args.tenant) {
     throw new Error(
-      `refusing to sign a gatekeeper token with no tenant for '${args.audience}'`
+      `refusing to sign a gate token with no tenant for '${args.audience}'`
     );
   }
 
@@ -149,7 +150,7 @@ export async function signGatekeeperToken(
     // The claim keys are spelled by the package that owns them rather than
     // here, so the shape the remote parses and the shape this builds cannot
     // drift apart field by field.
-    new SignJWT(gatekeeperTokenClaims(args.identity, args.tenant))
+    new SignJWT(gateTokenClaims(args.identity, args.tenant))
       // jku (RFC 7515 §4.1.2): the URL of our public JWKS, embedded in the token so
       // remote agents can locate the verification key without separate configuration.
       .setProtectedHeader({
@@ -169,7 +170,7 @@ export async function signGatekeeperToken(
 }
 
 /**
- * The gatekeeper's public JWKS, the only key material ever exposed. Served at
+ * The gate's public JWKS, the only key material ever exposed. Served at
  * `/.well-known/jwks.json` for remote agents to fetch and cache.
  *
  * Built from an allowlist of public members rather than by deleting the

@@ -7,8 +7,10 @@
 export {
   BuiltinUnavailableError,
   buildAgentInstanceKey,
+  buildContextId,
   buildDispatchId,
   cancelAgentTask,
+  contextIdFor,
   dispatchToAgent,
   joinAgentTask,
   resumeAgentTask,

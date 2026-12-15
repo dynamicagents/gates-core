@@ -1,9 +1,9 @@
 /**
- * The gatekeeper path every agent POSTs A2A Task snapshots to: remote agents
+ * The gate path every agent POSTs A2A Task snapshots to: remote agents
  * and the built-ins alike.
  *
  * Deliberately **not** in the protocol package. It is not a shared constant at
- * all: the gatekeeper hands each agent the full callback URL in the
+ * all: the gate hands each agent the full callback URL in the
  * `taskPushNotificationConfig`, and the agent POSTs to whatever it was given. No
  * remote ever spells this path, so nothing can drift from it.
  *

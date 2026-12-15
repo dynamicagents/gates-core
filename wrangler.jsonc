@@ -5,12 +5,12 @@
   // config exists so `@cloudflare/vitest-plugin` has a Worker to bind and
   // `wrangler types` has a compatibility date to generate runtime types from.
   // It is outside the published tarball (`files` in `package.json`); the
-  // deploying gatekeeper brings its own.
+  // deploying gate brings its own.
   "name": "gates-core-test",
   "main": "test/worker.ts",
-  // The deploying gatekeeper's date, so the specs run on the runtime core
+  // The deploying gate's date, so the specs run on the runtime core
   // actually ships into.
-  "compatibility_date": "2026-11-29",
+  "compatibility_date": "2026-12-07",
   "compatibility_flags": ["nodejs_compat"],
 
   // The registry core reads and writes. A local, empty database: specs apply
@@ -23,7 +23,7 @@
     }
   ],
 
-  // Core's Maintenance Workflow, under the binding a deploying gatekeeper
+  // Core's Maintenance Workflow, under the binding a deploying gate
   // declares, served by the host Worker's re-export of the class.
   "workflows": [
     {

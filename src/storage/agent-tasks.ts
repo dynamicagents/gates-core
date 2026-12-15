@@ -33,7 +33,7 @@ export function isTerminalTaskStatus(status: AgentTaskRow["status"]): boolean {
 
 /** Everything captured at dispatch so the async callback can correlate, route, and collect. */
 export interface CreateAgentTaskInput {
-  /** Gatekeeper-generated push-notification validation token (PK, echoed by the remote). */
+  /** Gate-generated push-notification validation token (PK, echoed by the remote). */
   token: string;
   /** Agent-assigned A2A Task id from the accept response (null if omitted). */
   taskId: string | null;
@@ -57,6 +57,12 @@ export interface CreateAgentTaskInput {
    * stand-in.
    */
   startedBy: string;
+  /**
+   * The A2A `contextId` the task is started with, which its dispatch and every
+   * join then send (see the column in the schema). Required, like the column:
+   * `contextIdFor` in `src/dispatch/dispatch.ts` decides it.
+   */
+  contextId: string;
 }
 
 /**
@@ -78,7 +84,8 @@ export async function createAgentTask(
       messageTs: input.messageTs,
       replyThreadTs: input.replyThreadTs,
       eventId: input.eventId,
-      startedBy: input.startedBy
+      startedBy: input.startedBy,
+      contextId: input.contextId
     })
     .onConflictDoNothing();
 }
@@ -300,7 +307,7 @@ export async function markCancelRequested(
 /**
  * Record why a callback was rejected, so the reaction backstop can surface the
  * reason instead of silence. Conditional on `pending` so a completed task is
- * never reopened. `message` must be a gatekeeper-controlled string — never remote
+ * never reopened. `message` must be a gate-controlled string — never remote
  * payload — since it can be posted to Slack verbatim.
  */
 export async function recordAgentTaskError(
@@ -427,7 +434,7 @@ export async function resumeFromInput(token: string): Promise<string | null> {
  * `awaiting-input` (a task parked on a human prompt that then finished).
  *
  * The terminal guard is what stops a late callback from reopening a task the
- * gatekeeper already gave up on: a `canceled` row stays canceled.
+ * gate already gave up on: a `canceled` row stays canceled.
  */
 export async function completeAgentTask(token: string): Promise<boolean> {
   const db = getDb();
@@ -446,14 +453,16 @@ export async function completeAgentTask(token: string): Promise<boolean> {
 
 /**
  * Mark a task canceled — the terminal state for a stop, whoever issued it: a
- * human tapping 🛑, or the gatekeeper hitting the agent's own task deadline on a
+ * human tapping 🛑, or the gate hitting the agent's own task deadline on a
  * leg that never delivered. The two are indistinguishable to the ledger; the actor is
  * captured in the `[cancel] canceling task` log line instead.
  *
  * Unlike the old behaviour, this is applied on *every* cancel outcome — including
- * an agent that answered `unsupported` and is still running. Its eventual
- * callback is dropped at the notification boundary rather than posted, so a
- * stopped run stays stopped from the user's point of view.
+ * an agent that answered `unsupported` and is still running — and before the
+ * agent is asked, so it never waits on the party being stopped. Its eventual
+ * callback is dropped at the notification boundary rather than posted, since
+ * delivery reads the row again just before it posts, so a stopped run stays
+ * stopped from the user's point of view.
  *
  * Same conditional and same idempotency contract as {@link completeAgentTask}:
  * cancels from `pending` or from `awaiting-input` (a 🛑 on a parked task), and is

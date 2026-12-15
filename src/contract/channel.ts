@@ -12,7 +12,7 @@ import type { GateEnv } from "./env.js";
  * only thing core knows about one.
  *
  * Core calls the adapter; nothing in core imports a channel. A channel package
- * imports core, implements this, and is installed by the deploying gatekeeper
+ * imports core, implements this, and is installed by the deploying gate
  * through `createGate`. Shaped by what core reaches outside itself for today,
  * and nothing more.
  *
@@ -131,7 +131,7 @@ export interface ChannelBuiltins<Env extends GateEnv = GateEnv> {
    * admin-channel check for the admin tenant; this maps the rest.
    */
   identityFor(tenant: string, ref: ChannelRef): Promise<RemoteIdentity | null>;
-  /** The built-ins' A2A endpoint under the gatekeeper's own origin. */
+  /** The built-ins' A2A endpoint under the gate's own origin. */
   endpoint(issuer: string): string;
   /** Hands a request to the built-ins in-process instead of over the network. */
   transport(env: Env): typeof fetch;
@@ -183,7 +183,7 @@ export interface ChannelAdapter<Env extends GateEnv = GateEnv> {
     form: PostedHitlForm,
     state: HitlPromptState
   ): Promise<void>;
-  /** Post a notice in the gatekeeper's own voice, not an agent's. */
+  /** Post a notice in the gate's own voice, not an agent's. */
   notify(ref: ReplyRef, text: string): Promise<void>;
   /**
    * A task of `eventId` changed state; whatever the channel shows for the

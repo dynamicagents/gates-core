@@ -31,7 +31,7 @@ export function schemaStatements(sql: string): string[] {
  * the calling file.
  *
  * `sql` is a schema dump with statements separated by
- * {@link STATEMENT_BREAKPOINT}: what the deploying gatekeeper's migrations
+ * {@link STATEMENT_BREAKPOINT}: what the deploying gate's migrations
  * leave in a fresh database, tables and seed rows. A consumer reads it on the
  * Node side of its vitest config and hands it to the pool as a binding, since
  * a spec running in workerd cannot read the host's files.

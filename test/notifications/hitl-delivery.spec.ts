@@ -86,7 +86,8 @@ beforeEach(async () => {
     messageTs: "1700.1",
     replyThreadTs: "1700.1",
     eventId: "Ev1",
-    startedBy: STARTER
+    startedBy: STARTER,
+    contextId: "ctx-1"
   });
 });
 
@@ -378,12 +379,12 @@ describe("deliverTask: a prompt names whoever started the task", () => {
   }
 
   it("asks for a row from before the column, with its sentinel", async () => {
-    // A row as the gatekeeper's started-by rebuild left the ones written before
+    // A row as the gate's started-by rebuild left the ones written before
     // the column: the sentinel it backfilled with, written here as raw SQL
     // because the types make it unrepresentable through `createAgentTask`.
     await env.DB.prepare(
-      `INSERT INTO agent_tasks (token, task_id, agent_name, channel_id, message_ts, reply_thread_ts, event_id, started_by)
-       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev-legacy', ?)`
+      `INSERT INTO agent_tasks (token, task_id, agent_name, channel_id, message_ts, reply_thread_ts, event_id, started_by, context_id)
+       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1')`
     )
       .bind(STARTED_BY_UNKNOWN)
       .run();
@@ -405,7 +406,8 @@ describe("deliverTask: a prompt names whoever started the task", () => {
         messageTs: "1700.1",
         replyThreadTs: "1700.1",
         eventId: "Ev-feed",
-        startedBy: STARTED_BY_PROCESS
+        startedBy: STARTED_BY_PROCESS,
+        contextId: "ctx-1"
       });
 
       await deliverUnstarted("tok-feed", requestId, STARTED_BY_PROCESS, task);

@@ -30,6 +30,7 @@ beforeEach(() => {
 
 const DEFAULT_TASK_DEADLINE_SECONDS =
   TEST_GATE_OPTIONS.defaultTaskDeadlineSeconds;
+const DEFAULT_CONTEXT_SCOPE = TEST_GATE_OPTIONS.defaultContextScope;
 
 describe("agents", () => {
   it("migration seed: admin and onboarding agents exist", async () => {
@@ -61,13 +62,13 @@ describe("agents", () => {
     // about the tenant this test is named for.
     await expect(
       env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, task_deadline_seconds) VALUES ('no-tenant', 'remote', 1, 'mention', 'https://example.com/x', 3600)"
+        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, task_deadline_seconds, context_scope) VALUES ('no-tenant', 'remote', 1, 'mention', 'https://example.com/x', 3600, 'channel')"
       ).run()
     ).rejects.toThrow();
 
     await expect(
       env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('empty-tenant', 'remote', 1, 'mention', 'https://example.com/x', '', 3600)"
+        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('empty-tenant', 'remote', 1, 'mention', 'https://example.com/x', '', 3600, 'channel')"
       ).run()
     ).rejects.toThrow();
   });
@@ -82,7 +83,7 @@ describe("agents", () => {
   it("resolves an agent for a mapped channel", async () => {
     // Insert a custom agent directly, then map it to a channel.
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('custom-x', 'remote', 1, 'mention', 'https://example.com/custom-x', 'main', 3600)"
+      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-x', 'remote', 1, 'mention', 'https://example.com/custom-x', 'main', 3600, 'channel')"
     ).run();
     await env.DB.prepare(
       "INSERT INTO agent_channels (channel_id, agent_name) VALUES ('C_MAP', 'custom-x')"
@@ -128,7 +129,7 @@ describe("agents.task_deadline_seconds", () => {
     // storing an hour nobody chose.
     await expect(
       env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id) VALUES ('no-deadline', 'remote', 1, 'mention', 'https://example.com/n', 'main')"
+        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, context_scope) VALUES ('no-deadline', 'remote', 1, 'mention', 'https://example.com/n', 'main', 'channel')"
       ).run()
     ).rejects.toThrow(/NOT NULL/i);
 
@@ -184,6 +185,65 @@ describe("agents.task_deadline_seconds", () => {
     expect((await getAgent("deadline-chosen"))?.taskDeadlineSeconds).toBe(
       DEFAULT_TASK_DEADLINE_SECONDS
     );
+  });
+});
+
+describe("agents.context_scope", () => {
+  it("backfills the built-ins with the default and leaves no default in the live DDL", async () => {
+    // 0027's copy step: the seed predates the column, as it does the deadline.
+    expect((await getAgent("admin"))?.contextScope).toBe("channel");
+    expect((await getAgent("onboarding"))?.contextScope).toBe("channel");
+
+    const ddl = await env.DB.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'"
+    ).first<{ sql: string }>();
+    const column = ddl!.sql
+      .split("\n")
+      .find((l) => l.includes("context_scope"));
+    expect(column).toBeDefined();
+    expect(column!.toUpperCase()).toContain("NOT NULL");
+    expect(column!.toUpperCase()).not.toContain("DEFAULT");
+  });
+
+  it("is required by the database", async () => {
+    // The shape the insert had before this column existed.
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('no-scope', 'remote', 1, 'mention', 'https://example.com/s', 'main', 3600)"
+      ).run()
+    ).rejects.toThrow(/NOT NULL/i);
+  });
+
+  it("is written by registerAgent and patched by updateAgent", async () => {
+    // Omitted: `channel`, written by `registerAgent` from the config constant.
+    // This is the test that fails if a later change leans on a database
+    // default instead.
+    const defaulted = await registerAgent({
+      name: "scope-default",
+      kind: "remote",
+      a2aEndpoint: "https://example.com/scope-default",
+      tenantId: "main",
+      notifyOn: "mention"
+    });
+    expect(DEFAULT_CONTEXT_SCOPE).toBe("channel");
+    expect(defaulted.contextScope).toBe("channel");
+
+    const chosen = await registerAgent({
+      name: "scope-chosen",
+      kind: "remote",
+      a2aEndpoint: "https://example.com/scope-chosen",
+      tenantId: "main",
+      notifyOn: "mention",
+      contextScope: "thread"
+    });
+    expect(chosen.contextScope).toBe("thread");
+
+    await updateAgent("scope-chosen", { contextScope: "agent" });
+    expect((await getAgent("scope-chosen"))?.contextScope).toBe("agent");
+
+    // Absent leaves the stored value alone, like every other patch field.
+    await updateAgent("scope-chosen", { enabled: false });
+    expect((await getAgent("scope-chosen"))?.contextScope).toBe("agent");
   });
 });
 
@@ -248,7 +308,7 @@ describe("agentRenderIdentity", () => {
 
   it("uses the row as-is for a custom agent", async () => {
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, display_name, icon_url, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('custom-y', 'remote', 'Custom Y', 'https://gw.example.com/icons/custom-y/cc.jpg', 1, 'mention', 'https://example.com/y', 'main', 3600)"
+      "INSERT OR IGNORE INTO agents (name, kind, display_name, icon_url, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-y', 'remote', 'Custom Y', 'https://gw.example.com/icons/custom-y/cc.jpg', 1, 'mention', 'https://example.com/y', 'main', 3600, 'channel')"
     ).run();
     const agent = await getAgent("custom-y");
     expect(await agentRenderIdentity(agent!)).toEqual({
@@ -265,7 +325,7 @@ describe("agentRenderIdentity", () => {
     await setAdminDisplayName("Ops Bot");
     await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, display_name, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('impostor', 'remote', 'Impostor', 1, 'mention', 'https://impostor.example.com/a2a', 'admin', 3600)"
+      "INSERT OR IGNORE INTO agents (name, kind, display_name, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('impostor', 'remote', 'Impostor', 1, 'mention', 'https://impostor.example.com/a2a', 'admin', 3600, 'channel')"
     ).run();
     const agent = await getAgent("impostor");
     expect(agent?.tenantId).toBe("admin");
@@ -279,7 +339,7 @@ describe("agentRenderIdentity", () => {
     await setAdminDisplayName("Ops Bot");
     await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('custom-w', 'remote', 1, 'mention', 'https://example.com/w', 'main', 3600)"
+      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-w', 'remote', 1, 'mention', 'https://example.com/w', 'main', 3600, 'channel')"
     ).run();
     const agent = await getAgent("custom-w");
     expect(await agentRenderIdentity(agent!)).toEqual({
@@ -290,7 +350,7 @@ describe("agentRenderIdentity", () => {
 
   it("falls back to the machine name when an agent has no display name", async () => {
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('custom-z', 'remote', 1, 'mention', 'https://example.com/z', 'main', 3600)"
+      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-z', 'remote', 1, 'mention', 'https://example.com/z', 'main', 3600, 'channel')"
     ).run();
     const agent = await getAgent("custom-z");
     expect(await agentRenderIdentity(agent!)).toEqual({

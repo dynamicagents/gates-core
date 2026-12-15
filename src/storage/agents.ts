@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "./client.js";
 import * as schema from "./schema.js";
+import type { ContextScope } from "./schema.js";
 import { getAdminDisplayName, getAdminIconUrl } from "./configs.js";
 import { channel, gateOptions } from "../worker/install.js";
 
@@ -36,10 +37,16 @@ export interface RegisterAgentInput {
    * so no reader has to coalesce.
    */
   taskDeadlineSeconds?: number;
+  /**
+   * How far this agent's `contextId` reaches. Optional *here* only, as
+   * `taskDeadlineSeconds` is: omitted, the row is written with the gate's
+   * `defaultContextScope` (see `GateOptions`).
+   */
+  contextScope?: ContextScope;
   /** Pinned AgentCard signing identity (custom agents; verified at registration). */
   cardSigningJku?: string | null;
   cardSigningKid?: string | null;
-  /** Gatekeeper-hosted, admin-generated avatar URL (never sourced from the AgentCard). */
+  /** Gate-hosted, admin-generated avatar URL (never sourced from the AgentCard). */
   iconUrl?: string | null;
 }
 
@@ -61,6 +68,11 @@ export interface UpdateAgentPatch {
    * agent's budget once, when it first sees the task.
    */
   taskDeadlineSeconds?: number;
+  /**
+   * New context scope. It applies to tasks started after the change: an open
+   * task keeps the `contextId` it was started with (`agent_tasks.context_id`).
+   */
+  contextScope?: ContextScope;
   cardSigningJku?: string | null;
   cardSigningKid?: string | null;
 }
@@ -71,8 +83,13 @@ export interface UpdateAgentPatch {
  * `displayName` is sanitized here, at the write, so no unsafe name can enter the
  * table in the first place, through the installed channel's `sanitizeName`. This is the last
  * writer in the path, and the admin tools reject a *human-chosen* name outright
- * rather than silently rewriting it; sanitizing here covers the names the gatekeeper
+ * rather than silently rewriting it; sanitizing here covers the names the gate
  * does not control (a remote agent's own A2A card).
+ *
+ * The channel is the only sink this makes a name safe for. A built-in also
+ * reads the name, in a tool result, where it is data rather than a speaker: a
+ * speaker is named only by the `<turn>` that opens a user message, so a card
+ * name that spells a wrapper is text.
  */
 export async function registerAgent(
   input: RegisterAgentInput
@@ -94,6 +111,8 @@ export async function registerAgent(
       // chose.
       taskDeadlineSeconds:
         input.taskDeadlineSeconds ?? gateOptions().defaultTaskDeadlineSeconds,
+      // Written explicitly for the same reason.
+      contextScope: input.contextScope ?? gateOptions().defaultContextScope,
       cardSigningJku: input.cardSigningJku ?? null,
       cardSigningKid: input.cardSigningKid ?? null
     })
@@ -277,6 +296,9 @@ export async function updateAgent(
       ...(patch.notifyOn !== undefined ? { notifyOn: patch.notifyOn } : {}),
       ...(patch.taskDeadlineSeconds !== undefined
         ? { taskDeadlineSeconds: patch.taskDeadlineSeconds }
+        : {}),
+      ...(patch.contextScope !== undefined
+        ? { contextScope: patch.contextScope }
         : {}),
       ...(patch.cardSigningJku !== undefined
         ? { cardSigningJku: patch.cardSigningJku }

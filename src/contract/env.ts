@@ -2,7 +2,7 @@
  * The Worker `env` slice core reads, declared structurally.
  *
  * A published package cannot name the ambient `Env` that `wrangler types`
- * generates in the deploying gatekeeper, so core never does. The gatekeeper's
+ * generates in the deploying gate, so core never does. The gate's
  * generated `Env` satisfies this slice with no cast.
  *
  * Only what core itself reads is here. The built-in agents' signing key and a
@@ -13,7 +13,7 @@ export interface GateEnv {
   /** The registry: agents, tasks, prompts, configuration. */
   DB: D1Database;
   /**
-   * The gatekeeper's Ed25519 private JWK, as JSON. Signs every token core
+   * The gate's Ed25519 private JWK, as JSON. Signs every token core
    * mints toward an agent; its public half is what the JWKS route serves.
    */
   GATEKEEPER_JWT_PRIVATE_KEY: string;

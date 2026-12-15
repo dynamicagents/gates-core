@@ -30,7 +30,7 @@ export { NOTIFICATIONS_PATH } from "./path.js";
 
 const OK = () => new Response("ok", { status: 200 });
 
-/** Record a gatekeeper-controlled callback rejection for the deadline backstop. */
+/** Record a gate-controlled callback rejection for the deadline backstop. */
 async function captureCallbackError(
   token: string,
   message: string
@@ -71,6 +71,10 @@ export async function handleRemoteAgentNotification(
     // posted. A 200 (not an error) is deliberate: it retires the remote's retry
     // ladder instead of inviting it to keep hammering a decision that will not
     // change.
+    //
+    // This read only spares a finished task the verification below. It is not
+    // the last word: a stop can land while that verification waits on the
+    // agent's key host, so delivery reads the row again before it posts.
     console.log("[notifications] dropping callback for a finished task", {
       agent: row.agentName,
       taskId: row.taskId,
@@ -157,7 +161,7 @@ export async function handleRemoteAgentNotification(
   // A2A v1.0 push notifications carry the protobuf-JSON of a `StreamResponse`
   // (the same envelope the streaming transports use), not the bare `Task` v0.3
   // POSTed. Parse it through the generated decoder so enum names and part
-  // shapes are normalized, then flatten to the gatekeeper's task view: an
+  // shapes are normalized, then flatten to the gate's task view: an
   // envelope that advances no task lifecycle (an artifact delta, or a
   // stand-alone message) carries nothing this callback can deliver.
   let body: unknown;

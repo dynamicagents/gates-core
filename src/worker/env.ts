@@ -7,7 +7,7 @@ import type { GateEnv } from "../contract/env.js";
  * `env` is typed as the ambient `Cloudflare.Env`, which this package generates
  * empty on purpose (`--include-env=false`, see `tsconfig.json`): a published
  * package cannot know a deployment's bindings. The assertion narrows it to the
- * structural slice core reads, which the deploying gatekeeper's own `Env`
+ * structural slice core reads, which the deploying gate's own `Env`
  * satisfies; it is the one place core names that slice against the runtime.
  */
 export function gateEnv(): GateEnv {

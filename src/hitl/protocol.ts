@@ -14,15 +14,16 @@ import {
 } from "@dynamicagents/g2a-protocol";
 import { isRecord } from "../util/json.js";
 import { dataOf, dataPart, textPart } from "../a2a/parts.js";
+import { renderTurn, type TurnContext } from "../dispatch/turn.js";
 
 /**
  * Human-in-the-loop (HITL) over A2A: how an agent asks a person something
- * through this gatekeeper, and how the answers get back.
+ * through this gate, and how the answers get back.
  *
  * A2A carries the exchange but standardizes nothing inside it — a part's `data`
  * is arbitrary JSON — so the two sides must agree on what a `data` part holds and
  * what its `type` is called. That agreement is not ours to make alone: the names
- * and shapes live in `@dynamicagents/g2a-protocol`, the only thing a gatekeeper
+ * and shapes live in `@dynamicagents/g2a-protocol`, the only thing a gate
  * and the agent runtime can both hold.
  *
  * What stays here is everything this side *enforces*, and nothing about Slack:
@@ -31,9 +32,9 @@ import { dataOf, dataPart, textPart } from "../a2a/parts.js";
  * channel's.
  *
  * Only the request is validated, because only the request arrives here. The
- * answer and the timeout are what this side *sends*; the side that reads them is
- * `@dynamicagents/core/a2a`'s `readHumanReply`, so what either is allowed to
- * hold is stated there, once, and the deploying gatekeeper's HITL contract spec
+ * answer and the timeout are what this side *sends*; the side that reads them
+ * is `@dynamicagents/agents-core/a2a`'s `readHumanReply`, so what either is
+ * allowed to hold is stated there, once, and the deploying gate's HITL contract spec
  * drives that reader over what the builders here emit.
  *
  * Flow:
@@ -45,9 +46,9 @@ import { dataOf, dataPart, textPart } from "../a2a/parts.js";
  *   but the questions it has already asked. Which update raises a prompt and
  *   which parks the row is enforced by the push-notification boundary, and
  *   explained there.
- * - The gatekeeper renders it, captures the answers, and resumes the task with
+ * - The gate renders it, captures the answers, and resumes the task with
  *   a new message carrying a {@link HITL_RESPONSE_TYPE} data part.
- * - On TTL expiry the gatekeeper sends a {@link HITL_TIMEOUT_TYPE} data part instead.
+ * - On TTL expiry the gate sends a {@link HITL_TIMEOUT_TYPE} data part instead.
  */
 
 export {
@@ -92,11 +93,11 @@ function distinct(ids: string[]): boolean {
   return new Set(ids).size === ids.length;
 }
 
-/** An agent → gatekeeper form: why it asks, and the questions to answer together. */
+/** An agent → gate form: why it asks, and the questions to answer together. */
 export const hitlRequestSchema = z
   .object({
     type: z.literal(HITL_REQUEST_TYPE),
-    /** Agent-chosen, unique per request — the gatekeeper's correlation key. */
+    /** Agent-chosen, unique per request — the gate's correlation key. */
     requestId: nonEmpty,
     prompt: nonEmpty.optional(),
     questions: z.array(questionSchema).min(1)
@@ -197,14 +198,19 @@ export function answersText(
 }
 
 /**
- * Build the parts of the resume message the gatekeeper sends back onto the task:
- * the answers in words, which a non-HITL client sees and the agent's size bound
- * measures, and the structured answers.
+ * Build the parts of the resume message the gate sends back onto the task:
+ * the answers in words and the structured answers.
+ *
+ * The words are the answer's turn, which the agent hands its model as it does
+ * any message's text, so they go in the `<turn>` wrapper every turn gets,
+ * naming whoever answered: anyone in the channel may, and that need not be
+ * whoever asked.
  */
 export function buildHitlResponseParts(input: {
   request: HitlRequest;
   answeredBy: string;
   answers: Record<string, HitlAnswer>;
+  turn: TurnContext;
 }): Part[] {
   const data: HitlResponseData = {
     type: HITL_RESPONSE_TYPE,
@@ -212,7 +218,10 @@ export function buildHitlResponseParts(input: {
     answeredBy: input.answeredBy,
     answers: input.answers
   };
-  return [textPart(answersText(input.request, input.answers)), dataPart(data)];
+  return [
+    textPart(renderTurn(answersText(input.request, input.answers), input.turn)),
+    dataPart(data)
+  ];
 }
 
 /** Build the parts of the timeout message sent when a HITL prompt expires. */

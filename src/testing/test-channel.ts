@@ -155,13 +155,14 @@ export function testChannel(options: TestChannelOptions = {}): TestChannel {
 }
 
 /**
- * The timing policy specs install with: the values the Slack gatekeeper
+ * The timing policy specs install with: the values the Slack gate
  * deploys, so a spec's defaults match production's.
  */
 export const TEST_GATE_OPTIONS: GateOptions = {
   hitlTtlSeconds: 7 * 24 * 60 * 60,
   defaultTaskDeadlineSeconds: 60 * 60,
-  taskRetentionSeconds: 30 * 24 * 60 * 60
+  taskRetentionSeconds: 30 * 24 * 60 * 60,
+  defaultContextScope: "channel"
 };
 
 /**

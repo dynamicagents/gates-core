@@ -131,12 +131,22 @@ export type HumanAnswerOutcome =
  * spending the time the send has. It is awaited before the prompt's final
  * update, so it can never land on top of it, and its failure is logged and
  * ignored, since it is cosmetic.
+ *
+ * The channel resolves the answer's `<turn>`, but who it names is core's to
+ * hold: a built-in reads the speaker off that wrapper, so a turn naming anyone
+ * but `answeredBy` is refused before the form is claimed.
  */
 export async function answerHumanPrompt(
   requestId: string,
   submission: HitlSubmission,
   sending?: (claimed: HitlFormRow) => Promise<void>
 ): Promise<HumanAnswerOutcome> {
+  if (submission.turn.author.id !== submission.answeredBy) {
+    throw new Error(
+      `BUG: an answer by ${submission.answeredBy} came in a turn naming ` +
+        `${submission.turn.author.id}`
+    );
+  }
   const claimed = await claimHitlAnswer(requestId, submission);
   if (!claimed) {
     return { kind: "not-open", form: await getHitlForm(requestId) };

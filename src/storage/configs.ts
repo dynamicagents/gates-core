@@ -6,7 +6,7 @@ import { channel } from "../worker/install.js";
 /**
  * The deployment's key/value configuration store — one scope, because there is
  * one deployment: a Worker is bound to a single channel workspace for good, and
- * the gatekeeper no longer partitions anything below it. The table,
+ * the gate no longer partitions anything below it. The table,
  * `workspace_configs`, is keyed by `key` alone.
  *
  * Core owns the generic keys. A channel package keeps its own keys (Slack's
@@ -64,7 +64,7 @@ export const SystemConfigKeys = {
   PUBLIC_URL: "public_url",
   /**
    * Slack channel id of the one admin channel — the channel named by
-   * `ADMIN_CHANNEL_NAME` in the deploying gatekeeper, resolved to an id by reconcile.
+   * `ADMIN_CHANNEL_NAME` in the deploying gate, resolved to an id by reconcile.
    * Membership of it is the admin permission, so this row is what every
    * admin-channel check reads (see {@link isAdminChannel}).
    *
@@ -143,7 +143,7 @@ async function setPublicUrl(url: string): Promise<void> {
 }
 
 /**
- * Record the gatekeeper's public origin, as seen on an inbound request.
+ * Record the gate's public origin, as seen on an inbound request.
  *
  * Call only after the channel has authenticated that request (for Slack, its
  * signature): this value becomes the issuer of every token core mints and the

@@ -8,6 +8,8 @@ import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
 import { parseHitlRequest } from "../hitl/protocol.js";
 import {
   completeAgentTask,
+  getAgentTaskByToken,
+  isTerminalTaskStatus,
   recordReceivedMessageId,
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
@@ -62,14 +64,14 @@ export async function deliverTask(
     const updateId = snapshot.statusMessage?.messageId;
     if (!updateId) {
       throw new TaskDeliveryValidationError(
-        "non-terminal task updates must include a status.message.messageId; the gatekeeper uses this to deduplicate at-least-once delivery"
+        "non-terminal task updates must include a status.message.messageId; the gate uses this to deduplicate at-least-once delivery"
       );
     }
 
     // Claimed once per update, and only on a row that works: a parked row's
     // agent is idle, so an update arriving then is a progress line from before
     // the park, and what wakes a parked task (an answer, a joined message, an
-    // expiry) un-parks it as the gatekeeper sends it. A redelivery repeats
+    // expiry) un-parks it as the gate sends it. A redelivery repeats
     // nothing, the park least of all: it would stop the clock of a task an
     // answer or a join has since resumed. The park goes before the post, so a
     // post that fails and is retried still leaves the task parked.
@@ -105,12 +107,23 @@ export async function deliverTask(
   // Post before completion so a delivery failure leaves the row pending for a
   // retry. A replay after completion becomes a no-op at the boundary.
   if (text || !isChosenOutcome) {
-    await channel().deliver(
-      ref,
-      await reply(
-        isChosenOutcome ? undefined : { state: taskStateLabel(state) }
-      )
+    const answer = await reply(
+      isChosenOutcome ? undefined : { state: taskStateLabel(state) }
     );
+    // Re-read the row: the boundary's `row` was read before it verified the
+    // callback, which waits on the agent's own key host, and a stop that landed
+    // since then must still win. Taken after every await the agent can pace, so
+    // only the channel's own call is left between this decision and the post.
+    const current = await getAgentTaskByToken(token);
+    if (!current || isTerminalTaskStatus(current.status)) {
+      console.log("[notifications] dropping callback for a finished task", {
+        agent: row.agentName,
+        taskId: row.taskId,
+        status: current?.status ?? null
+      });
+      return;
+    }
+    await channel().deliver(ref, answer);
   }
 
   // Tell the channel the event drained only when this was the last pending task

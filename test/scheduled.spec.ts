@@ -58,7 +58,8 @@ describe("scheduled", () => {
       messageTs: "1.1",
       replyThreadTs: null,
       eventId: "Ev-old",
-      startedBy: "U1"
+      startedBy: "U1",
+      contextId: "ctx-1"
     });
     await env.DB.prepare(
       "UPDATE agent_tasks SET created_at = 0 WHERE token = 'tok-old'"

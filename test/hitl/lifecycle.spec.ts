@@ -23,7 +23,7 @@ import {
   installTestChannel,
   type TestChannel
 } from "../../src/testing/index.js";
-import { choiceForm } from "../helpers/hitl.js";
+import { answerTurn, choiceForm } from "../helpers/hitl.js";
 import { useStorageReset } from "../helpers/storage.js";
 
 useStorageReset();
@@ -36,7 +36,7 @@ let channel: TestChannel;
 
 beforeEach(async () => {
   channel = installTestChannel();
-  await recordVerifiedOrigin("https://gatekeeper.test");
+  await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["example.com"]);
   await registerAgent({
     name: "alpha",
@@ -53,7 +53,8 @@ beforeEach(async () => {
     messageTs: "1.1",
     replyThreadTs: "1.1",
     eventId: "Ev1",
-    startedBy: "U1"
+    startedBy: "U1",
+    contextId: "ctx-1"
   });
   await suspendForInput("tok-1");
   await createHitlForm({
@@ -94,7 +95,7 @@ describe("answerHumanPrompt", () => {
 
     const outcome = await answerHumanPrompt(
       "req-1",
-      { answeredBy: "U2", answers: ANSWERS },
+      { answeredBy: "U2", answers: ANSWERS, turn: answerTurn("U2") },
       async () => {
         order.push("sending");
       }
@@ -107,6 +108,22 @@ describe("answerHumanPrompt", () => {
     expect(updates()).toEqual([]);
   });
 
+  it("refuses an answer whose turn names someone else, before claiming it", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await expect(
+      answerHumanPrompt("req-1", {
+        answeredBy: "U2",
+        answers: ANSWERS,
+        turn: answerTurn("UBOSS")
+      })
+    ).rejects.toThrow(/turn naming UBOSS/);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect((await getHitlForm("req-1"))?.status).toBe("awaiting");
+  });
+
   it("reports a prompt that is no longer open without sending anything", async () => {
     await closeOpenHitlPrompts("tok-1", "canceled");
     const fetchSpy = vi.fn();
@@ -114,7 +131,8 @@ describe("answerHumanPrompt", () => {
 
     const outcome = await answerHumanPrompt("req-1", {
       answeredBy: "U2",
-      answers: ANSWERS
+      answers: ANSWERS,
+      turn: answerTurn("U2")
     });
 
     expect(outcome.kind).toBe("not-open");

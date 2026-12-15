@@ -10,15 +10,15 @@ import {
 import {
   IDENTITY_CLAIM,
   getPublicJwks,
-  signGatekeeperToken
+  signGateToken
 } from "../../src/auth/outbound.js";
 import { audienceFor } from "../../src/a2a/endpoint.js";
-import { importGatekeeperPublicKey } from "../helpers/auth.js";
+import { importGatePublicKey } from "../helpers/auth.js";
 
 const AUD = "https://agent.example.com";
 /** Which agent at `AUD` the token authorizes — required on every mint. */
 const TENANT = "main";
-const PUBLIC_URL = "https://gatekeeper.test";
+const PUBLIC_URL = "https://gate.test";
 const EXPECTED_JKU = `${PUBLIC_URL}/.well-known/jwks.json`;
 
 afterEach(() => {
@@ -68,9 +68,9 @@ describe("getPublicJwks", () => {
   });
 });
 
-describe("signGatekeeperToken", () => {
+describe("signGateToken", () => {
   it("round-trips: verifies against the public JWKS with correct claims", async () => {
-    const token = await signGatekeeperToken({
+    const token = await signGateToken({
       audience: AUD,
       issuer: PUBLIC_URL,
       tenant: TENANT,
@@ -89,15 +89,11 @@ describe("signGatekeeperToken", () => {
     expect(header.jku).toBe(EXPECTED_JKU);
     expect(header.kid).toBeTruthy();
 
-    const { payload } = await jwtVerify(
-      token,
-      await importGatekeeperPublicKey(),
-      {
-        issuer: PUBLIC_URL,
-        audience: AUD,
-        algorithms: ["EdDSA"]
-      }
-    );
+    const { payload } = await jwtVerify(token, await importGatePublicKey(), {
+      issuer: PUBLIC_URL,
+      audience: AUD,
+      algorithms: ["EdDSA"]
+    });
     expect(payload.iss).toBe(PUBLIC_URL);
     expect(payload.aud).toBe(AUD);
     expect(payload.sub).toBe("custom:7:analytics");
@@ -110,8 +106,8 @@ describe("signGatekeeperToken", () => {
     });
   });
 
-  it("carries gatekeeper-agent identity only, not user auth fields", async () => {
-    const token = await signGatekeeperToken({
+  it("carries gate-agent identity only, not user auth fields", async () => {
+    const token = await signGateToken({
       audience: AUD,
       issuer: PUBLIC_URL,
       tenant: TENANT,
@@ -121,26 +117,22 @@ describe("signGatekeeperToken", () => {
         kind: "remote"
       }
     });
-    const { payload } = await jwtVerify(
-      token,
-      await importGatekeeperPublicKey(),
-      {
-        issuer: PUBLIC_URL,
-        audience: AUD,
-        algorithms: ["EdDSA"]
-      }
-    );
+    const { payload } = await jwtVerify(token, await importGatePublicKey(), {
+      issuer: PUBLIC_URL,
+      audience: AUD,
+      algorithms: ["EdDSA"]
+    });
     const identity = payload[IDENTITY_CLAIM] as Record<string, unknown>;
     expect(identity).not.toHaveProperty("slackUserId");
     expect(identity).not.toHaveProperty("displayName");
     // The whole claim, not a subset: the person on the other end travels
-    // unverified in the turn text, and nothing about how this gatekeeper is
+    // unverified in the turn text, and nothing about how this gate is
     // organized internally travels at all.
     expect(Object.keys(identity).sort()).toEqual(["key", "kind", "name"]);
   });
 
   it("rejects a token presented to the wrong audience", async () => {
-    const token = await signGatekeeperToken({
+    const token = await signGateToken({
       audience: AUD,
       issuer: PUBLIC_URL,
       tenant: TENANT,
@@ -151,7 +143,7 @@ describe("signGatekeeperToken", () => {
       }
     });
     await expect(
-      jwtVerify(token, await importGatekeeperPublicKey(), {
+      jwtVerify(token, await importGatePublicKey(), {
         issuer: PUBLIC_URL,
         audience: "https://someone-else.example.com",
         algorithms: ["EdDSA"]
@@ -166,14 +158,14 @@ describe("signGatekeeperToken", () => {
      *
      * This is the breaking half of the change: the token names one agent's exact
      * endpoint, so a sibling on the same host rejects it — and so does anything
-     * still verifying the bare origin, which is why the gatekeeper and its
+     * still verifying the bare origin, which is why the gate and its
      * registered agents have to deploy together.
      */
     const ORIGIN = "https://agent.example.com";
     const ENDPOINT = `${ORIGIN}/proactive/a2a`;
 
     const verifyAs = async (audience: string) => {
-      const token = await signGatekeeperToken({
+      const token = await signGateToken({
         audience: audienceFor(ENDPOINT),
         issuer: PUBLIC_URL,
         tenant: TENANT,
@@ -183,7 +175,7 @@ describe("signGatekeeperToken", () => {
           kind: "remote"
         }
       });
-      return jwtVerify(token, await importGatekeeperPublicKey(), {
+      return jwtVerify(token, await importGatePublicKey(), {
         issuer: PUBLIC_URL,
         audience,
         algorithms: ["EdDSA"]
@@ -214,7 +206,7 @@ describe("signGatekeeperToken", () => {
   });
 
   it("rejects a tampered signature", async () => {
-    const token = await signGatekeeperToken({
+    const token = await signGateToken({
       audience: AUD,
       issuer: PUBLIC_URL,
       tenant: TENANT,
@@ -228,7 +220,7 @@ describe("signGatekeeperToken", () => {
     const flipped = s[0] === "A" ? "B" : "A";
     const tampered = `${h}.${p}.${flipped}${s.slice(1)}`;
     await expect(
-      jwtVerify(tampered, await importGatekeeperPublicKey(), {
+      jwtVerify(tampered, await importGatePublicKey(), {
         issuer: PUBLIC_URL,
         audience: AUD,
         algorithms: ["EdDSA"]
@@ -239,7 +231,7 @@ describe("signGatekeeperToken", () => {
   it("rejects an expired token", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2025-01-01T00:00:00Z"));
-    const token = await signGatekeeperToken({
+    const token = await signGateToken({
       audience: AUD,
       issuer: PUBLIC_URL,
       tenant: TENANT,
@@ -252,7 +244,7 @@ describe("signGatekeeperToken", () => {
     // Advance past the 120s TTL.
     vi.setSystemTime(new Date("2025-01-01T00:05:00Z"));
     await expect(
-      jwtVerify(token, await importGatekeeperPublicKey(), {
+      jwtVerify(token, await importGatePublicKey(), {
         issuer: PUBLIC_URL,
         audience: AUD,
         algorithms: ["EdDSA"]

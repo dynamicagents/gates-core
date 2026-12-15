@@ -19,7 +19,7 @@ import {
 import { testEnv as env } from "./helpers/env.js";
 import { makeKey, signJwt, type TestKey } from "./helpers/auth.js";
 import { makeTask, notificationBody, taskEnvelope } from "./helpers/a2a.js";
-import { choiceForm } from "./helpers/hitl.js";
+import { answerTurn, choiceForm } from "./helpers/hitl.js";
 import { useStorageReset } from "./helpers/storage.js";
 import { dataPart, textPart } from "../src/a2a/parts.js";
 import type {
@@ -64,7 +64,13 @@ import { createGate, type Gate } from "../src/worker/index.js";
 
 useStorageReset();
 
-const ORIGIN = "https://gatekeeper.test";
+/**
+ * The `contextId` a case hands `dispatchToAgent` where which one it is does not
+ * matter: the channel decides it before the dispatch, with `contextIdFor`.
+ */
+const SENT_CONTEXT = "agent=test&channel=C1";
+
+const ORIGIN = "https://gate.test";
 const CALLBACK_URL = `${ORIGIN}${NOTIFICATIONS_PATH}`;
 const ENDPOINT = "https://agent.example.com/a2a";
 const AGENT_JKU = "https://agent.example.com/.well-known/jwks.json";
@@ -188,7 +194,8 @@ async function recordTask(
     messageTs: "1700.1",
     replyThreadTs: "1700.1",
     eventId,
-    startedBy: "U1"
+    startedBy: "U1",
+    contextId: "ctx-1"
   });
 }
 
@@ -308,7 +315,7 @@ describe("a remote agent's task, end to end", () => {
 
   /** Dispatch to alpha and record its row, as the channel's fan-out does. */
   async function dispatched(eventId: string): Promise<string> {
-    const result = await dispatchToAgent(ALPHA, payload(eventId));
+    const result = await dispatchToAgent(ALPHA, payload(eventId), SENT_CONTEXT);
     if (result.kind !== "accepted") throw new Error("not accepted");
     await recordTask(result.token, "alpha", eventId);
     return result.token;
@@ -371,7 +378,7 @@ describe("a remote agent's task, end to end", () => {
     expect((await getAgentTaskByToken(token))?.status).toBe("awaiting-input");
 
     const answers: Record<string, HitlAnswer> = { q1: { optionIds: ["o0"] } };
-    const answer = { answeredBy: "U2", answers };
+    const answer = { answeredBy: "U2", answers, turn: answerTurn("U2") };
     const outcome = await answerHumanPrompt("req-ask", answer);
 
     expect(outcome.kind).toBe("answered");
@@ -393,7 +400,8 @@ describe("a remote agent's task, end to end", () => {
     // First answer wins: a second sends nothing.
     const again = await answerHumanPrompt("req-ask", {
       ...answer,
-      answeredBy: "U3"
+      answeredBy: "U3",
+      turn: answerTurn("U3")
     });
     expect(again.kind).toBe("not-open");
     expect(
@@ -487,10 +495,14 @@ describe("a built-in agent", () => {
   beforeEach(() => install({ builtins: builtins() }));
 
   it("is dispatched through the channel's transport, never the network", async () => {
-    const result = await dispatchToAgent(ADMIN, {
-      ...payload("Ev-admin", ADMIN_CHANNEL),
-      metadata: { agentKind: "local", tenant: "admin" }
-    });
+    const result = await dispatchToAgent(
+      ADMIN,
+      {
+        ...payload("Ev-admin", ADMIN_CHANNEL),
+        metadata: { agentKind: "local", tenant: "admin" }
+      },
+      SENT_CONTEXT
+    );
 
     expect(result.kind).toBe("accepted");
     expect(fetch).not.toHaveBeenCalled();
@@ -505,10 +517,14 @@ describe("a built-in agent", () => {
 
   it("is never called as the admin from a channel but the admin channel", async () => {
     await expect(
-      dispatchToAgent(ADMIN, {
-        ...payload("Ev-elsewhere", "C_OTHER"),
-        metadata: { agentKind: "local", tenant: "admin" }
-      })
+      dispatchToAgent(
+        ADMIN,
+        {
+          ...payload("Ev-elsewhere", "C_OTHER"),
+          metadata: { agentKind: "local", tenant: "admin" }
+        },
+        SENT_CONTEXT
+      )
     ).rejects.toThrow();
     expect(channel.builtins?.identityFor).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
@@ -580,13 +596,17 @@ describe("a channel with no built-ins", () => {
 
   it("refuses to dispatch a built-in row, saying why", async () => {
     await expect(
-      dispatchToAgent(ADMIN, {
-        ...payload("Ev-none", ADMIN_CHANNEL),
-        metadata: { agentKind: "local", tenant: "admin" }
-      })
+      dispatchToAgent(
+        ADMIN,
+        {
+          ...payload("Ev-none", ADMIN_CHANNEL),
+          metadata: { agentKind: "local", tenant: "admin" }
+        },
+        SENT_CONTEXT
+      )
     ).rejects.toThrow(BuiltinUnavailableError);
     await expect(
-      dispatchToAgent(ADMIN, payload("Ev-none", ADMIN_CHANNEL))
+      dispatchToAgent(ADMIN, payload("Ev-none", ADMIN_CHANNEL), SENT_CONTEXT)
     ).rejects.toThrow(/declares no built-ins/);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -618,7 +638,7 @@ describe("privilege", () => {
 
   it("never dispatches a remote row whose tenant is `admin` as the admin", async () => {
     // `tenantId` is typed by whoever registers the agent; `kind` is the
-    // gatekeeper's. A remote row naming the admin tenant, in the admin channel,
+    // gate's. A remote row naming the admin tenant, in the admin channel,
     // still goes over the network as itself.
     const mallory: DispatchAgentRef = {
       ...ALPHA,
@@ -626,10 +646,14 @@ describe("privilege", () => {
       tenantId: "admin"
     };
 
-    const result = await dispatchToAgent(mallory, {
-      ...payload("Ev-escalate", ADMIN_CHANNEL),
-      metadata: { agentKind: "remote", tenant: "admin" }
-    });
+    const result = await dispatchToAgent(
+      mallory,
+      {
+        ...payload("Ev-escalate", ADMIN_CHANNEL),
+        metadata: { agentKind: "remote", tenant: "admin" }
+      },
+      SENT_CONTEXT
+    );
 
     expect(result.kind).toBe("accepted");
     expect(channel.builtins?.identityFor).not.toHaveBeenCalled();

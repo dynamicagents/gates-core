@@ -37,7 +37,8 @@ beforeEach(async () => {
     messageTs: "1.1",
     replyThreadTs: null,
     eventId: "Ev1",
-    startedBy: "U1"
+    startedBy: "U1",
+    contextId: "ctx-1"
   });
 });
 

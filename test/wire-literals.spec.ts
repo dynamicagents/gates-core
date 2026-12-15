@@ -13,6 +13,7 @@ import {
   timeoutAgentTask
 } from "./helpers/legacy-gatekeeper.js";
 import { buildAgentCard } from "../src/a2a/card.js";
+import { contextIdFor } from "../src/dispatch/index.js";
 import { registerAgent } from "../src/storage/agents.js";
 import {
   createAgentTask,
@@ -28,11 +29,11 @@ import {
   setPublicUrl
 } from "./helpers/legacy-gatekeeper.js";
 import { makeTask } from "./helpers/a2a.js";
-import { choiceForm } from "./helpers/hitl.js";
+import { ANSWER_TURN, choiceForm } from "./helpers/hitl.js";
 import { useStorageReset } from "./helpers/storage.js";
 
 /**
- * The values the gatekeeper puts on the wire, written out as literals.
+ * The values the gate puts on the wire, written out as literals.
  *
  * A remote agent keys its dedupe on the `messageId`, its conversation memory on
  * the `contextId`, and echoes the push `token` back to correlate a callback with
@@ -47,7 +48,7 @@ import { useStorageReset } from "./helpers/storage.js";
 
 useStorageReset();
 
-const ORIGIN = "https://gatekeeper.test";
+const ORIGIN = "https://gate.test";
 const ENDPOINT = "https://remote.example.com/a2a";
 const AGENT = {
   name: "alpha",
@@ -127,6 +128,22 @@ describe("wire literals", () => {
     ).toBe("4ahmxfmv1nq3uxd45cz");
   });
 
+  // The `contextId` a new task gets under each scope. The thread scope's is the
+  // one the gate always sent before scopes existed, pinned through a dispatch
+  // below; `channel` is the default an agent is registered with.
+  it("gives each context scope its literal contextId", async () => {
+    const ref = { channelId: "C0FIXED", threadKey: "1700000000.000100" };
+    expect(await contextIdFor(AGENT, "agent", ref)).toBe(
+      "agent=remote%3Aalpha"
+    );
+    expect(await contextIdFor(AGENT, "channel", ref)).toBe(
+      "agent=remote%3Aalpha&channel=C0FIXED"
+    );
+    expect(await contextIdFor(AGENT, "thread", ref)).toBe(
+      "agent=remote%3Aalpha&channel=C0FIXED&thread=1700000000.000100"
+    );
+  });
+
   it("sends a dispatch with the literal messageId, contextId and push token", async () => {
     const sent: Sent[] = [];
     stubRemote(sent);
@@ -153,7 +170,7 @@ describe("wire literals", () => {
       "agent=remote%3Aalpha&channel=C0FIXED&thread=1700000000.000100"
     );
     expect(sent[0].pushToken).toBe("4ahmxfmv1nq3uxd45cz");
-    expect(sent[0].pushUrl).toBe("https://gatekeeper.test/a2a/notifications");
+    expect(sent[0].pushUrl).toBe("https://gate.test/a2a/notifications");
   });
 
   describe("continuations of a parked task", () => {
@@ -170,7 +187,9 @@ describe("wire literals", () => {
         messageTs: "1700000000.000100",
         replyThreadTs: "1700000000.000100",
         eventId: "Ev-fixed",
-        startedBy: "U0FIXED"
+        startedBy: "U0FIXED",
+        contextId:
+          "agent=remote%3Aalpha&channel=C0FIXED&thread=1700000000.000100"
       });
       await suspendForInput(TOKEN);
       await createHitlForm({
@@ -198,7 +217,8 @@ describe("wire literals", () => {
       expect(
         await resumeAgentTask(row, {
           answers: { q1: { optionIds: ["approve"] } },
-          answeredBy: "U0FIXED"
+          answeredBy: "U0FIXED",
+          turn: ANSWER_TURN
         })
       ).toBe("resumed");
 

@@ -72,8 +72,12 @@ function posts(): Posted[] {
     });
 }
 
-/** Stub fetch to serve the pinned JWKS; everything else 404s. */
-function stubFetch(key: TestKey) {
+/**
+ * Stub fetch to serve the pinned JWKS; everything else 404s. `onJwks` runs
+ * while the boundary is waiting on the agent's key host, before the keys are
+ * served: the window an agent paces.
+ */
+function stubFetch(key: TestKey, opts: { onJwks?: () => Promise<void> } = {}) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -84,6 +88,7 @@ function stubFetch(key: TestKey) {
             ? input.toString()
             : input.url;
       if (url === JKU) {
+        await opts.onJwks?.();
         return new Response(JSON.stringify({ keys: [key.publicJwk] }), {
           status: 200
         });
@@ -180,7 +185,8 @@ beforeEach(async () => {
     messageTs: "1700.1",
     replyThreadTs: null,
     eventId: "Ev1",
-    startedBy: "U1"
+    startedBy: "U1",
+    contextId: "ctx-1"
   });
 });
 
@@ -221,7 +227,7 @@ describe("handleRemoteAgentNotification", () => {
   });
 
   it("drops a reply that lands after the task was canceled", async () => {
-    // A stop (a person's, or the gatekeeper's processing deadline) ends the task
+    // A stop (a person's, or the gate's processing deadline) ends the task
     // here even if the agent runs on. Its eventual reply must not reach the
     // thread, and the 200 is deliberate: it retires the remote's retry ladder
     // rather than inviting it to keep re-posting a verdict that won't change.
@@ -237,6 +243,44 @@ describe("handleRemoteAgentNotification", () => {
     expect(posts()).toHaveLength(0);
     expect((await getAgentTaskByToken(NTOK))?.status).toBe("canceled");
   });
+
+  // The boundary reads the row before it verifies the callback, and verifying
+  // waits on the agent's own key host, a wait the agent paces. A stop that lands
+  // during it must still win, so the decision to post cannot rest on that read.
+  it.each([
+    {
+      update: "a final reply",
+      task: makeTask("Too late — I finished anyway")
+    },
+    {
+      update: "a progress update",
+      task: makeStatusTask("Still going after the stop", {
+        state: TaskState.TASK_STATE_WORKING,
+        messageId: "p1"
+      })
+    }
+  ])(
+    "drops $update when the stop lands while the callback is verified",
+    async ({ task }) => {
+      let stoppedMidFlight = false;
+      stubFetch(key, {
+        onJwks: async () => {
+          stoppedMidFlight = await markAgentTaskCanceled(NTOK);
+        }
+      });
+      const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
+
+      const res = await handleRemoteAgentNotification(
+        callbackRequest(bearer, NTOK, task)
+      );
+
+      // The stop committed mid-flight, after the boundary's first read.
+      expect(stoppedMidFlight).toBe(true);
+      expect(res.status).toBe(200);
+      expect(posts()).toHaveLength(0);
+      expect((await getAgentTaskByToken(NTOK))?.status).toBe("canceled");
+    }
+  );
 
   it("rejects a callback whose token is signed for the wrong audience", async () => {
     stubFetch(key);
@@ -486,7 +530,7 @@ describe("handleRemoteAgentNotification", () => {
     expect((await getAgentTaskByToken(NTOK))?.status).toBe("pending");
   });
 
-  it("surfaces a gatekeeper notice and completes on a terminal failure with no text", async () => {
+  it("surfaces a gate notice and completes on a terminal failure with no text", async () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
     const failed = buildTask({ state: TaskState.TASK_STATE_FAILED });
@@ -656,7 +700,8 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
       messageTs: "1700.1",
       replyThreadTs: null,
       eventId: `Ev-${token}`,
-      startedBy: "U1"
+      startedBy: "U1",
+      contextId: "ctx-1"
     });
   }
 

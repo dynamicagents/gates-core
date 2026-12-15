@@ -16,7 +16,8 @@ import type { GateOptions } from "./options.js";
 const OPTIONS: GateOptions = {
   hitlTtlSeconds: 7 * 24 * 60 * 60,
   defaultTaskDeadlineSeconds: 60 * 60,
-  taskRetentionSeconds: 30 * 24 * 60 * 60
+  taskRetentionSeconds: 30 * 24 * 60 * 60,
+  defaultContextScope: "channel"
 };
 
 function unused(): never {
@@ -94,6 +95,20 @@ describe("createGate", () => {
         options: { ...OPTIONS, [key]: value }
       })
     ).toThrow(new RegExp(`gate option ${key} must be a positive whole number`));
+  });
+
+  it("refuses a default context scope that is not one of the scopes", () => {
+    expect(() =>
+      createGate({
+        channel: inertChannel(),
+        options: {
+          ...OPTIONS,
+          defaultContextScope: "workspace" as GateOptions["defaultContextScope"]
+        }
+      })
+    ).toThrow(
+      /gate option defaultContextScope must be one of agent, channel, thread/
+    );
   });
 
   it("refuses a retention that does not outlast an open prompt", () => {

@@ -14,7 +14,7 @@ import {
 } from "../a2a/client.js";
 import { audienceFor, validateRemoteEndpoint } from "../a2a/endpoint.js";
 import { buildMessage, textPart } from "../a2a/parts.js";
-import { signGatekeeperToken, type RemoteIdentity } from "../auth/outbound.js";
+import { signGateToken, type RemoteIdentity } from "../auth/outbound.js";
 import type { ConversationRef } from "../contract/conversation.js";
 import {
   buildHitlResponseParts,
@@ -26,6 +26,7 @@ import {
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { getAgent, type AgentRow } from "../storage/agents.js";
+import type { ContextScope } from "../storage/schema.js";
 import {
   getAllowedRemoteAgentDomains,
   getPublicUrl,
@@ -38,7 +39,8 @@ import { parkTask, wakeTask } from "./ledger.js";
 import {
   renderTurn,
   turnContextFromPayload,
-  type CallerContext
+  type CallerContext,
+  type TurnContext
 } from "./turn.js";
 
 /** The subset of an agent registry row the dispatcher needs (Rpc-serializable). */
@@ -52,7 +54,7 @@ export interface DispatchAgentRef {
 
 /**
  * The routing facts that ride on the A2A `message.metadata`. Who/where/when is
- * carried in the turn *text* (the gatekeeper-applied `<turn>` wrapper), and no
+ * carried in the turn *text* (the gate-applied `<turn>` wrapper), and no
  * permission context ever crosses: the signed token is the only authority.
  *
  * Both facts travel, mirroring the registry: `agentKind` is *where* the agent
@@ -114,7 +116,7 @@ function noBuiltinsMessage(agent: Pick<DispatchAgentRef, "name">): string {
 const ADMIN_TENANT = "admin";
 
 /**
- * Isolate-level memo of the gatekeeper's public origin (the JWT `iss` + `jku` host).
+ * Isolate-level memo of the gate's public origin (the JWT `iss` + `jku` host).
  * Written to storage by the fetch isolate on the first authenticated channel
  * request; the Workflow isolate reads it once here and caches it for its
  * lifetime. Resets on cold start (redeploy / domain change), so a changed
@@ -127,7 +129,7 @@ export function resetIssuerCache(): void {
   cachedIssuer = null;
 }
 
-/** Read (and memoize) the gatekeeper issuer origin from storage. */
+/** Read (and memoize) the gate issuer origin from storage. */
 async function resolveIssuer(): Promise<string | null> {
   if (cachedIssuer !== null) return cachedIssuer;
   const issuer = await getPublicUrl();
@@ -178,7 +180,7 @@ export function buildAgentInstanceKey(
   return `${agent.kind}:${agent.name}`;
 }
 
-/** Canonical signed identity of the gatekeeper-agent instance calling remotely. */
+/** Canonical signed identity of the gate-agent instance calling remotely. */
 function buildRemoteIdentity(
   agent: Pick<DispatchAgentRef, "kind" | "name">
 ): RemoteIdentity {
@@ -190,19 +192,38 @@ function buildRemoteIdentity(
 }
 
 /**
- * Remote context id namespaces channel/thread history by the calling agent
- * instance so sibling agents sharing one endpoint never collide.
+ * The A2A `contextId` for an agent called as `identity` whose `context_scope`
+ * is `scope`. What each scope covers is `CONTEXT_SCOPES` in `src/storage/schema.ts`.
+ *
+ * Every shape starts with the caller's instance key, so sibling agents sharing
+ * one endpoint never share a context, and each part is encoded on its own, so
+ * no value can spell the next part's name. The agent keeps one session per
+ * `contextId`, so changing a shape here starts every session it covers afresh,
+ * like changing {@link buildAgentInstanceKey} does; `dispatch.spec.ts` pins each
+ * one. A task never sees such a change: it keeps the `contextId` it started
+ * with (`agent_tasks.context_id`).
  */
-function buildRemoteContextId(
+export function buildContextId(
   identity: Pick<RemoteIdentity, "key">,
-  channelId: string,
-  threadKey: string
+  scope: ContextScope,
+  where: Pick<ConversationRef, "channelId" | "threadKey">
 ): string {
-  return (
-    `agent=${encodeURIComponent(identity.key)}` +
-    `&channel=${encodeURIComponent(channelId)}` +
-    `&thread=${encodeURIComponent(threadKey)}`
-  );
+  const agent = `agent=${encodeURIComponent(identity.key)}`;
+  const channel = `&channel=${encodeURIComponent(where.channelId)}`;
+  switch (scope) {
+    case "agent":
+      return agent;
+    case "channel":
+      return agent + channel;
+    case "thread":
+      return agent + channel + `&thread=${encodeURIComponent(where.threadKey)}`;
+    default:
+      // The column has no CHECK, so a stored value outside the scopes reaches
+      // here; sending no context at all would be worse than failing.
+      throw new Error(
+        `unknown context scope: ${String(scope satisfies never)}`
+      );
+  }
 }
 
 /**
@@ -210,7 +231,7 @@ function buildRemoteContextId(
  *
  * Two decisions, deliberately kept on two different fields:
  *
- *  - **`kind` decides built-in vs remote.** It is set by the gatekeeper when the
+ *  - **`kind` decides built-in vs remote.** It is set by the gate when the
  *    row is created and no admin can choose it.
  *  - **`tenantId` decides which built-in**, the same field that picks which
  *    agent at a remote endpoint, so one column means "which agent" on both
@@ -218,7 +239,7 @@ function buildRemoteContextId(
  *
  * The `kind` guard has to come first and has to stay on `kind`. Routing off
  * `tenantId` alone would let a **remote agent registered with `tenantId:
- * "admin"` be dispatched into this gatekeeper's own admin**: privilege
+ * "admin"` be dispatched into this gate's own admin**: privilege
  * escalation through a field an admin types. The channel's built-ins are
  * consulted only after this check, so no adapter can reopen that hole.
  */
@@ -233,7 +254,7 @@ function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
  * channel does not name one, or the channel declares no built-ins (logged).
  *
  * The admin-channel check stays here, in core, rather than in the adapter: it
- * is one of the gatekeeper's independent guards on the admin's tools (the
+ * is one of the gate's independent guards on the admin's tools (the
  * router is another), and the one that refuses a continuation or a cancel
  * aimed at the admin from somewhere that is not its channel.
  */
@@ -253,12 +274,12 @@ async function builtinIdentity(
   return builtins.identityFor(agent.tenantId, { channelId });
 }
 
-/** The gatekeeper's public origin, which every token and callback is minted against. */
+/** The gate's public origin, which every token and callback is minted against. */
 async function requireIssuer(): Promise<string> {
   const issuer = await resolveIssuer();
   if (!issuer) {
     throw new Error(
-      "Gatekeeper public URL has not been discovered yet. " +
+      "Gate public URL has not been discovered yet. " +
         "Ensure the worker has received at least one authenticated channel request before dispatching to agents."
     );
   }
@@ -295,7 +316,7 @@ async function targetFor(
     endpoint = builtins.endpoint(issuer);
     transport = builtins.transport(gateEnv());
   }
-  const authToken = await signGatekeeperToken({
+  const authToken = await signGateToken({
     audience: audienceFor(endpoint),
     issuer,
     identity,
@@ -324,7 +345,41 @@ async function identityFor(
 }
 
 /**
- * The push-notification config handed to an agent: the gatekeeper's public
+ * {@link identityFor} where an identity has to exist: the router only wakes a
+ * built-in in a channel that names an instance of it, so one that names none is
+ * a bug, not a refusal.
+ */
+async function requireIdentityFor(
+  agent: DispatchAgentRef,
+  channelId: string
+): Promise<RemoteIdentity> {
+  const identity = await identityFor(agent, channelId);
+  if (!identity) {
+    throw new Error(
+      `BUG: built-in ${agent.tenantId} resolved for a channel that names no instance of it`
+    );
+  }
+  return identity;
+}
+
+/**
+ * The `contextId` a task for `agent` starts with: {@link buildContextId} for the
+ * identity the agent is called as in that channel. The message workflow decides
+ * it once, when it records the task, and stores it on the task's row
+ * (`agent_tasks.context_id`), which is what {@link dispatchToAgent} and
+ * {@link joinAgentTask} then send.
+ */
+export async function contextIdFor(
+  agent: DispatchAgentRef,
+  scope: ContextScope,
+  where: Pick<ConversationRef, "channelId" | "threadKey">
+): Promise<string> {
+  const identity = await requireIdentityFor(agent, where.channelId);
+  return buildContextId(identity, scope, where);
+}
+
+/**
+ * The push-notification config handed to an agent: the gate's public
  * callback URL plus the per-task validation token it must echo back. v1.0
  * flattened v0.3's nested config into `TaskPushNotificationConfig`; `id` and
  * `taskId` are assigned by the agent when it registers the config, so they go
@@ -382,26 +437,26 @@ function protocolErrorText(
       break;
     case A2A_ERROR_CODE.UNSUPPORTED_OPERATION:
     case A2A_ERROR_CODE.METHOD_NOT_FOUND:
-      reason = `${who} doesn't support the message-send operation the gatekeeper uses.`;
+      reason = `${who} doesn't support the message-send operation the gate uses.`;
       break;
     case A2A_ERROR_CODE.PUSH_NOTIFICATION_NOT_SUPPORTED:
-      // Not a "try again later": the gatekeeper is push-only by construction, so
+      // Not a "try again later": the gate is push-only by construction, so
       // this agent cannot deliver a reply through it at all.
       reason =
-        `${who} doesn't support push notifications, which the gatekeeper ` +
-        `requires to deliver replies — it can't be used with the gatekeeper.`;
+        `${who} doesn't support push notifications, which the gate ` +
+        `requires to deliver replies — it can't be used with the gate.`;
       break;
     case A2A_ERROR_CODE.CONTENT_TYPE_NOT_SUPPORTED:
       reason = `${who} doesn't accept plain-text messages.`;
       break;
     case A2A_ERROR_CODE.EXTENSION_SUPPORT_REQUIRED:
-      reason = `${who} requires an A2A extension the gatekeeper doesn't implement.`;
+      reason = `${who} requires an A2A extension the gate doesn't implement.`;
       break;
     default:
       reason = `${who} rejected the request (A2A error ${code}).`;
   }
   return isBuiltin(agent)
-    ? `${reason} This is a gatekeeper bug — please check the error logs.`
+    ? `${reason} This is a gate bug — please check the error logs.`
     : `${reason} Please contact the agent developer.`;
 }
 
@@ -441,10 +496,14 @@ function dispatchResultFor(
  *
  * Throws {@link BuiltinUnavailableError} for a built-in row when the installed
  * channel declares no built-ins.
+ *
+ * `contextId` is the one recorded on the task's row ({@link contextIdFor}), so
+ * the row says exactly what the agent was told.
  */
 export async function dispatchToAgent(
   agent: DispatchAgentRef,
-  payload: DispatchPayload
+  payload: DispatchPayload,
+  contextId: string
 ): Promise<DispatchResult> {
   if (isBuiltin(agent) && !channel().builtins) {
     throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
@@ -454,16 +513,11 @@ export async function dispatchToAgent(
   // push `token`. Stable across retries so re-delivery is idempotent.
   const dispatchId = await buildDispatchId(payload.eventId, agent);
 
-  // The gatekeeper owns provenance: who/where/when is inlined into the turn
+  // The gate owns provenance: who/where/when is inlined into the turn
   // text via the `<turn>` wrapper, once, identically for every agent.
   const text = renderTurn(payload.text, turnContextFromPayload(payload));
 
-  const identity = await identityFor(agent, payload.ref.channelId);
-  if (!identity) {
-    throw new Error(
-      `BUG: built-in ${agent.tenantId} resolved for a channel that names no instance of it`
-    );
-  }
+  const identity = await requireIdentityFor(agent, payload.ref.channelId);
   const { target, issuer } = await targetFor(agent, identity);
 
   const message = buildMessage({
@@ -472,18 +526,14 @@ export async function dispatchToAgent(
     messageId: dispatchId,
     role: Role.ROLE_USER,
     parts: [textPart(text)],
-    contextId: buildRemoteContextId(
-      identity,
-      payload.ref.channelId,
-      payload.ref.threadKey
-    ),
+    contextId,
     // The signed token is the only authority: it names the calling
-    // gatekeeper-agent instance, not any channel user.
+    // gate-agent instance, not any channel user.
     metadata: { ...payload.metadata }
   });
 
   // Push-notification validation token = the same deterministic dispatch id. The
-  // agent echoes it on the callback so the gatekeeper correlates it to the pending
+  // agent echoes it on the callback so the gate correlates it to the pending
   // task (A2A §13.2); the webhook still verifies the agent's signature against
   // its pinned card key (that JWT is the real authenticator, this token is the
   // correlation/dedupe key, stable across retries so they collapse to one row).
@@ -507,7 +557,12 @@ export type JoinOutcome = "joined" | "refused";
 /**
  * Send a message onto the open task `row` instead of starting a task beside
  * it: the same turn a dispatch would send, wrapped the same way, carrying the
- * task's id and its own push token, so its callbacks land on the same row.
+ * task's id, its `contextId` and its own push token, so its callbacks land on
+ * the same row.
+ *
+ * The `contextId` is the row's, never one built from the agent's scope now:
+ * the agent refuses a message whose `contextId` is not its task's, and the
+ * scope may have changed since the task started.
  *
  * The row is the caller's to wake before this and park again after a refusal
  * (`wakeTask`, `parkTask`): woken after the accept instead, the turn's first
@@ -515,7 +570,7 @@ export type JoinOutcome = "joined" | "refused";
  */
 export async function joinAgentTask(
   agent: DispatchAgentRef,
-  row: Pick<AgentTaskRow, "token" | "taskId">,
+  row: Pick<AgentTaskRow, "token" | "taskId" | "contextId">,
   payload: DispatchPayload
 ): Promise<JoinOutcome> {
   if (!row.taskId) return "refused";
@@ -526,11 +581,7 @@ export async function joinAgentTask(
     messageId: await buildDispatchId(payload.eventId, agent),
     role: Role.ROLE_USER,
     taskId: row.taskId,
-    contextId: buildRemoteContextId(
-      identity,
-      payload.ref.channelId,
-      payload.ref.threadKey
-    ),
+    contextId: row.contextId,
     referenceTaskIds: [row.taskId],
     parts: [
       textPart(renderTurn(payload.text, turnContextFromPayload(payload)))
@@ -559,12 +610,18 @@ export interface HitlSubmission {
   answeredBy: string;
   /** One per question id. */
   answers: Record<string, HitlAnswer>;
+  /**
+   * The `<turn>` the answers are sent in: whoever answered, where the question
+   * was asked, and when. The channel resolves it once, when it takes the
+   * answers, so a form is sent at the size it was checked at.
+   */
+  turn: TurnContext;
 }
 
 /**
  * Whether a parked task was successfully handed back to its agent. `failed`
  * covers every reason the continuation could not be delivered (agent gone, no
- * endpoint, or a non-accept). `detail` carries a gatekeeper-authored sentence when
+ * endpoint, or a non-accept). `detail` carries a gate-authored sentence when
  * the agent gave an actual A2A verdict, so the notice can say what went wrong
  * instead of guessing "unreachable"; it is absent when there is nothing more
  * specific to report.
@@ -573,7 +630,7 @@ type ContinuationOutcome =
   { kind: "resumed" } | { kind: "failed"; detail?: string };
 
 /**
- * Why a continuation could not be handed back, as a gatekeeper-authored sentence,
+ * Why a continuation could not be handed back, as a gate-authored sentence,
  * or `undefined` when the generic unreachable notice is the honest answer.
  *
  * `TASK_NOT_FOUND` is meaningful on this path and nowhere else: the agent is
@@ -596,11 +653,11 @@ function continuationFailureDetail(
  * continuation was not accepted (the agent is unreachable or broke the A2A
  * contract), so the task will not resume. Mirrors how a *fresh* dispatch
  * surfaces a non-accept, so the user knows to fix the agent. Any recorded
- * answer still stands; only the handoff failed. Posted in the gatekeeper's own
+ * answer still stands; only the handoff failed. Posted in the gate's own
  * voice, not the agent's: the agent is the thing that's broken. Best-effort: a
  * failed post is logged, never thrown.
  *
- * `detail` is a gatekeeper-authored sentence naming an actual A2A verdict the
+ * `detail` is a gate-authored sentence naming an actual A2A verdict the
  * agent returned. Without one we fall back to "looks unreachable", which is
  * only an inference, so it must not be stated when the agent demonstrably
  * answered.
@@ -747,7 +804,8 @@ export type ResumeOutcome = "resumed" | "refused" | "undelivered";
 
 /**
  * Resume a parked task with a human's answer. Anyone in the thread may answer:
- * being in the channel is the permission, for an answer as for a request.
+ * being in the channel is the permission, for an answer as for a request. So
+ * the answer goes in a `<turn>` naming whoever gave it, as every turn does.
  *
  * A failure that could be transient is retried after each of
  * {@link RESUME_RETRY_DELAYS_MS}. That is safe because the `messageId` is the same
@@ -831,7 +889,7 @@ export async function timeoutAgentTask(row: HitlFormRow): Promise<void> {
 /**
  * Ask an agent to cancel an in-flight task via the standard A2A `tasks/cancel`,
  * called the way {@link dispatchToAgent} calls it (see {@link targetFor}). The
- * response is authoritative: the gatekeeper reconciles from it and expects no
+ * response is authoritative: the gate reconciles from it and expects no
  * push callback afterwards.
  *
  * `channelId` is the channel the task was dispatched in, which is what names a

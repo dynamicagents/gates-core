@@ -28,7 +28,7 @@ export interface ResolveInput {
 const ADMIN_AGENT_NAME = "admin";
 
 /**
- * Resolve which agents should receive a channel message. The Gatekeeper no longer
+ * Resolve which agents should receive a channel message. The Gate no longer
  * decides who replies — it fans the turn out to every agent woken by the event
  * and each agent classifies internally whether to respond.
  *

@@ -8,7 +8,7 @@ import {
   readTenantClaim
 } from "@dynamicagents/g2a-protocol";
 import protocolPkg from "@dynamicagents/g2a-protocol/package.json";
-import { signGatekeeperToken } from "../../src/auth/outbound.js";
+import { signGateToken } from "../../src/auth/outbound.js";
 import { audienceFor } from "../../src/a2a/endpoint.js";
 
 /**
@@ -17,15 +17,15 @@ import { audienceFor } from "../../src/a2a/endpoint.js";
  * Both sides derive the contract from `@dynamicagents/g2a-protocol`, so the
  * strings themselves are pinned once, at the source, by the package's own specs.
  * What is left here is the part that is genuinely two-sided: **that the
- * gatekeeper actually uses the shared package everywhere it mints.** A token can
+ * gate actually uses the shared package everywhere it mints.** A token can
  * be built with a hand-written claim key, a hardcoded `jku`, or a hand-rolled
  * audience and still look perfectly correct in isolation. So every assertion
  * below reads the minted artifact and checks it against the package, rather
  * than against a copy of what the package says.
  *
- * The gatekeeper hosts its built-in agents on `@dynamicagents/core`, and still
- * reaches them through core's A2A edge with these same tokens — so the protocol
- * package stays the only coupling on the wire, built-in or remote.
+ * The gate hosts its built-in agents on `@dynamicagents/agents-core`, and
+ * still reaches them through core's A2A edge with these same tokens — so the
+ * protocol package stays the only coupling on the wire, built-in or remote.
  */
 
 const AGENT_ORIGIN = "https://agent.example.com";
@@ -39,9 +39,9 @@ const IDENTITY = {
 };
 
 async function mint(
-  overrides: Partial<Parameters<typeof signGatekeeperToken>[0]> = {}
+  overrides: Partial<Parameters<typeof signGateToken>[0]> = {}
 ) {
-  return signGatekeeperToken({
+  return signGateToken({
     audience: audienceFor(ENDPOINT),
     issuer: ISSUER,
     identity: IDENTITY,
@@ -52,14 +52,15 @@ async function mint(
 
 describe("a minted token, read back through the protocol package", () => {
   it("carries both claims where the package says to look for them", async () => {
-    // Read with the package's own readers — the same ones `@dynamicagents/core`
-    // verifies with. If the gatekeeper ever spelled a claim key by hand and got it
-    // wrong, these come back empty, which is exactly what the remote would see.
+    // Read with the package's own readers — the same ones
+    // `@dynamicagents/agents-core` verifies with. If the gate ever
+    // spelled a claim key by hand and got it wrong, these come back empty,
+    // which is exactly what the remote would see.
     const payload = decodeJwt(await mint()) as Record<string, unknown>;
 
     expect(readTenantClaim(payload)).toBe("generic");
     // Exactly what was minted, field for field: the identity carries the caller
-    // and nothing about how this gatekeeper is organized internally, which is
+    // and nothing about how this gate is organized internally, which is
     // what `workspaceId` leaving the contract in 0.7.0 settled.
     expect(readIdentityClaim(payload)).toEqual(IDENTITY);
   });
@@ -102,7 +103,7 @@ describe("the audience rule, on both sides of it", () => {
   it("is a fixed point over the URL an agent's card advertises", async () => {
     // The load-bearing relationship. A remote composes its card's interface URL
     // with `endpointUrl` and verifies incoming tokens against that same string;
-    // the gatekeeper reads that URL off the card and mints `aud` from it with
+    // the gate reads that URL off the card and mints `aud` from it with
     // `audienceFor`. The two agree only if this holds for every path.
     for (const path of ["/a2a", "/api/v2/agent", "/", "/deep/nested/rpc"]) {
       const advertised = endpointUrl(AGENT_ORIGIN, path);

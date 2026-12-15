@@ -8,7 +8,7 @@ import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import { installGate } from "./install.js";
 import { MaintenanceWorkflow } from "./maintenance.js";
 
-/** What a deploying gatekeeper hands core: its channel and its timing policy. */
+/** What a deploying gate hands core: its channel and its timing policy. */
 export interface GateConfig<Env extends GateEnv = GateEnv> {
   channel: ChannelAdapter<Env>;
   options: GateOptions;
@@ -17,7 +17,7 @@ export interface GateConfig<Env extends GateEnv = GateEnv> {
 /** The installed gate: what the Worker entry module wires into its handlers. */
 export interface Gate<Env extends GateEnv = GateEnv> {
   /**
-   * Serve core's routes: the gatekeeper's public JWKS, the push callback every
+   * Serve core's routes: the gate's public JWKS, the push callback every
    * agent reports to, and the channel's built-in agents' own routes. Returns
    * `null` for any other request, which is the entry module's (the channel's
    * ingress, a 404).
@@ -63,8 +63,8 @@ export function createGate<Env extends GateEnv>(
     async handle(request, env) {
       const url = new URL(request.url);
 
-      // Public JWKS: the gatekeeper's Ed25519 signing public key. Remote agents
-      // fetch this to verify the gatekeeper-identity JWT on each request. Only
+      // Public JWKS: the gate's Ed25519 signing public key. Remote agents
+      // fetch this to verify the gate-identity JWT on each request. Only
       // public key material is ever exposed; no secret is shared.
       if (request.method === "GET" && url.pathname === JWKS_PATH) {
         return Response.json(getPublicJwks(), {
@@ -81,7 +81,7 @@ export function createGate<Env extends GateEnv>(
 
       // The built-ins' own A2A endpoint. Dispatch normally reaches it
       // in-process; it is public because a card has to be, and the
-      // gatekeeper's token, minted for that tenant, is what guards it.
+      // gate's token, minted for that tenant, is what guards it.
       if (channel.builtins) {
         return channel.builtins.routes(request, env);
       }

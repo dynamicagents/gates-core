@@ -1,12 +1,12 @@
 # @dynamicagents/gates-core
 
-The channel-agnostic core of a Dynamic Agents gatekeeper on Cloudflare Workers.
+The channel-agnostic core of a Dynamic Agents gate on Cloudflare Workers.
 It holds what every gate does whatever channel people talk in: agent auth, the
 A2A crossing, dispatch, push notifications, human-in-the-loop prompts and
 routing. A channel plugs in through one contract, `ChannelAdapter`.
 
 ```text
-@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-plugins (/slack)  ->  a deploying gatekeeper
+@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-plugins (/slack)  ->  a deploying gate
 ```
 
 Core calls the adapter and never imports a channel, so a channel package
@@ -37,7 +37,7 @@ export const myChannel = defineChannel({
 against. The contract and what each member must do are in
 [`src/contract/channel.ts`](src/contract/channel.ts).
 
-The deploying gatekeeper installs it once, at the top level of its Worker entry
+The deploying gate installs it once, at the top level of its Worker entry
 module, so Workflow and Durable Object isolates that load the same module have
 it too:
 
@@ -49,7 +49,8 @@ const gate = createGate({
   options: {
     hitlTtlSeconds: 7 * 24 * 60 * 60,
     defaultTaskDeadlineSeconds: 60 * 60,
-    taskRetentionSeconds: 30 * 24 * 60 * 60
+    taskRetentionSeconds: 30 * 24 * 60 * 60,
+    defaultContextScope: "channel"
   }
 });
 
@@ -88,7 +89,7 @@ isolate.
 | ---------------------- | -------------------------------------------------------------------------------------- |
 | `.`                    | the channel contract: `defineChannel`, `ChannelAdapter`, the types                     |
 | `./worker`             | `createGate`, `MaintenanceWorkflow`, and `channel()` / `gateOptions()`                 |
-| `./auth`               | the gatekeeper's tokens and public JWKS, and the push-callback check                   |
+| `./auth`               | the gate's tokens and public JWKS, and the push-callback check                         |
 | `./a2a`                | agent cards, endpoint and card verification, the A2A client, task views                |
 | `./dispatch`           | sending a turn to an agent, joining, answering, timing out and cancelling its task     |
 | `./notifications`      | the push callback and the delivery of a task's updates to the channel                  |
@@ -96,10 +97,10 @@ isolate.
 | `./storage`            | the drizzle schema and models of core's tables, and `recordVerifiedOrigin`             |
 | `./routing`            | which agents a channel message wakes                                                   |
 | `./testing`            | spec isolation only, see [Testing](#testing)                                           |
-| `./testing/schema.sql` | the database a deploying gatekeeper's migrations produce, for `useStorageReset`        |
+| `./testing/schema.sql` | the database a deploying gate's migrations produce, for `useStorageReset`              |
 
-`./storage` ships schema, never migrations: the deploying gatekeeper owns its
-D1 and its migration history. `recordVerifiedOrigin` pins the gatekeeper's
+`./storage` ships schema, never migrations: the deploying gate owns its
+D1 and its migration history. `recordVerifiedOrigin` pins the gate's
 public origin, the issuer of every token core mints; call it only from a
 request the channel has already authenticated.
 
@@ -115,7 +116,7 @@ subpath imports it.
 | `useStorageReset(sql)`, `schemaStatements` | wiping D1 and replaying a schema dump before each case of a file                 |
 | `clearJwksCache`, `__resetGateForTests`    | module state a spec file's cases would otherwise share                           |
 
-`./testing/schema.sql` is a dump of the database a deploying gatekeeper's
+`./testing/schema.sql` is a dump of the database a deploying gate's
 migrations produce (core's tables, a channel's directory tables, and the seeded
 built-in rows), regenerated and diffed against those migrations by
 slack-gate. A spec in workerd cannot read the host's files, so a harness

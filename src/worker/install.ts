@@ -4,6 +4,7 @@ import {
 } from "../contract/channel.js";
 import type { GateEnv } from "../contract/env.js";
 import type { GateOptions } from "../contract/options.js";
+import { CONTEXT_SCOPES } from "../storage/schema.js";
 
 /**
  * The installed gate: one channel and one timing policy per isolate.
@@ -50,6 +51,16 @@ function assertOptions(options: GateOptions): void {
         `gate option ${key} must be a positive whole number of seconds, got ${String(value)}`
       );
     }
+  }
+  if (
+    !(CONTEXT_SCOPES as readonly unknown[]).includes(
+      options.defaultContextScope
+    )
+  ) {
+    throw new GateSetupError(
+      `gate option defaultContextScope must be one of ${CONTEXT_SCOPES.join(", ")}, ` +
+        `got ${String(options.defaultContextScope)}`
+    );
   }
   if (options.taskRetentionSeconds <= options.hitlTtlSeconds) {
     throw new GateSetupError(
