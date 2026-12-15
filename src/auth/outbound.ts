@@ -20,8 +20,9 @@ import { gateEnv } from "../worker/env.js";
  *
  * Algorithm is **EdDSA (Ed25519)**. The private key is a JWK stored in the
  * `GATEKEEPER_JWT_PRIVATE_KEY` secret; its `kid` identifies the key for rotation.
- * That secret keeps its older spelling on purpose — see `wrangler.jsonc`, where
- * renaming it is what would force the rotation.
+ * That secret keeps its older spelling on purpose: Cloudflare secrets are
+ * write-only, so renaming the binding would mean minting a new key and rotating
+ * the gate's signing identity (see `GateEnv`).
  */
 
 /**
