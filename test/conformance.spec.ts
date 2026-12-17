@@ -31,6 +31,7 @@ import type {
 import {
   BuiltinUnavailableError,
   cancelTaskRow,
+  contextIdFor,
   dispatchToAgent,
   type DispatchAgentRef,
   type DispatchPayload
@@ -612,6 +613,17 @@ describe("a channel with no built-ins", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("refuses a built-in row a context, as an error a caller can tell apart", async () => {
+    // What a channel calls before it records a task. A fan-out that holds this
+    // row beside others has to know it is this one agent's, and final.
+    await expect(
+      contextIdFor(ADMIN, "agent", {
+        channelId: ADMIN_CHANNEL,
+        threadKey: "1700.1"
+      })
+    ).rejects.toThrow(BuiltinUnavailableError);
+  });
+
   it("refuses a built-in row's callback", async () => {
     await recordTask("tok-orphan", "admin", "Ev-o", ADMIN_CHANNEL);
 
@@ -636,6 +648,15 @@ describe("a channel with no built-ins", () => {
 
 describe("privilege", () => {
   beforeEach(() => install({ builtins: builtins() }));
+
+  it("refuses the admin a context outside the admin channel, as that same error", async () => {
+    await expect(
+      contextIdFor(ADMIN, "agent", { channelId: "C_ELSEWHERE", threadKey: "1" })
+    ).rejects.toThrow(BuiltinUnavailableError);
+    await expect(
+      contextIdFor(ADMIN, "agent", { channelId: "C_ELSEWHERE", threadKey: "1" })
+    ).rejects.toThrow(/names no instance of it/);
+  });
 
   it("never dispatches a remote row whose tenant is `admin` as the admin", async () => {
     // `tenantId` is typed by whoever registers the agent; `kind` is the

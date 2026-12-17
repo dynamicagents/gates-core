@@ -95,8 +95,10 @@ export interface DispatchPayload {
 }
 
 /**
- * A built-in agent row met a channel that declares no built-ins. A deployment
- * error, not a transient one: retrying the same dispatch cannot succeed.
+ * A built-in agent row nothing can serve where the turn is: the installed
+ * channel declares no built-ins, or names no instance of this one in that
+ * channel (the admin outside the admin channel, say). A fact about the
+ * deployment, not a transient error: retrying the same call cannot succeed.
  */
 export class BuiltinUnavailableError extends Error {
   constructor(message: string) {
@@ -345,9 +347,12 @@ async function identityFor(
 }
 
 /**
- * {@link identityFor} where an identity has to exist: the router only wakes a
- * built-in in a channel that names an instance of it, so one that names none is
- * a bug, not a refusal.
+ * {@link identityFor} where an identity has to exist. The router only wakes a
+ * built-in in a channel that names an instance of it, but a row can still
+ * arrive without one: attached to a channel by hand, or resolved before the
+ * admin channel or the installed built-ins changed. That throws
+ * {@link BuiltinUnavailableError}, so a caller can tell it from a failure worth
+ * retrying.
  */
 async function requireIdentityFor(
   agent: DispatchAgentRef,
@@ -355,8 +360,11 @@ async function requireIdentityFor(
 ): Promise<RemoteIdentity> {
   const identity = await identityFor(agent, channelId);
   if (!identity) {
-    throw new Error(
-      `BUG: built-in ${agent.tenantId} resolved for a channel that names no instance of it`
+    throw new BuiltinUnavailableError(
+      channel().builtins
+        ? `agent "${agent.name}" is a built-in (tenant "${agent.tenantId}"), ` +
+            "but its channel names no instance of it"
+        : noBuiltinsMessage(agent)
     );
   }
   return identity;
@@ -368,6 +376,9 @@ async function requireIdentityFor(
  * it once, when it records the task, and stores it on the task's row
  * (`agent_tasks.context_id`), which is what {@link dispatchToAgent} and
  * {@link joinAgentTask} then send.
+ *
+ * Throws {@link BuiltinUnavailableError} for a built-in row nothing can serve
+ * in that channel, so one such agent need not fail the others' tasks.
  */
 export async function contextIdFor(
   agent: DispatchAgentRef,
@@ -494,8 +505,8 @@ function dispatchResultFor(
  * {@link targetFor}): a signed token, an accept-first `SendMessage`, and a
  * reply delivered later to the push callback.
  *
- * Throws {@link BuiltinUnavailableError} for a built-in row when the installed
- * channel declares no built-ins.
+ * Throws {@link BuiltinUnavailableError} for a built-in row nothing can serve
+ * in the turn's channel.
  *
  * `contextId` is the one recorded on the task's row ({@link contextIdFor}), so
  * the row says exactly what the agent was told.
