@@ -28,13 +28,17 @@ A channel package defines its adapter:
 import { defineChannel } from "@dynamicagents/gates-core";
 
 export const myChannel = defineChannel({
-  name: "my-channel"
+  name: "my-channel",
+  contractVersion: 1
   // ...every ChannelAdapter method
 });
 ```
 
-`defineChannel` stamps the adapter with the contract version it compiled
-against. The contract and what each member must do are in
+`contractVersion` is the channel contract the adapter is written against, as a
+literal. `createGate` refuses an adapter whose version differs from the
+installed core's. Left out, `defineChannel` fills it in from that same installed
+core, so the check could never fail for a channel published on its own. The
+contract and what each member must do are in
 [`src/contract/channel.ts`](src/contract/channel.ts).
 
 The deploying gate installs it once, at the top level of its Worker entry

@@ -39,8 +39,9 @@ That covers the interface and every type it names (`ChannelBuiltins`,
 - On 0.x a minor is a hard break. gates-plugins declares this package as a peer
   inside one minor, so nobody picks up a new contract by accident: someone has
   to widen the range and notice why.
-- gates-plugins pins the version it targets as a literal in its own spec, so a
-  bump here fails there until the channel is updated.
+- gates-plugins writes the version it targets as a literal, in the adapter and
+  in its own spec, so a bump here fails there, and at startup in a gate that
+  pairs the two, until the channel is updated.
 
 **The contract is tested without a real channel.** `testChannel` from
 `./testing` is an in-memory adapter, and

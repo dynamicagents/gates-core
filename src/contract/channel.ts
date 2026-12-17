@@ -148,8 +148,8 @@ export interface ChannelAdapter<Env extends GateEnv = GateEnv> {
   /** Stable identifier, used in logs and in the skew message. */
   name: string;
   /**
-   * The {@link CHANNEL_CONTRACT_VERSION} this channel was built against. Set
-   * by {@link defineChannel} from the constant it compiled against.
+   * The {@link CHANNEL_CONTRACT_VERSION} this channel was built against. A
+   * published channel writes it as a literal: see {@link defineChannel}.
    */
   contractVersion: number;
   /**
@@ -201,7 +201,14 @@ export interface ChannelAdapter<Env extends GateEnv = GateEnv> {
   builtins?: ChannelBuiltins<Env>;
 }
 
-/** Pins {@link ChannelAdapter.contractVersion} to the core the channel built against. */
+/**
+ * Fills in {@link ChannelAdapter.contractVersion} when the channel gives none,
+ * from this core's own constant. That is right only for a channel that ships
+ * with core, such as the test channel. A channel published on its own imports
+ * core at runtime, so the constant it would get is the installed core's, not
+ * the one it was written against, and the startup check could never fail: it
+ * passes `contractVersion` as a literal.
+ */
 export function defineChannel<Env extends GateEnv = GateEnv>(
   channel: Omit<ChannelAdapter<Env>, "contractVersion"> & {
     contractVersion?: number;
