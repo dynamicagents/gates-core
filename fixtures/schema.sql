@@ -26,8 +26,8 @@ CREATE TABLE `hitl_forms` (
 	`context_id` text NOT NULL,
 	`agent_name` text NOT NULL,
 	`channel_id` text NOT NULL,
-	`thread_ts` text,
-	`slack_message_ts` text,
+	"reply_thread_id" text,
+	"prompt_message_id" text,
 	`request_json` text NOT NULL,
 	`status` text DEFAULT 'awaiting' NOT NULL,
 	`answered_by` text,
@@ -86,8 +86,9 @@ CREATE TABLE "agent_tasks" (
 	`task_id` text,
 	`agent_name` text NOT NULL,
 	`channel_id` text NOT NULL,
-	`message_ts` text NOT NULL,
-	`reply_thread_ts` text,
+	`message_id` text NOT NULL,
+	`reply_thread_id` text,
+	`thread_key` text NOT NULL,
 	`event_id` text NOT NULL,
 	`started_by` text NOT NULL,
 	`context_id` text NOT NULL,
@@ -102,9 +103,11 @@ CREATE TABLE "agent_tasks" (
 --> statement-breakpoint
 CREATE INDEX `idx_agent_tasks_created_at` ON `agent_tasks` (`created_at`);
 --> statement-breakpoint
-CREATE INDEX `idx_agent_tasks_channel_message_ts` ON `agent_tasks` (`channel_id`,`message_ts`);
+CREATE INDEX `idx_agent_tasks_channel_message_id` ON `agent_tasks` (`channel_id`,`message_id`);
 --> statement-breakpoint
 CREATE INDEX `idx_agent_tasks_event_id` ON `agent_tasks` (`event_id`);
+--> statement-breakpoint
+CREATE INDEX `idx_agent_tasks_thread` ON `agent_tasks` (`agent_name`,`channel_id`,`thread_key`);
 --> statement-breakpoint
 INSERT INTO "agents" ("name", "kind", "display_name", "icon_url", "a2a_endpoint", "tenant_id", "card_signing_jku", "card_signing_kid", "enabled", "notify_on", "task_deadline_seconds", "context_scope") VALUES ('admin', 'local', 'Agents Admin', NULL, 'http://admin.local', 'admin', NULL, NULL, 1, 'channel_messages', 3600, 'channel');
 --> statement-breakpoint

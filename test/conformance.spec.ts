@@ -191,8 +191,9 @@ async function recordTask(
     taskId: "task-1",
     agentName,
     channelId,
-    messageTs: "1700.1",
-    replyThreadTs: "1700.1",
+    messageId: "1700.1",
+    replyThreadId: "1700.1",
+    threadKey: "1700.1",
     eventId,
     startedBy: "U1",
     contextId: "ctx-1"

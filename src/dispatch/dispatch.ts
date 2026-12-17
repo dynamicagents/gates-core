@@ -671,7 +671,7 @@ async function notifyHitlContinuationFailed(
     : `⚠️ Couldn't reach *${row.agentName}* to continue this task — the agent looks unreachable. Please check the agent.`;
   try {
     await channel().notify(
-      { channelId: row.channelId, replyThreadId: row.threadTs },
+      { channelId: row.channelId, replyThreadId: row.replyThreadId },
       text
     );
   } catch (err) {

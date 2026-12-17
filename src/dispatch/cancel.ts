@@ -105,7 +105,7 @@ export async function cancelTaskRow(
     taskId: row.taskId,
     eventId: row.eventId,
     channelId: row.channelId,
-    messageTs: row.messageTs
+    messageId: row.messageId
   });
 
   const agent = await getAgent(row.agentName);

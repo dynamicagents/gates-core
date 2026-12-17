@@ -13,7 +13,7 @@ import {
   cancelHitlForm,
   createHitlForm,
   getHitlForm,
-  setHitlFormMessageTs
+  setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
 import { channel, gateOptions } from "../worker/install.js";
 
@@ -88,7 +88,7 @@ export async function deliverHitlRequest(
     contextId: snapshot.contextId,
     agentName: row.agentName,
     channelId: row.channelId,
-    threadTs: row.replyThreadTs,
+    replyThreadId: row.replyThreadId,
     request,
     deadlineAt: Math.floor(Date.now() / 1000) + gateOptions().hitlTtlSeconds
   });
@@ -102,7 +102,7 @@ export async function deliverHitlRequest(
     if (
       !existing ||
       existing.status !== "awaiting" ||
-      existing.slackMessageTs !== null
+      existing.promptMessageId !== null
     ) {
       return;
     }
@@ -122,7 +122,7 @@ export async function deliverHitlRequest(
 
   const author = await agentRenderIdentity(agent);
   const { promptId } = await channel().askHuman(
-    { channelId: row.channelId, replyThreadId: row.replyThreadTs },
+    { channelId: row.channelId, replyThreadId: row.replyThreadId },
     {
       requestId: req.requestId,
       request,
@@ -136,7 +136,7 @@ export async function deliverHitlRequest(
   );
   // Recorded even when the channel posted nothing to change: the empty id is
   // what tells a redelivery the channel was already asked.
-  await setHitlFormMessageTs(req.requestId, promptId ?? "");
+  await setHitlFormPromptMessageId(req.requestId, promptId ?? "");
   // A task that ended while this posted closed its prompts before this one had
   // a message to update, so it is closed here instead, controls and all (a
   // prompt with no id has none to update, and its form is closed all the same).

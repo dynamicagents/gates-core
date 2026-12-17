@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, lt, notInArray, sql } from "drizzle-orm";
 import { getDb } from "./client.js";
 import * as schema from "./schema.js";
 import { gateOptions } from "../worker/install.js";
@@ -39,10 +39,15 @@ export interface CreateAgentTaskInput {
   taskId: string | null;
   agentName: string;
   channelId: string;
-  /** Slack `ts` of the trigger message — the correlation key for a 🛑 stop reaction. */
-  messageTs: string;
+  /** The channel's id of the trigger message: the correlation key for a stop. */
+  messageId: string;
   /** Thread to reply into; null = post at channel top-level. */
-  replyThreadTs: string | null;
+  replyThreadId: string | null;
+  /**
+   * The conversation the task belongs to, as the channel keyed it
+   * (`ConversationRef.threadKey`): what {@link getOpenAgentTaskInThread} matches.
+   */
+  threadKey: string;
   eventId: string;
   /**
    * Slack user who started this task — the sender of the message that woke the
@@ -81,8 +86,9 @@ export async function createAgentTask(
       taskId: input.taskId,
       agentName: input.agentName,
       channelId: input.channelId,
-      messageTs: input.messageTs,
-      replyThreadTs: input.replyThreadTs,
+      messageId: input.messageId,
+      replyThreadId: input.replyThreadId,
+      threadKey: input.threadKey,
       eventId: input.eventId,
       startedBy: input.startedBy,
       contextId: input.contextId
@@ -91,16 +97,16 @@ export async function createAgentTask(
 }
 
 /**
- * Not-yet-completed tasks triggered by a specific Slack message, looked up by
- * `(channelId, messageTs)`. This is the reverse index a 🛑 stop reaction uses:
- * the reaction event carries only the reacted message's channel and ts, and one
- * trigger message can fan out to several agents (all sharing the same trigger
- * ts), so this returns the whole fan-out to cancel together. Includes
- * `awaiting-input` tasks so a 🛑 can still stop a run parked on a human prompt.
+ * Not-yet-completed tasks triggered by a specific message, looked up by
+ * `(channelId, messageId)`. This is the reverse index a stop uses: a stop names
+ * only the message it was put on, and one trigger message can fan out to
+ * several agents (all sharing that message), so this returns the whole fan-out
+ * to cancel together. Includes `awaiting-input` tasks so a stop can still end a
+ * run parked on a human prompt.
  */
-export async function getPendingAgentTasksByChannelAndTs(
+export async function getPendingAgentTasksByMessage(
   channelId: string,
-  messageTs: string
+  messageId: string
 ): Promise<AgentTaskRow[]> {
   const db = getDb();
   return db
@@ -109,7 +115,7 @@ export async function getPendingAgentTasksByChannelAndTs(
     .where(
       and(
         eq(schema.agentTasks.channelId, channelId),
-        eq(schema.agentTasks.messageTs, messageTs),
+        eq(schema.agentTasks.messageId, messageId),
         notInArray(schema.agentTasks.status, TERMINAL_TASK_STATUSES)
       )
     );
@@ -119,10 +125,11 @@ export async function getPendingAgentTasksByChannelAndTs(
  * The task an agent still has open in a thread, if any: what a later message in
  * that thread joins instead of starting a task beside it.
  *
- * A thread is keyed as dispatch keys an A2A context: a reply's thread, or a
- * top-level message's own `ts`. So a task a top-level message started, which
- * replies at channel level, is found by the thread under that message too. The
- * newest, should two be open: a join it refuses starts another.
+ * A thread is keyed as dispatch keys an A2A context, by the channel's
+ * `threadKey`, which each task stores. So a task a top-level message started,
+ * which replies at channel level, is found by the thread under that message
+ * too, on a channel that keys the two alike. The newest, should two be open: a
+ * join it refuses starts another.
  */
 export async function getOpenAgentTaskInThread(
   agentName: string,
@@ -137,14 +144,8 @@ export async function getOpenAgentTaskInThread(
       and(
         eq(schema.agentTasks.agentName, agentName),
         eq(schema.agentTasks.channelId, channelId),
-        notInArray(schema.agentTasks.status, TERMINAL_TASK_STATUSES),
-        or(
-          eq(schema.agentTasks.replyThreadTs, threadKey),
-          and(
-            isNull(schema.agentTasks.replyThreadTs),
-            eq(schema.agentTasks.messageTs, threadKey)
-          )
-        )
+        eq(schema.agentTasks.threadKey, threadKey),
+        notInArray(schema.agentTasks.status, TERMINAL_TASK_STATUSES)
       )
     )
     .orderBy(desc(schema.agentTasks.createdAt))

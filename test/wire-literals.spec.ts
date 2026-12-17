@@ -184,8 +184,9 @@ describe("wire literals", () => {
         taskId: "task-fixed",
         agentName: "alpha",
         channelId: "C0FIXED",
-        messageTs: "1700000000.000100",
-        replyThreadTs: "1700000000.000100",
+        messageId: "1700000000.000100",
+        replyThreadId: "1700000000.000100",
+        threadKey: "1700000000.000100",
         eventId: "Ev-fixed",
         startedBy: "U0FIXED",
         contextId:
@@ -200,7 +201,7 @@ describe("wire literals", () => {
           "agent=remote%3Aalpha&channel=C0FIXED&thread=1700000000.000100",
         agentName: "alpha",
         channelId: "C0FIXED",
-        threadTs: "1700000000.000100",
+        replyThreadId: "1700000000.000100",
         request: choiceForm(REQUEST_ID),
         deadlineAt: Math.floor(Date.now() / 1000) + 3600
       });

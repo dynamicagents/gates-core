@@ -34,8 +34,9 @@ beforeEach(async () => {
     taskId: "task-1",
     agentName: "alpha",
     channelId: "C1",
-    messageTs: "1.1",
-    replyThreadTs: null,
+    messageId: "1.1",
+    replyThreadId: null,
+    threadKey: "1.1",
     eventId: "Ev1",
     startedBy: "U1",
     contextId: "ctx-1"

@@ -5,13 +5,13 @@ import {
   suspendForInput,
   resumeFromInput,
   getAgentTaskByToken,
-  getPendingAgentTasksByChannelAndTs,
+  getPendingAgentTasksByMessage,
   completeAgentTask
 } from "../../src/storage/agent-tasks.js";
 import {
   createHitlForm,
   getHitlForm,
-  setHitlFormMessageTs,
+  setHitlFormPromptMessageId,
   claimHitlAnswer,
   reopenHitlForm,
   cancelHitlForm,
@@ -55,7 +55,7 @@ function input(
     contextId: "C1:1700.1",
     agentName: "remoteagent",
     channelId: "C1",
-    threadTs: "1700.1",
+    replyThreadId: "1700.1",
     request: choiceForm(requestId, "Pick one", [
       { id: "a", label: "Alpha" },
       { id: "b", label: "Beta" }
@@ -92,8 +92,8 @@ describe("hitl-forms model", () => {
 
   it("records the Slack message ts", async () => {
     await createHitlForm(input("req-ts"));
-    await setHitlFormMessageTs("req-ts", "1700.55");
-    expect((await getHitlForm("req-ts"))?.slackMessageTs).toBe("1700.55");
+    await setHitlFormPromptMessageId("req-ts", "1700.55");
+    expect((await getHitlForm("req-ts"))?.promptMessageId).toBe("1700.55");
   });
 
   describe("claimHitlAnswer (first-click-wins)", () => {
@@ -161,8 +161,9 @@ describe("hitl-forms model", () => {
         taskId: "task-1",
         agentName: "remoteagent",
         channelId: "C1",
-        messageTs: "1700.1",
-        replyThreadTs: "1700.1",
+        messageId: "1700.1",
+        replyThreadId: "1700.1",
+        threadKey: "1700.1",
         eventId: `Ev-${token}`,
         startedBy: "U1",
         contextId: "ctx-1"
@@ -202,8 +203,9 @@ describe("hitl-forms model", () => {
         taskId: "task-1",
         agentName: "remoteagent",
         channelId: "C1",
-        messageTs: "1700.1",
-        replyThreadTs: "1700.1",
+        messageId: "1700.1",
+        replyThreadId: "1700.1",
+        threadKey: "1700.1",
         eventId: "Ev-work",
         startedBy: "U1",
         contextId: "ctx-1"
@@ -377,8 +379,9 @@ describe("agent_tasks suspend/resume for input", () => {
       taskId: "task-1",
       agentName: "remoteagent",
       channelId: "C1",
-      messageTs: "1700.1",
-      replyThreadTs: null,
+      messageId: "1700.1",
+      replyThreadId: null,
+      threadKey: "1700.1",
       eventId: "Ev1",
       startedBy: "U1",
       contextId: "ctx-1"
@@ -403,7 +406,7 @@ describe("agent_tasks suspend/resume for input", () => {
   it("keeps a parked task cancelable via the fan-out lookup", async () => {
     await createAgentTask(taskInput("tok-park"));
     await suspendForInput("tok-park");
-    const rows = await getPendingAgentTasksByChannelAndTs("C1", "1700.1");
+    const rows = await getPendingAgentTasksByMessage("C1", "1700.1");
     expect(rows.map((r) => r.token)).toContain("tok-park");
   });
 

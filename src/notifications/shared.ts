@@ -40,7 +40,7 @@ export async function deliverTask(
 ): Promise<void> {
   const state = snapshot.state;
   const text = sanitizeAgentReply(snapshotText(snapshot));
-  const ref = { channelId: row.channelId, replyThreadId: row.replyThreadTs };
+  const ref = { channelId: row.channelId, replyThreadId: row.replyThreadId };
   // Resolved per delivery rather than carried from dispatch, so a rename or a
   // regenerated avatar mid-turn takes effect on the reply it produced. Deferred
   // until we know we are posting: most status updates are deduplicated or empty,

@@ -17,7 +17,7 @@ import {
 import {
   createHitlForm,
   getHitlForm,
-  setHitlFormMessageTs
+  setHitlFormPromptMessageId
 } from "../../src/storage/hitl-forms.js";
 import {
   installTestChannel,
@@ -50,8 +50,9 @@ beforeEach(async () => {
     taskId: "task-1",
     agentName: "alpha",
     channelId: "C1",
-    messageTs: "1.1",
-    replyThreadTs: "1.1",
+    messageId: "1.1",
+    replyThreadId: "1.1",
+    threadKey: "1.1",
     eventId: "Ev1",
     startedBy: "U1",
     contextId: "ctx-1"
@@ -64,11 +65,11 @@ beforeEach(async () => {
     contextId: "ctx",
     agentName: "alpha",
     channelId: "C1",
-    threadTs: "1.1",
+    replyThreadId: "1.1",
     request: choiceForm("req-1"),
     deadlineAt: Math.floor(Date.now() / 1000) + 3600
   });
-  await setHitlFormMessageTs("req-1", "prompt-1");
+  await setHitlFormPromptMessageId("req-1", "prompt-1");
 });
 
 afterEach(() => {

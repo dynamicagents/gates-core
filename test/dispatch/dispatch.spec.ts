@@ -741,8 +741,9 @@ describe("timeoutAgentTask (remote continuation)", () => {
       taskId: TASK_ID,
       agentName: "alpha",
       channelId: "C1",
-      messageTs: "1700.1",
-      replyThreadTs: "1700.1",
+      messageId: "1700.1",
+      replyThreadId: "1700.1",
+      threadKey: "1700.1",
       eventId: "Ev-timeout",
       startedBy: "U1",
       contextId: "ctx-1"
@@ -756,7 +757,7 @@ describe("timeoutAgentTask (remote continuation)", () => {
       contextId: CONTEXT_ID,
       agentName: "alpha",
       channelId: "C1",
-      threadTs: "1700.1",
+      replyThreadId: "1700.1",
       request: choiceForm(REQUEST_ID),
       deadlineAt: Math.floor(Date.now() / 1000) - 1
     });
@@ -873,8 +874,9 @@ describe("joinAgentTask (remote)", () => {
       taskId: TASK_ID,
       agentName: "alpha",
       channelId: "C1",
-      messageTs: "1700.1",
-      replyThreadTs: "1700.1",
+      messageId: "1700.1",
+      replyThreadId: "1700.1",
+      threadKey: "1700.1",
       eventId: "Ev-open",
       startedBy: "U1",
       contextId: TASK_CONTEXT
@@ -949,7 +951,7 @@ describe("joinAgentTask (remote)", () => {
       contextId: "C1:1700.1",
       agentName: "alpha",
       channelId: "C1",
-      threadTs: "1700.1",
+      replyThreadId: "1700.1",
       request: choiceForm(requestId),
       deadlineAt: Math.floor(Date.now() / 1000) + 3600
     });
@@ -1037,7 +1039,7 @@ describe("joinAgentTask (remote)", () => {
       contextId: "C1:1700.1",
       agentName: "alpha",
       channelId: "C1",
-      threadTs: "1700.1",
+      replyThreadId: "1700.1",
       request: choiceForm("req-working"),
       deadlineAt: Math.floor(Date.now() / 1000) + 3600
     });

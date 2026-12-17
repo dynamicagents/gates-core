@@ -29,11 +29,11 @@ import { channel } from "../worker/install.js";
 
 /** The prompt as the channel posted it, or `null` if it never posted one. */
 function postedForm(row: HitlFormRow): PostedHitlForm | null {
-  if (!row.slackMessageTs) return null;
+  if (!row.promptMessageId) return null;
   return {
     requestId: row.requestId,
-    ref: { channelId: row.channelId, replyThreadId: row.threadTs },
-    promptId: row.slackMessageTs,
+    ref: { channelId: row.channelId, replyThreadId: row.replyThreadId },
+    promptId: row.promptMessageId,
     request: row.requestJson,
     answeredBy: row.answeredBy,
     answers: row.answersJson

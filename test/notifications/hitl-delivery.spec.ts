@@ -83,8 +83,9 @@ beforeEach(async () => {
     taskId: "task-1",
     agentName: "remoteagent",
     channelId: "C1",
-    messageTs: "1700.1",
-    replyThreadTs: "1700.1",
+    messageId: "1700.1",
+    replyThreadId: "1700.1",
+    threadKey: "1700.1",
     eventId: "Ev1",
     startedBy: STARTER,
     contextId: "ctx-1"
@@ -140,7 +141,7 @@ describe("deliverTask: HITL input-required branch", () => {
     expect(req?.status).toBe("awaiting");
     expect(req?.taskId).toBe("task-1");
     expect(req?.contextId).toBe("C1:1700.1");
-    expect(req?.slackMessageTs).toBe("prompt-1");
+    expect(req?.promptMessageId).toBe("prompt-1");
 
     // Parked the paired task row (non-terminal, not drained).
     expect((await getAgentTaskByToken("tok-del"))?.status).toBe(
@@ -383,8 +384,8 @@ describe("deliverTask: a prompt names whoever started the task", () => {
     // the column: the sentinel it backfilled with, written here as raw SQL
     // because the types make it unrepresentable through `createAgentTask`.
     await env.DB.prepare(
-      `INSERT INTO agent_tasks (token, task_id, agent_name, channel_id, message_ts, reply_thread_ts, event_id, started_by, context_id)
-       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1')`
+      `INSERT INTO agent_tasks (token, task_id, agent_name, channel_id, message_id, reply_thread_id, thread_key, event_id, started_by, context_id)
+       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1')`
     )
       .bind(STARTED_BY_UNKNOWN)
       .run();
@@ -403,8 +404,9 @@ describe("deliverTask: a prompt names whoever started the task", () => {
         taskId: "task-1",
         agentName: "remoteagent",
         channelId: "C1",
-        messageTs: "1700.1",
-        replyThreadTs: "1700.1",
+        messageId: "1700.1",
+        replyThreadId: "1700.1",
+        threadKey: "1700.1",
         eventId: "Ev-feed",
         startedBy: STARTED_BY_PROCESS,
         contextId: "ctx-1"

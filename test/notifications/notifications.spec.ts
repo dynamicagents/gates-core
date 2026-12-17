@@ -182,8 +182,9 @@ beforeEach(async () => {
     taskId: "task-1",
     agentName: "remoteagent",
     channelId: "C1",
-    messageTs: "1700.1",
-    replyThreadTs: null,
+    messageId: "1700.1",
+    replyThreadId: null,
+    threadKey: "1700.1",
     eventId: "Ev1",
     startedBy: "U1",
     contextId: "ctx-1"
@@ -697,8 +698,9 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
       taskId: `${token}-task`,
       agentName: "admin",
       channelId,
-      messageTs: "1700.1",
-      replyThreadTs: null,
+      messageId: "1700.1",
+      replyThreadId: null,
+      threadKey: "1700.1",
       eventId: `Ev-${token}`,
       startedBy: "U1",
       contextId: "ctx-1"

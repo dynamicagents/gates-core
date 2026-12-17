@@ -8,7 +8,7 @@ const ONE_MONTH_SECONDS = 30 * 24 * 60 * 60;
 export type HitlFormRow = typeof schema.hitlForms.$inferSelect;
 export type { HitlDraft } from "./schema.js";
 
-/** Everything captured when a HITL prompt is first rendered to Slack. */
+/** Everything captured when a HITL prompt is first shown in the channel. */
 export interface CreateHitlFormInput {
   requestId: string;
   token: string;
@@ -16,7 +16,7 @@ export interface CreateHitlFormInput {
   contextId: string;
   agentName: string;
   channelId: string;
-  threadTs: string | null;
+  replyThreadId: string | null;
   /** The form as received, sanitized. */
   request: HitlRequestData;
   /** Unix-seconds expiry (createdAt + HITL_REQUEST_TTL_SECONDS). */
@@ -42,7 +42,7 @@ export async function createHitlForm(
       contextId: input.contextId,
       agentName: input.agentName,
       channelId: input.channelId,
-      threadTs: input.threadTs,
+      replyThreadId: input.replyThreadId,
       requestJson: input.request,
       deadlineAt: input.deadlineAt
     })
@@ -68,14 +68,14 @@ export async function getHitlForm(
  * Record the id of the posted prompt, so it can be updated later, or `""` when
  * the channel was asked and posted nothing to change.
  */
-export async function setHitlFormMessageTs(
+export async function setHitlFormPromptMessageId(
   requestId: string,
-  slackMessageTs: string
+  promptMessageId: string
 ): Promise<void> {
   const db = getDb();
   await db
     .update(schema.hitlForms)
-    .set({ slackMessageTs })
+    .set({ promptMessageId })
     .where(eq(schema.hitlForms.requestId, requestId));
 }
 

@@ -186,13 +186,22 @@ export const agentTasks = sqliteTable(
       .notNull()
       .references(() => agents.name),
     channelId: text("channel_id").notNull(),
-    // Slack `ts` of the trigger message — the correlation key a 🛑 stop reaction
-    // uses (a reaction event carries only item.channel + item.ts) to find this
-    // task's fan-out. NOT NULL: it is the cancel path's only lookup key, so a row
-    // without one would be permanently uncancelable.
-    messageTs: text("message_ts").notNull(),
-    // Thread to reply into; null = post at channel top-level (mirrors replyThreadTs).
-    replyThreadTs: text("reply_thread_ts"),
+    // The channel's id of the trigger message (a Slack `ts`, say): the
+    // correlation key a stop uses to find this task's fan-out, because a stop
+    // names only the message it was put on. NOT NULL: it is the cancel path's
+    // only lookup key, so a row without one would be permanently uncancelable.
+    messageId: text("message_id").notNull(),
+    // Thread to reply into; null = post at channel top-level.
+    replyThreadId: text("reply_thread_id"),
+    // The conversation the task belongs to, as the channel keyed it
+    // (`ConversationRef.threadKey`): what a later message is matched against to
+    // join this task instead of starting one beside it. Stored, not rebuilt from
+    // the two columns above, because only the channel knows how it keys a
+    // conversation: the reply thread, or else the message, is one channel's
+    // answer, not every channel's.
+    //
+    // Required and without a default, as `started_by` is.
+    threadKey: text("thread_key").notNull(),
     // Slack event id of the triggering message — used to collect the 🛑 reaction.
     eventId: text("event_id").notNull(),
     // Slack user who started this task: the sender of the message that woke the
@@ -262,11 +271,13 @@ export const agentTasks = sqliteTable(
   },
   (t) => [
     index("idx_agent_tasks_created_at").on(t.createdAt),
-    // Reverse lookup for a stop reaction: (channel, trigger ts) → pending tasks.
-    index("idx_agent_tasks_channel_message_ts").on(t.channelId, t.messageTs),
+    // Reverse lookup for a stop: (channel, trigger message) → pending tasks.
+    index("idx_agent_tasks_channel_message_id").on(t.channelId, t.messageId),
     // Drain check: every task leaving the pending set asks "any sibling left for
     // this event?", so this runs N+1 times per fan-out — the table's hottest read.
-    index("idx_agent_tasks_event_id").on(t.eventId)
+    index("idx_agent_tasks_event_id").on(t.eventId),
+    // Join lookup: the task an agent still has open in a conversation.
+    index("idx_agent_tasks_thread").on(t.agentName, t.channelId, t.threadKey)
   ]
 );
 
@@ -308,13 +319,12 @@ export const hitlForms = sqliteTable(
       .references(() => agents.name),
     channelId: text("channel_id").notNull(),
     // Thread the prompt was posted into; null = channel top-level.
-    threadTs: text("thread_ts"),
-    // ts of the posted prompt — used to chat.update it to an answered / expired /
-    // canceled state (a Slack response_url expires after ~30 min, and a 7-day TTL
-    // far outlives that, so we always update by ts, never response_url).
+    replyThreadId: text("reply_thread_id"),
+    // The channel's id of the posted prompt, which is what the channel is
+    // handed to change it to an answered / expired / canceled state.
     // Null until the channel was asked; `""` once it was asked and posted
     // nothing it could change later, so a redelivery does not ask it again.
-    slackMessageTs: text("slack_message_ts"),
+    promptMessageId: text("prompt_message_id"),
     // The form as received, sanitized: what every rendering is built from, and
     // what an answer's question and option ids are read back against.
     requestJson: text("request_json", { mode: "json" })

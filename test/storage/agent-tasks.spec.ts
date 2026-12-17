@@ -5,7 +5,7 @@ import {
   createAgentTask,
   getAgentTaskByToken,
   getOpenAgentTaskInThread,
-  getPendingAgentTasksByChannelAndTs,
+  getPendingAgentTasksByMessage,
   completeAgentTask,
   recordReceivedMessageId,
   updateAgentTaskTaskId,
@@ -53,8 +53,9 @@ function input(token: string, over: Partial<CreateAgentTaskInput> = {}) {
     taskId: "task-1",
     agentName: "remoteagent",
     channelId: "C1",
-    messageTs: "1700.1",
-    replyThreadTs: null,
+    messageId: "1700.1",
+    replyThreadId: null,
+    threadKey: "1700.1",
     eventId: "Ev1",
     startedBy: "U1",
     contextId: "agent=remote%3Aremoteagent&channel=C1",
@@ -69,21 +70,33 @@ describe("agent-tasks model", () => {
     expect(row).not.toBeNull();
     expect(row?.status).toBe("pending");
     expect(row?.channelId).toBe("C1");
-    expect(row?.replyThreadTs).toBeNull();
+    expect(row?.replyThreadId).toBeNull();
+    expect(row?.threadKey).toBe("1700.1");
     // Who started it, for the approval prompts its agent may raise later.
     expect(row?.startedBy).toBe("U1");
   });
 
-  // message_ts is the 🛑 stop reaction's only lookup key (a reaction event
-  // carries just item.channel + item.ts), so a NULL would make the row
-  // permanently uncancelable. Pinned at the DB level via raw SQL — the drizzle
-  // types make it unrepresentable through createAgentTask.
-  it("rejects a task row without a message_ts", async () => {
+  // message_id is a stop's only lookup key (a stop names just the message it
+  // was put on), so a NULL would make the row permanently uncancelable. Pinned
+  // at the DB level via raw SQL — the drizzle types make it unrepresentable
+  // through createAgentTask.
+  it("rejects a task row without a message_id", async () => {
     await expect(
       env.DB.prepare(
-        "INSERT INTO agent_tasks (token, agent_name, channel_id, event_id, started_by) VALUES ('tok-null-ts', 'remoteagent', 'C1', 'Ev1', 'U1')"
+        "INSERT INTO agent_tasks (token, agent_name, channel_id, thread_key, event_id, started_by) VALUES ('tok-null-id', 'remoteagent', 'C1', '1700.1', 'Ev1', 'U1')"
       ).run()
-    ).rejects.toThrow(/NOT NULL.*message_ts/i);
+    ).rejects.toThrow(/NOT NULL.*message_id/i);
+  });
+
+  // thread_key is what a later message is matched against to join the task, so
+  // a row without one could never be joined. Required with no default, like
+  // started_by below.
+  it("rejects a task row without a thread_key", async () => {
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO agent_tasks (token, agent_name, channel_id, message_id, event_id, started_by, context_id) VALUES ('tok-null-key', 'remoteagent', 'C1', '1700.1', 'Ev1', 'U1', 'ctx-1')"
+      ).run()
+    ).rejects.toThrow(/NOT NULL.*thread_key/i);
   });
 
   // started_by is NOT NULL with no default, so every row answers "who asked for
@@ -96,13 +109,13 @@ describe("agent-tasks model", () => {
   it.each([
     [
       "omits started_by",
-      `INSERT INTO agent_tasks (token, agent_name, channel_id, message_ts, event_id)
-       VALUES ('tok-omitted-starter', 'remoteagent', 'C1', '1700.1', 'Ev1')`
+      `INSERT INTO agent_tasks (token, agent_name, channel_id, message_id, thread_key, event_id)
+       VALUES ('tok-omitted-starter', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev1')`
     ],
     [
       "nulls started_by",
-      `INSERT INTO agent_tasks (token, agent_name, channel_id, message_ts, event_id, started_by)
-       VALUES ('tok-null-starter', 'remoteagent', 'C1', '1700.1', 'Ev1', NULL)`
+      `INSERT INTO agent_tasks (token, agent_name, channel_id, message_id, thread_key, event_id, started_by)
+       VALUES ('tok-null-starter', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev1', NULL)`
     ]
   ])("rejects a task row that %s", async (_what, sql) => {
     await expect(env.DB.prepare(sql).run()).rejects.toThrow(
@@ -234,33 +247,33 @@ describe("agent-tasks model", () => {
     });
   });
 
-  describe("getPendingAgentTasksByChannelAndTs", () => {
+  describe("getPendingAgentTasksByMessage", () => {
     it("returns every pending task of a trigger message's fan-out", async () => {
       await createAgentTask(
-        input("fan-a", { channelId: "C9", messageTs: "1800.1" })
+        input("fan-a", { channelId: "C9", messageId: "1800.1" })
       );
       await createAgentTask(
-        input("fan-b", { channelId: "C9", messageTs: "1800.1" })
+        input("fan-b", { channelId: "C9", messageId: "1800.1" })
       );
-      const rows = await getPendingAgentTasksByChannelAndTs("C9", "1800.1");
+      const rows = await getPendingAgentTasksByMessage("C9", "1800.1");
       expect(rows.map((r) => r.token).sort()).toEqual(["fan-a", "fan-b"]);
     });
 
-    it("excludes completed tasks and other channels/timestamps", async () => {
+    it("excludes completed tasks and other channels and messages", async () => {
       await createAgentTask(
-        input("keep", { channelId: "C9", messageTs: "1800.2" })
+        input("keep", { channelId: "C9", messageId: "1800.2" })
       );
       await createAgentTask(
-        input("done", { channelId: "C9", messageTs: "1800.2" })
+        input("done", { channelId: "C9", messageId: "1800.2" })
       );
       await completeAgentTask("done");
       await createAgentTask(
-        input("other-ts", { channelId: "C9", messageTs: "1800.9" })
+        input("other-id", { channelId: "C9", messageId: "1800.9" })
       );
       await createAgentTask(
-        input("other-ch", { channelId: "C_OTHER", messageTs: "1800.2" })
+        input("other-ch", { channelId: "C_OTHER", messageId: "1800.2" })
       );
-      const rows = await getPendingAgentTasksByChannelAndTs("C9", "1800.2");
+      const rows = await getPendingAgentTasksByMessage("C9", "1800.2");
       expect(rows.map((r) => r.token)).toEqual(["keep"]);
     });
   });
@@ -390,10 +403,7 @@ describe("agent-tasks model", () => {
       const byEvent = await getPendingAgentTasksByEventId("EvTerm");
       expect(byEvent.map((r) => r.token)).toEqual(["cx-live"]);
 
-      const byMessage = await getPendingAgentTasksByChannelAndTs(
-        "C1",
-        "1700.1"
-      );
+      const byMessage = await getPendingAgentTasksByMessage("C1", "1700.1");
       expect(byMessage.map((r) => r.token)).toContain("cx-live");
       expect(byMessage.map((r) => r.token)).not.toContain("cx-done");
       expect(byMessage.map((r) => r.token)).not.toContain("cx-stop");
@@ -410,24 +420,51 @@ describe("agent-tasks model", () => {
 });
 
 describe("getOpenAgentTaskInThread", () => {
-  it("finds a task by the thread it replies in", async () => {
+  it("finds a task by the thread key it was recorded with", async () => {
     await createAgentTask(
-      input("t-reply", { messageTs: "1700.2", replyThreadTs: "1700.1" })
+      input("t-reply", {
+        messageId: "1700.2",
+        replyThreadId: "1700.1",
+        threadKey: "1700.1"
+      })
     );
     expect(
       (await getOpenAgentTaskInThread("remoteagent", "C1", "1700.1"))?.token
     ).toBe("t-reply");
   });
 
-  it("finds a task a top-level message started by that message's ts", async () => {
-    // It replies at channel level, so only its message names the thread a
-    // reply under that message is in.
+  it("finds a task a top-level message started by that message's key", async () => {
+    // It replies at channel level, so the channel keyed the conversation by the
+    // message, which is the thread a reply under that message is in.
     await createAgentTask(
-      input("t-top", { messageTs: "1700.1", replyThreadTs: null })
+      input("t-top", {
+        messageId: "1700.1",
+        replyThreadId: null,
+        threadKey: "1700.1"
+      })
     );
     expect(
       (await getOpenAgentTaskInThread("remoteagent", "C1", "1700.1"))?.token
     ).toBe("t-top");
+  });
+
+  it("matches the stored key alone, whatever the message and reply thread are", async () => {
+    // A channel with no threads keys every message of a chat alike, and
+    // answers at its top level: the key is neither the message nor a reply
+    // thread, and neither of those finds the task.
+    await createAgentTask(
+      input("t-chat", {
+        messageId: "m-1",
+        replyThreadId: null,
+        threadKey: "chat-a"
+      })
+    );
+    expect(
+      (await getOpenAgentTaskInThread("remoteagent", "C1", "chat-a"))?.token
+    ).toBe("t-chat");
+    expect(
+      await getOpenAgentTaskInThread("remoteagent", "C1", "m-1")
+    ).toBeNull();
   });
 
   it("passes over a task that has ended, another channel's and another agent's", async () => {
@@ -438,21 +475,17 @@ describe("getOpenAgentTaskInThread", () => {
       tenantId: "main",
       notifyOn: "mention"
     });
-    await createAgentTask(input("t-done", { replyThreadTs: "1700.1" }));
+    await createAgentTask(input("t-done"));
     await completeAgentTask("t-done");
-    await createAgentTask(
-      input("t-elsewhere", { channelId: "C2", replyThreadTs: "1700.1" })
-    );
-    await createAgentTask(
-      input("t-other", { agentName: "otheragent", replyThreadTs: "1700.1" })
-    );
+    await createAgentTask(input("t-elsewhere", { channelId: "C2" }));
+    await createAgentTask(input("t-other", { agentName: "otheragent" }));
     expect(
       await getOpenAgentTaskInThread("remoteagent", "C1", "1700.1")
     ).toBeNull();
   });
 
   it("counts a parked task as open", async () => {
-    await createAgentTask(input("t-parked", { replyThreadTs: "1700.1" }));
+    await createAgentTask(input("t-parked"));
     await suspendForInput("t-parked");
     expect(
       (await getOpenAgentTaskInThread("remoteagent", "C1", "1700.1"))?.status
