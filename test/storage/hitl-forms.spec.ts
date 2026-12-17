@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { testEnv as env } from "../helpers/env.js";
 import { registerAgent } from "../../src/storage/agents.js";
 import {
   createAgentTask,
@@ -11,6 +12,8 @@ import {
 import {
   createHitlForm,
   getHitlForm,
+  claimHitlPromptDelivery,
+  releaseHitlPromptDelivery,
   setHitlFormPromptMessageId,
   claimHitlAnswer,
   reopenHitlForm,
@@ -361,6 +364,67 @@ describe("hitl-forms model", () => {
     }
     // A Slack id is stored under itself, so drafts kept before this read back.
     expect(row.draftsJson).toHaveProperty("U1");
+  });
+
+  describe("the claim on asking the channel", () => {
+    const LEASE = 60;
+
+    /** Age the claim on `requestId`, as time passing would. */
+    async function ageClaim(requestId: string, seconds: number) {
+      await env.DB.prepare(
+        "UPDATE hitl_forms SET prompt_claimed_at = unixepoch() - ? WHERE request_id = ?"
+      )
+        .bind(seconds, requestId)
+        .run();
+    }
+
+    it("belongs to whoever created the form, until it lapses", async () => {
+      await createHitlForm(input("req-claim"));
+      expect(await claimHitlPromptDelivery("req-claim", LEASE)).toBe(false);
+
+      await ageClaim("req-claim", LEASE);
+      // Taken over once: the take-over is itself a fresh claim.
+      expect(await claimHitlPromptDelivery("req-claim", LEASE)).toBe(true);
+      expect(await claimHitlPromptDelivery("req-claim", LEASE)).toBe(false);
+    });
+
+    it("goes to one of two deliveries taking over at once", async () => {
+      await createHitlForm(input("req-race"));
+      await ageClaim("req-race", LEASE);
+      const won = await Promise.all([
+        claimHitlPromptDelivery("req-race", LEASE),
+        claimHitlPromptDelivery("req-race", LEASE)
+      ]);
+      expect(won.filter(Boolean)).toHaveLength(1);
+    });
+
+    it("is free at once when the delivery holding it gives it up", async () => {
+      await createHitlForm(input("req-release"));
+      await releaseHitlPromptDelivery("req-release");
+      expect(await claimHitlPromptDelivery("req-release", LEASE)).toBe(true);
+    });
+
+    it("is free on a row written before the claim was recorded", async () => {
+      await createHitlForm(input("req-old"));
+      await env.DB.prepare(
+        "UPDATE hitl_forms SET prompt_claimed_at = NULL WHERE request_id = ?"
+      )
+        .bind("req-old")
+        .run();
+      expect(await claimHitlPromptDelivery("req-old", LEASE)).toBe(true);
+    });
+
+    it("cannot be taken once a prompt is recorded, or the form is closed", async () => {
+      await createHitlForm(input("req-shown"));
+      await setHitlFormPromptMessageId("req-shown", "");
+      await ageClaim("req-shown", LEASE);
+      expect(await claimHitlPromptDelivery("req-shown", LEASE)).toBe(false);
+
+      await createHitlForm(input("req-gone"));
+      await cancelHitlForm("req-gone");
+      await ageClaim("req-gone", LEASE);
+      expect(await claimHitlPromptDelivery("req-gone", LEASE)).toBe(false);
+    });
   });
 
   it("sweeps only resolved rows older than the cutoff", async () => {

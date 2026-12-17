@@ -11,11 +11,20 @@ import {
 import { agentRenderIdentity, type AgentRow } from "../storage/agents.js";
 import {
   cancelHitlForm,
+  claimHitlPromptDelivery,
   createHitlForm,
   getHitlForm,
+  releaseHitlPromptDelivery,
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
 import { channel, gateOptions } from "../worker/install.js";
+
+/**
+ * How long a delivery's claim on asking the channel holds before another may
+ * take it over. Longer than asking takes, and short enough that an agent still
+ * retrying its push finds a dead delivery's claim lapsed.
+ */
+const PROMPT_CLAIM_LEASE_SECONDS = 60;
 
 /** `text`, sanitized, when there is any: every string an agent wrote is untrusted. */
 function sanitized(text: string | undefined): string | undefined {
@@ -94,10 +103,8 @@ export async function deliverHitlRequest(
   });
 
   if (!created) {
-    // A duplicate, unless a prior attempt created the row but crashed before it
-    // asked the channel (nothing recorded, not even the empty id of a prompt
-    // with none). Recover that one case; otherwise it is a true redelivery of an
-    // already-shown prompt.
+    // A true redelivery of an already-shown prompt, unless nothing is recorded
+    // for it, not even the empty id of a prompt with none.
     const existing = await getHitlForm(req.requestId);
     if (
       !existing ||
@@ -105,6 +112,21 @@ export async function deliverHitlRequest(
       existing.promptMessageId !== null
     ) {
       return;
+    }
+    // Nothing recorded has two causes: the delivery that created the form is
+    // asking the channel right now, or it died before it recorded the answer.
+    // Only the second may be taken over, and the claim tells them apart by its
+    // age. A delivery that finds the claim held fails, so its sender tries
+    // again: by then the prompt is recorded, or the claim has lapsed.
+    if (
+      !(await claimHitlPromptDelivery(
+        req.requestId,
+        PROMPT_CLAIM_LEASE_SECONDS
+      ))
+    ) {
+      throw new Error(
+        `prompt ${req.requestId} is being delivered by another callback`
+      );
     }
   }
 
@@ -120,20 +142,29 @@ export async function deliverHitlRequest(
     return;
   }
 
-  const author = await agentRenderIdentity(agent);
-  const { promptId } = await channel().askHuman(
-    { channelId: row.channelId, replyThreadId: row.replyThreadId },
-    {
-      requestId: req.requestId,
-      request,
-      author,
-      // Whoever sent the message that woke the agent, so a channel can address
-      // the question to the person who started the task. A task no person
-      // started carries a sentinel instead (a feed turn, or a row written
-      // before the column existed), which the channel addresses to no one.
-      startedBy: row.startedBy
-    }
-  );
+  let promptId: string | null;
+  try {
+    const author = await agentRenderIdentity(agent);
+    ({ promptId } = await channel().askHuman(
+      { channelId: row.channelId, replyThreadId: row.replyThreadId },
+      {
+        requestId: req.requestId,
+        request,
+        author,
+        // Whoever sent the message that woke the agent, so a channel can
+        // address the question to the person who started the task. A task no
+        // person started carries a sentinel instead (a feed turn, or a row
+        // written before the column existed), which the channel addresses to
+        // no one.
+        startedBy: row.startedBy
+      }
+    ));
+  } catch (err) {
+    // The channel was not asked, and this delivery knows it: the claim is
+    // given up now, so the retry does not wait for it to lapse.
+    await releaseHitlPromptDelivery(req.requestId);
+    throw err;
+  }
   // Recorded even when the channel posted nothing to change: the empty id is
   // what tells a redelivery the channel was already asked.
   await setHitlFormPromptMessageId(req.requestId, promptId ?? "");

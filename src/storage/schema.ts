@@ -325,6 +325,11 @@ export const hitlForms = sqliteTable(
     // Null until the channel was asked; `""` once it was asked and posted
     // nothing it could change later, so a redelivery does not ask it again.
     promptMessageId: text("prompt_message_id"),
+    // Unix seconds at which a delivery last took on asking the channel. While
+    // `prompt_message_id` is null it tells a delivery still asking (a recent
+    // claim) from one that died before it recorded anything (a lapsed one),
+    // so only the second is taken over. Null on a row from before the column.
+    promptClaimedAt: integer("prompt_claimed_at"),
     // The form as received, sanitized: what every rendering is built from, and
     // what an answer's question and option ids are read back against.
     requestJson: text("request_json", { mode: "json" })

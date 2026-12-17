@@ -35,7 +35,7 @@ CREATE TABLE `hitl_forms` (
 	`drafts_json` text,
 	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
 	`deadline_at` integer NOT NULL,
-	`answered_at` integer,
+	`answered_at` integer, `prompt_claimed_at` integer,
 	FOREIGN KEY (`agent_name`) REFERENCES `agents`(`name`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint

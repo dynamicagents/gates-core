@@ -169,6 +169,75 @@ describe("deliverTask: HITL input-required branch", () => {
     expect((await getHitlForm("req-noid"))?.status).toBe("awaiting");
   });
 
+  it("does not ask twice when the same update arrives while the first is still asking", async () => {
+    // The first delivery is held inside the channel's call, with nothing
+    // recorded yet, which is all a second delivery of the update can see.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let asks = 0;
+    channel.askHuman = async () => {
+      asks++;
+      await held;
+      return { promptId: `prompt-${asks}` };
+    };
+
+    const first = deliver(hitlTask("req-overlap"));
+    await expect.poll(() => asks).toBe(1);
+    // Refused, not answered: its sender tries again, and finds the prompt.
+    await expect(deliver(hitlTask("req-overlap"))).rejects.toThrow(
+      /being delivered by another callback/
+    );
+    release();
+    await first;
+    await deliver(hitlTask("req-overlap"));
+
+    expect(asks).toBe(1);
+    expect((await getHitlForm("req-overlap"))?.promptMessageId).toBe(
+      "prompt-1"
+    );
+  });
+
+  it("asks again at once after an ask that failed", async () => {
+    channel.failing.add("askHuman");
+    await expect(deliver(hitlTask("req-failed"))).rejects.toThrow();
+    channel.failing.delete("askHuman");
+
+    await deliver(hitlTask("req-failed"));
+
+    expect(asked()).toHaveLength(2);
+    expect((await getHitlForm("req-failed"))?.promptMessageId).toBe("prompt-1");
+  });
+
+  it("takes over a delivery that died before it recorded anything, once its claim lapsed", async () => {
+    // The form exists and nothing was recorded for it, as a delivery killed
+    // between the two leaves it.
+    let died = false;
+    channel.askHuman = async () => {
+      died = true;
+      // Never settles: the isolate is gone.
+      return new Promise<never>(() => {});
+    };
+    void deliver(hitlTask("req-dead"));
+    await expect.poll(() => died).toBe(true);
+
+    let asks = 0;
+    channel.askHuman = async () => {
+      asks++;
+      return { promptId: "prompt-recovered" };
+    };
+    await env.DB.prepare(
+      "UPDATE hitl_forms SET prompt_claimed_at = unixepoch() - 60 WHERE request_id = ?"
+    )
+      .bind("req-dead")
+      .run();
+    await deliver(hitlTask("req-dead"));
+
+    expect(asks).toBe(1);
+    expect((await getHitlForm("req-dead"))?.promptMessageId).toBe(
+      "prompt-recovered"
+    );
+  });
+
   it("closes a prompt with no id whose task ended while it was being shown", async () => {
     // The final status closed the task's prompts before this form existed,
     // and the task completes mid-ask, so only this delivery can close it.

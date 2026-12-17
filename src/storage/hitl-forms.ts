@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { HitlAnswer, HitlRequestData } from "@dynamicagents/g2a-protocol";
 import { getDb } from "./client.js";
 import * as schema from "./schema.js";
@@ -28,6 +28,8 @@ export interface CreateHitlFormInput {
  * at-least-once push redelivery of the same `input-required` update inserts
  * nothing and returns `false`, so the caller skips re-posting the Slack prompt.
  * Returns `true` only when this call created the row (the caller then posts).
+ * Creating the row is also the first claim on asking the channel
+ * (`prompt_claimed_at`), so a delivery overlapping this one does not ask too.
  */
 export async function createHitlForm(
   input: CreateHitlFormInput
@@ -44,6 +46,7 @@ export async function createHitlForm(
       channelId: input.channelId,
       replyThreadId: input.replyThreadId,
       requestJson: input.request,
+      promptClaimedAt: sql`(unixepoch())`,
       deadlineAt: input.deadlineAt
     })
     .onConflictDoNothing()
@@ -62,6 +65,57 @@ export async function getHitlForm(
     .where(eq(schema.hitlForms.requestId, requestId))
     .limit(1);
   return rows[0] ?? null;
+}
+
+/**
+ * Take over asking the channel for a form no delivery recorded a prompt for.
+ * One statement, so of any number of deliveries only one gets `true`. It
+ * succeeds only once the claim before it is older than `leaseSeconds`: a newer
+ * one belongs to a delivery that may still be asking.
+ */
+export async function claimHitlPromptDelivery(
+  requestId: string,
+  leaseSeconds: number
+): Promise<boolean> {
+  const db = getDb();
+  const rows = await db
+    .update(schema.hitlForms)
+    .set({ promptClaimedAt: sql`(unixepoch())` })
+    .where(
+      and(
+        eq(schema.hitlForms.requestId, requestId),
+        eq(schema.hitlForms.status, "awaiting"),
+        isNull(schema.hitlForms.promptMessageId),
+        or(
+          isNull(schema.hitlForms.promptClaimedAt),
+          lte(
+            schema.hitlForms.promptClaimedAt,
+            sql`(unixepoch() - ${leaseSeconds})`
+          )
+        )
+      )
+    )
+    .returning({ requestId: schema.hitlForms.requestId });
+  return rows.length > 0;
+}
+
+/**
+ * Give up the claim on asking the channel, for a delivery whose ask failed: the
+ * next delivery takes it over without waiting for it to lapse.
+ */
+export async function releaseHitlPromptDelivery(
+  requestId: string
+): Promise<void> {
+  const db = getDb();
+  await db
+    .update(schema.hitlForms)
+    .set({ promptClaimedAt: null })
+    .where(
+      and(
+        eq(schema.hitlForms.requestId, requestId),
+        isNull(schema.hitlForms.promptMessageId)
+      )
+    );
 }
 
 /**
