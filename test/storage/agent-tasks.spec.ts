@@ -20,9 +20,15 @@ import {
   type CreateAgentTaskInput
 } from "../../src/storage/agent-tasks.js";
 import {
+  cancelHitlForm,
+  claimHitlAnswer,
+  createHitlForm
+} from "../../src/storage/hitl-forms.js";
+import {
   TEST_GATE_OPTIONS,
   installTestChannel
 } from "../../src/testing/index.js";
+import { choiceForm } from "../helpers/hitl.js";
 import { useStorageReset } from "../helpers/storage.js";
 
 useStorageReset();
@@ -173,6 +179,78 @@ describe("agent-tasks model", () => {
     // ...but a negative window (cutoff in the future) collects everything.
     expect(await sweepStaleAgentTasks(-10)).toBeGreaterThanOrEqual(1);
     expect(await getAgentTaskByToken("tok-d")).toBeNull();
+  });
+
+  describe("sweeping a task that asked a person something", () => {
+    // The tightest pair the startup check accepts: a prompt lives an hour, a
+    // task row a minute longer. The task's clock starts when it does, the
+    // prompt's when it is shown, so a prompt shown late outlives the row.
+    const TTL = 60 * 60;
+    const RETENTION = 61 * 60;
+
+    /** A task that started `secondsAgo`, and has only now shown a prompt. */
+    async function oldTaskWithFreshPrompt(token: string, requestId: string) {
+      await createAgentTask(input(token));
+      await env.DB.prepare(
+        "UPDATE agent_tasks SET created_at = unixepoch() - ? WHERE token = ?"
+      )
+        .bind(RETENTION + 60, token)
+        .run();
+      await createHitlForm({
+        requestId,
+        token,
+        taskId: "task-1",
+        contextId: "ctx-1",
+        agentName: "remoteagent",
+        channelId: "C1",
+        replyThreadId: null,
+        request: choiceForm(requestId),
+        deadlineAt: Math.floor(Date.now() / 1000) + TTL
+      });
+    }
+
+    it("keeps the row while the prompt is open, however old the task", async () => {
+      await oldTaskWithFreshPrompt("tok-open", "req-open");
+      // Without the prompt the same row goes.
+      await createAgentTask(input("tok-plain", { eventId: "Ev2" }));
+      await env.DB.prepare(
+        "UPDATE agent_tasks SET created_at = unixepoch() - ? WHERE token = ?"
+      )
+        .bind(RETENTION + 60, "tok-plain")
+        .run();
+
+      expect(await sweepStaleAgentTasks(RETENTION)).toBe(1);
+      expect(await getAgentTaskByToken("tok-open")).not.toBeNull();
+      expect(await getAgentTaskByToken("tok-plain")).toBeNull();
+    });
+
+    it("keeps the row once the prompt is answered, for the agent's reply to land on", async () => {
+      await oldTaskWithFreshPrompt("tok-ans", "req-ans");
+      await claimHitlAnswer("req-ans", {
+        answeredBy: "U1",
+        answers: { q1: { optionIds: ["approve"] } }
+      });
+
+      expect(await sweepStaleAgentTasks(RETENTION)).toBe(0);
+      expect(await getAgentTaskByToken("tok-ans")).not.toBeNull();
+
+      // A retention after the answer, nothing is owed to the row any more.
+      await env.DB.prepare(
+        "UPDATE hitl_forms SET answered_at = unixepoch() - ? WHERE request_id = ?"
+      )
+        .bind(RETENTION + 60, "req-ans")
+        .run();
+      expect(await sweepStaleAgentTasks(RETENTION)).toBe(1);
+      expect(await getAgentTaskByToken("tok-ans")).toBeNull();
+    });
+
+    it("sweeps the row once its prompt closed without an answer", async () => {
+      await oldTaskWithFreshPrompt("tok-closed", "req-closed");
+      await cancelHitlForm("req-closed");
+
+      expect(await sweepStaleAgentTasks(RETENTION)).toBe(1);
+      expect(await getAgentTaskByToken("tok-closed")).toBeNull();
+    });
   });
 
   describe("recordReceivedMessageId", () => {

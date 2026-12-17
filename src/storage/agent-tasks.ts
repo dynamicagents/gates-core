@@ -1,4 +1,14 @@
-import { and, desc, eq, lt, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  lt,
+  notExists,
+  notInArray,
+  or,
+  sql
+} from "drizzle-orm";
 import { getDb } from "./client.js";
 import * as schema from "./schema.js";
 import { gateOptions } from "../worker/install.js";
@@ -500,6 +510,12 @@ export async function deleteAgentTask(token: string): Promise<void> {
  * `taskRetentionSeconds`, see `GateOptions`). Called by the nightly maintenance workflow to
  * keep the table from growing unbounded. The local-agent equivalent is
  * `DurableTaskStore.sweep`, on the same retention.
+ *
+ * A row's age is counted from when the task started, and a prompt's deadline
+ * from when the prompt was shown, so a long task can outlive the retention
+ * with a prompt still open. Such a row is kept: while a prompt of the task
+ * awaits its answer, and for one more retention after a prompt was answered,
+ * because the agent's callbacks for that answer are matched to this row.
  */
 export async function sweepStaleAgentTasks(
   olderThanSeconds = gateOptions().taskRetentionSeconds
@@ -508,7 +524,25 @@ export async function sweepStaleAgentTasks(
   const cutoff = sql`(unixepoch() - ${olderThanSeconds})`;
   const rows = await db
     .delete(schema.agentTasks)
-    .where(lt(schema.agentTasks.createdAt, cutoff))
+    .where(
+      and(
+        lt(schema.agentTasks.createdAt, cutoff),
+        notExists(
+          db
+            .select({ requestId: schema.hitlForms.requestId })
+            .from(schema.hitlForms)
+            .where(
+              and(
+                eq(schema.hitlForms.token, schema.agentTasks.token),
+                or(
+                  eq(schema.hitlForms.status, "awaiting"),
+                  gte(schema.hitlForms.answeredAt, cutoff)
+                )
+              )
+            )
+        )
+      )
+    )
     .returning({ token: schema.agentTasks.token });
   return rows.length;
 }
