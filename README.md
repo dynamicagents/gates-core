@@ -6,7 +6,7 @@ A2A crossing, dispatch, push notifications, human-in-the-loop prompts and
 routing. A channel plugs in through one contract, `ChannelAdapter`.
 
 ```text
-@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-plugins (/slack)  ->  a deploying gate
+@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-channels (/slack)  ->  a deploying gate
 ```
 
 Core calls the adapter and never imports a channel, so a channel package

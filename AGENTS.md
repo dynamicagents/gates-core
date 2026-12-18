@@ -1,7 +1,7 @@
 # AGENTS.md: working in `@dynamicagents/gates-core`
 
 The channel-agnostic core of a Dynamic Agents gate. It is consumed by
-`@dynamicagents/gates-plugins`, whose subpaths are channels, and deployed by
+`@dynamicagents/gates-channels`, whose subpaths are channels, and deployed by
 `slack-gate` (Looping AI's gate), which installs a channel and hosts the built-in agents.
 [`README.md`](README.md) covers what the package is, how a gate is installed and
 what each subpath holds. This file holds the rules for changing it.
@@ -25,7 +25,7 @@ gate installs with `createGate`. The interface lives here because core is
 the caller, the same way `AgentPlugin` lives in `@dynamicagents/agents-core`. The
 `no-restricted-imports` rule in [`eslint.config.js`](eslint.config.js) holds the
 boundary: no Slack SDK, no `slackify-markdown`, no `@dynamicagents/agents-core` and no
-`@dynamicagents/gates-plugins`. A channel type reaching core would make every
+`@dynamicagents/gates-channels`. A channel type reaching core would make every
 later channel carry that channel's shape, and the agent runtime here would tie
 the gate to the agent side's release train.
 
@@ -36,10 +36,10 @@ That covers the interface and every type it names (`ChannelBuiltins`,
 - `createGate` asserts the version, so a channel built against another contract
   fails at startup with a sentence naming both, instead of a missing method at
   the first message.
-- On 0.x a minor is a hard break. gates-plugins declares this package as a peer
+- On 0.x a minor is a hard break. gates-channels declares this package as a peer
   inside one minor, so nobody picks up a new contract by accident: someone has
   to widen the range and notice why.
-- gates-plugins writes the version it targets as a literal, in the adapter and
+- gates-channels writes the version it targets as a literal, in the adapter and
   in its own spec, so a bump here fails there, and at startup in a gate that
   pairs the two, until the channel is updated.
 

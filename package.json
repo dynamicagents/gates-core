@@ -1,7 +1,7 @@
 {
   "name": "@dynamicagents/gates-core",
   "version": "0.1.0",
-  "description": "Channel-agnostic core of a Dynamic Agents gate on Cloudflare Workers: agent auth, the A2A crossing, dispatch, push notifications, human-in-the-loop, and routing, behind one ChannelAdapter contract.",
+  "description": "The foundation of a Dynamic Agents gate on Cloudflare Workers: the channel-agnostic machinery every gate runs, and the contract its channel implements.",
   "keywords": [
     "a2a",
     "agent2agent",

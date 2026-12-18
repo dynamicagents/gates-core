@@ -4,7 +4,7 @@ const LINTED_FILES = ["src/**/*.ts", "test/**/*.ts"];
 
 /**
  * The boundary. Core calls the channel adapter; it never imports a channel, the
- * agent runtime, or the plugin package. A channel type reaching core would make
+ * agent runtime, or a channel package. A channel type reaching core would make
  * every future channel carry Slack's shape, and `@dynamicagents/agents-core` here would
  * tie the gate to the agent runtime's release train.
  */
@@ -34,7 +34,7 @@ export default tseslint.config(
             { name: "slackify-markdown", message: BOUNDARY_MESSAGE },
             { name: "@dynamicagents/agents-core", message: BOUNDARY_MESSAGE },
             { name: "@dynamicagents/core", message: BOUNDARY_MESSAGE },
-            { name: "@dynamicagents/gates-plugins", message: BOUNDARY_MESSAGE }
+            { name: "@dynamicagents/gates-channels", message: BOUNDARY_MESSAGE }
           ],
           patterns: [
             {
@@ -44,7 +44,7 @@ export default tseslint.config(
                 "slackify-markdown/*",
                 "@dynamicagents/agents-core/*",
                 "@dynamicagents/core/*",
-                "@dynamicagents/gates-plugins/*"
+                "@dynamicagents/gates-channels/*"
               ],
               message: BOUNDARY_MESSAGE
             }

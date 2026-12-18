@@ -3,7 +3,7 @@ import type { ContextScope } from "../storage/schema.js";
 /**
  * The deployment's timing policy, and the context scope an agent gets by
  * default. Every field is required and core holds no default, so the deploying
- * gate is the one place each value is written and the channel plugin reads the
+ * gate is the one place each value is written and the channel reads the
  * same value core does (through `gateOptions()`). A prompt's visible expiry and
  * the parked leg of a task then cannot drift apart.
  */
