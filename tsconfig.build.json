@@ -12,7 +12,8 @@
   },
   // Specs live next to the code they test, so they must be excluded explicitly
   // or `dist/` ships them, and with them `vitest` and `cloudflare:test` imports
-  // in a consumer's runtime graph. `test/` holds the pool's host Worker only.
+  // in a consumer's runtime graph. `test/` is excluded wholesale: it holds the
+  // pool's host Worker and the specs' shared helpers, none of which is published.
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.spec.ts", "test/**/*.ts"]
 }

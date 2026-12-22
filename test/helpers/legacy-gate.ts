@@ -11,8 +11,8 @@ import { installTestChannel } from "../../src/testing/index.js";
 
 /**
  * The Slack gate's names for the paths that put values on the wire,
- * mapped onto core, for `test/wire-literals.spec.ts`. That spec is new with
- * core, but its expected values are the ones the Slack gate sent before
+ * mapped onto core, for `src/dispatch/wire-literals.spec.ts`. That spec is new
+ * with core, but its expected values are the ones the Slack gate sent before
  * the split, byte for byte: the wire must not move when the code does. Writing
  * the spec in the old names keeps it readable against what it pins. Nothing
  * else should import it.

@@ -7,13 +7,9 @@ import {
   jwtVerify,
   type JWK
 } from "jose";
-import {
-  IDENTITY_CLAIM,
-  getPublicJwks,
-  signGateToken
-} from "../../src/auth/outbound.js";
-import { audienceFor } from "../../src/a2a/endpoint.js";
-import { importGatePublicKey } from "../helpers/auth.js";
+import { IDENTITY_CLAIM, getPublicJwks, signGateToken } from "./outbound.js";
+import { audienceFor } from "../a2a/endpoint.js";
+import { importGatePublicKey } from "../../test/helpers/auth.js";
 
 const AUD = "https://agent.example.com";
 /** Which agent at `AUD` the token authorizes — required on every mint. */

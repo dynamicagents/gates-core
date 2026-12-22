@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { env } from "./helpers/legacy-gate.js";
+import { env } from "../../test/helpers/legacy-gate.js";
 import {
   AgentCard,
   Message,
@@ -11,26 +11,23 @@ import {
   dispatchToAgent,
   resumeAgentTask,
   timeoutAgentTask
-} from "./helpers/legacy-gate.js";
-import { buildAgentCard } from "../src/a2a/card.js";
-import { contextIdFor } from "../src/dispatch/index.js";
-import { registerAgent } from "../src/storage/agents.js";
-import {
-  createAgentTask,
-  suspendForInput
-} from "../src/storage/agent-tasks.js";
+} from "../../test/helpers/legacy-gate.js";
+import { buildAgentCard } from "../a2a/card.js";
+import { contextIdFor } from "./index.js";
+import { registerAgent } from "../storage/agents.js";
+import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import {
   createHitlForm,
   getHitlForm,
   type HitlFormRow
-} from "../src/storage/hitl-forms.js";
+} from "../storage/hitl-forms.js";
 import {
   setAllowedRemoteAgentDomains,
   setPublicUrl
-} from "./helpers/legacy-gate.js";
-import { makeTask } from "./helpers/a2a.js";
-import { ANSWER_TURN, choiceForm } from "./helpers/hitl.js";
-import { useStorageReset } from "./helpers/storage.js";
+} from "../../test/helpers/legacy-gate.js";
+import { makeTask } from "../../test/helpers/a2a.js";
+import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 /**
  * The values the gate puts on the wire, written out as literals.

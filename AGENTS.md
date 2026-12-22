@@ -45,7 +45,7 @@ That covers the interface and every type it names (`ChannelBuiltins`,
 
 **The contract is tested without a real channel.** `testChannel` from
 `./testing` is an in-memory adapter, and
-[`test/conformance.spec.ts`](test/conformance.spec.ts) drives dispatch, push,
+[`src/contract/conformance.spec.ts`](src/contract/conformance.spec.ts) drives dispatch, push,
 delivery, the human-in-the-loop round trip, timeout, cancel and the built-in
 paths through it. If a case there needs a channel's own type, the contract is
 wrong.
@@ -101,9 +101,9 @@ outputs to the current code.
 
 The values core puts on the wire are state on the other side of it: a remote
 agent keys its dedupe on the `messageId`, its memory on the `contextId`, and
-echoes the push `token` back. [`test/wire-literals.spec.ts`](test/wire-literals.spec.ts)
+echoes the push `token` back. [`src/dispatch/wire-literals.spec.ts`](src/dispatch/wire-literals.spec.ts)
 writes each one out as a literal, through the exported paths that send it, and
-[`test/auth/wire-contract.spec.ts`](test/auth/wire-contract.spec.ts) pins the
+[`src/auth/wire-contract.spec.ts`](src/auth/wire-contract.spec.ts) pins the
 token both sides verify. Update them by hand, and only as part of a deliberate
 wire change: a change there re-keys every remote agent. The names both sides
 spell identically belong to `@dynamicagents/g2a-protocol`, not here.
@@ -166,8 +166,11 @@ declare. `./testing` is exempt from the runtime-realm rule in
 [`devkit.config.mjs`](devkit.config.mjs) because it is the spec harness, and no
 runtime subpath may import it.
 
-Specs live in `test/`, in a tree that mirrors `src/`, and run inside workerd.
-`wrangler.jsonc` and `test/worker.ts` exist only to give the pool its bindings.
+Specs live next to the code they test (`src/**/*.spec.ts`) and run inside
+workerd. One about a scenario rather than a single module is named for the
+scenario, in the folder whose behaviour it drives. `test/` holds no specs, only
+what they share: `wrangler.jsonc` and `test/worker.ts` exist only to give the
+pool its bindings, and `test/helpers/` holds the fixtures.
 [`test/setup.ts`](test/setup.ts) clears the JWKS cache and uninstalls the gate
 before every case. A spec that touches storage calls `useStorageReset()` itself,
 which replays the schema fixture.

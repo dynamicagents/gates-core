@@ -7,7 +7,7 @@ import {
   dataPart,
   partsText,
   textPart
-} from "../../src/a2a/parts.js";
+} from "../a2a/parts.js";
 import {
   answeredQuestions,
   answersText,
@@ -18,9 +18,9 @@ import {
   HITL_REQUEST_TYPE,
   HITL_RESPONSE_TYPE,
   HITL_TIMEOUT_TYPE
-} from "../../src/hitl/protocol.js";
-import { turnAuthorId } from "../../src/dispatch/turn.js";
-import { choiceForm } from "../helpers/hitl.js";
+} from "./protocol.js";
+import { turnAuthorId } from "../dispatch/turn.js";
+import { choiceForm } from "../../test/helpers/hitl.js";
 
 function msg(parts: Message["parts"]): Message {
   return buildMessage({ messageId: "m1", role: Role.ROLE_AGENT, parts });

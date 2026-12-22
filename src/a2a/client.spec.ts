@@ -11,19 +11,16 @@ import {
   sendA2ARemote,
   cancelA2ARemote,
   sanitizeAgentReply
-} from "../../src/a2a/client.js";
-import { buildAgentCard } from "../../src/a2a/card.js";
-import { installTestChannel } from "../../src/testing/index.js";
+} from "./client.js";
+import { buildAgentCard } from "./card.js";
+import { installTestChannel } from "../testing/index.js";
 import {
   agentMessage,
   makeTask,
   userMessage as buildUserMessage
-} from "../helpers/a2a.js";
+} from "../../test/helpers/a2a.js";
 import { A2A_ERROR_CODE } from "@a2a-js/sdk/errors";
-import {
-  classifyA2AError,
-  isPermanentProtocolError
-} from "../../src/a2a/errors.js";
+import { classifyA2AError, isPermanentProtocolError } from "./errors.js";
 
 // The remote A2A client, and the error classifier every one of its calls is
 // read through.

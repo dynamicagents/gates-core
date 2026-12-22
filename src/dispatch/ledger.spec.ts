@@ -1,20 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import {
-  collectIfEventDrained,
-  parkTask,
-  wakeTask
-} from "../../src/dispatch/ledger.js";
+import { collectIfEventDrained, parkTask, wakeTask } from "./ledger.js";
 import {
   completeAgentTask,
   createAgentTask,
   getAgentTaskByToken
-} from "../../src/storage/agent-tasks.js";
-import { registerAgent } from "../../src/storage/agents.js";
-import {
-  installTestChannel,
-  type TestChannel
-} from "../../src/testing/index.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "../storage/agent-tasks.js";
+import { registerAgent } from "../storage/agents.js";
+import { installTestChannel, type TestChannel } from "../testing/index.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

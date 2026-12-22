@@ -1,37 +1,34 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { TaskState, type StreamResponse, type Task } from "@a2a-js/sdk";
-import { registerAgent } from "../../src/storage/agents.js";
+import { registerAgent } from "../storage/agents.js";
 import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains,
   setAdminDisplayName,
   setAdminIconUrl
-} from "../../src/storage/configs.js";
+} from "../storage/configs.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
   completeAgentTask,
   markAgentTaskCanceled
-} from "../../src/storage/agent-tasks.js";
+} from "../storage/agent-tasks.js";
 import {
   handleRemoteAgentNotification,
   NOTIFICATION_TOKEN_HEADER,
   NOTIFICATIONS_PATH
-} from "../../src/notifications/remote.js";
-import type { AgentReply, ReplyRef } from "../../src/contract/index.js";
-import {
-  installTestChannel,
-  type TestChannel
-} from "../../src/testing/index.js";
-import { makeKey, signJwt, type TestKey } from "../helpers/auth.js";
+} from "./remote.js";
+import type { AgentReply, ReplyRef } from "../contract/index.js";
+import { installTestChannel, type TestChannel } from "../testing/index.js";
+import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
 import {
   makeStatusUpdate,
   makeTask as buildTask,
   notificationBody,
   statusEnvelope,
   taskEnvelope
-} from "../helpers/a2a.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "../../test/helpers/a2a.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

@@ -19,35 +19,32 @@ import {
   timeoutAgentTask,
   type DispatchAgentRef,
   type DispatchPayload
-} from "../../src/dispatch/index.js";
-import type { CallerContext } from "../../src/dispatch/turn.js";
-import { IDENTITY_CLAIM } from "../../src/auth/outbound.js";
-import { buildAgentCard } from "../../src/a2a/card.js";
-import { HITL_TIMEOUT_TYPE } from "../../src/hitl/protocol.js";
-import { dataPart, partsText, textPart } from "../../src/a2a/parts.js";
-import { registerAgent } from "../../src/storage/agents.js";
+} from "./index.js";
+import type { CallerContext } from "./turn.js";
+import { IDENTITY_CLAIM } from "../auth/outbound.js";
+import { buildAgentCard } from "../a2a/card.js";
+import { HITL_TIMEOUT_TYPE } from "../hitl/protocol.js";
+import { dataPart, partsText, textPart } from "../a2a/parts.js";
+import { registerAgent } from "../storage/agents.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
   suspendForInput
-} from "../../src/storage/agent-tasks.js";
+} from "../storage/agent-tasks.js";
 import {
   createHitlForm,
   getHitlForm,
   type HitlFormRow
-} from "../../src/storage/hitl-forms.js";
+} from "../storage/hitl-forms.js";
 import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
-} from "../../src/storage/configs.js";
-import {
-  installTestChannel,
-  type TestChannel
-} from "../../src/testing/index.js";
-import { importGatePublicKey } from "../helpers/auth.js";
-import { agentMessage, makeTask } from "../helpers/a2a.js";
-import { useStorageReset } from "../helpers/storage.js";
-import { ANSWER_TURN, choiceForm } from "../helpers/hitl.js";
+} from "../storage/configs.js";
+import { installTestChannel, type TestChannel } from "../testing/index.js";
+import { importGatePublicKey } from "../../test/helpers/auth.js";
+import { agentMessage, makeTask } from "../../test/helpers/a2a.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
+import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
 
 /**
  * Dispatch to a remote agent: the token, the tenant, the turn, and the task's

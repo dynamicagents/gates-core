@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { testEnv as env } from "../helpers/env.js";
-import { registerAgent } from "../../src/storage/agents.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { registerAgent } from "./agents.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
@@ -18,18 +18,15 @@ import {
   deleteAgentTask,
   sweepStaleAgentTasks,
   type CreateAgentTaskInput
-} from "../../src/storage/agent-tasks.js";
+} from "./agent-tasks.js";
 import {
   cancelHitlForm,
   claimHitlAnswer,
   createHitlForm
-} from "../../src/storage/hitl-forms.js";
-import {
-  TEST_GATE_OPTIONS,
-  installTestChannel
-} from "../../src/testing/index.js";
-import { choiceForm } from "../helpers/hitl.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "./hitl-forms.js";
+import { TEST_GATE_OPTIONS, installTestChannel } from "../testing/index.js";
+import { choiceForm } from "../../test/helpers/hitl.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

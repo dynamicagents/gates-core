@@ -12,9 +12,9 @@ import {
   setAdminDisplayName,
   getPublicUrl,
   recordVerifiedOrigin
-} from "../../src/storage/configs.js";
-import { installTestChannel } from "../../src/testing/index.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "./configs.js";
+import { installTestChannel } from "../testing/index.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  findAgentNameMention,
-  findAllAgentNameMentions
-} from "../../src/routing/parse.js";
+import { findAgentNameMention, findAllAgentNameMentions } from "./parse.js";
 
 describe("findAgentNameMention", () => {
   it("finds the first case-insensitive whole-token agent name", () => {

@@ -1,18 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { testEnv as env } from "../helpers/env.js";
-import { resolveTargets } from "../../src/routing/resolve.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { resolveTargets } from "./resolve.js";
 import {
   SystemConfigKeys,
   setAdminChannelId,
   setAdminIconUrl,
   setAdminDisplayName,
   unsetConfig
-} from "../../src/storage/configs.js";
-import {
-  __resetGateForTests,
-  installTestChannel
-} from "../../src/testing/index.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "../storage/configs.js";
+import { __resetGateForTests, installTestChannel } from "../testing/index.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 
@@ -71,7 +68,7 @@ describe("resolveTargets — built-in context routing", () => {
 
   // Routing resolves WHICH agent runs, not how it renders — the admin's
   // avatar/display name are layered on at delivery time by
-  // `agentRenderIdentity` (see test/storage/agents.spec.ts).
+  // `agentRenderIdentity` (see src/storage/agents.spec.ts).
   it("returns the shared admin row unmodified by the admin's own overrides", async () => {
     await setAdminIconUrl("https://gw.example.com/icons/admin/abc.jpg");
     await setAdminDisplayName("Ops Bot");

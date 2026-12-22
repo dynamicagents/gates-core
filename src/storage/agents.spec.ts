@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect } from "vitest";
-import { testEnv as env } from "../helpers/env.js";
+import { testEnv as env } from "../../test/helpers/env.js";
 import {
   getAgent,
   listAgents,
@@ -8,17 +8,14 @@ import {
   agentRenderIdentity,
   registerAgent,
   updateAgent
-} from "../../src/storage/agents.js";
+} from "./agents.js";
 import {
   getAdminDisplayName,
   setAdminDisplayName,
   setAdminIconUrl
-} from "../../src/storage/configs.js";
-import {
-  TEST_GATE_OPTIONS,
-  installTestChannel
-} from "../../src/testing/index.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "./configs.js";
+import { TEST_GATE_OPTIONS, installTestChannel } from "../testing/index.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

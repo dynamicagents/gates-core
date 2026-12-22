@@ -8,8 +8,8 @@ import {
   readTenantClaim
 } from "@dynamicagents/g2a-protocol";
 import protocolPkg from "@dynamicagents/g2a-protocol/package.json";
-import { signGateToken } from "../../src/auth/outbound.js";
-import { audienceFor } from "../../src/a2a/endpoint.js";
+import { signGateToken } from "./outbound.js";
+import { audienceFor } from "../a2a/endpoint.js";
 
 /**
  * The wire contract with an agent — a **conformance test**.

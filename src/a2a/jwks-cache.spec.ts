@@ -1,14 +1,14 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { FlattenedSign, type JWK } from "jose";
 import type { AgentCard } from "@a2a-js/sdk";
-import { buildAgentCard } from "../../src/a2a/card.js";
+import { buildAgentCard } from "./card.js";
 import {
   canonicalCardPayload,
   resolveSigningKey,
   verifyRemoteAgentEndpoint
-} from "../../src/a2a/card-verify.js";
-import { InvalidEndpointError } from "../../src/a2a/endpoint.js";
-import { makeKey, type TestKey } from "../helpers/auth.js";
+} from "./card-verify.js";
+import { InvalidEndpointError } from "./endpoint.js";
+import { makeKey, type TestKey } from "../../test/helpers/auth.js";
 
 /**
  * The JWKS cache in front of {@link resolveSigningKey}.

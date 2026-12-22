@@ -4,27 +4,21 @@ import {
   answerHumanPrompt,
   closeIfEnded,
   closeOpenHitlPrompts
-} from "../../src/hitl/lifecycle.js";
-import {
-  createAgentTask,
-  suspendForInput
-} from "../../src/storage/agent-tasks.js";
-import { registerAgent } from "../../src/storage/agents.js";
+} from "./lifecycle.js";
+import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
+import { registerAgent } from "../storage/agents.js";
 import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
-} from "../../src/storage/configs.js";
+} from "../storage/configs.js";
 import {
   createHitlForm,
   getHitlForm,
   setHitlFormPromptMessageId
-} from "../../src/storage/hitl-forms.js";
-import {
-  installTestChannel,
-  type TestChannel
-} from "../../src/testing/index.js";
-import { answerTurn, choiceForm } from "../helpers/hitl.js";
-import { useStorageReset } from "../helpers/storage.js";
+} from "../storage/hitl-forms.js";
+import { installTestChannel, type TestChannel } from "../testing/index.js";
+import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

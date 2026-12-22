@@ -4,23 +4,19 @@ import {
   createScheduledController,
   introspectWorkflow
 } from "cloudflare:test";
-import { testEnv as env } from "./helpers/env.js";
-import { useStorageReset } from "./helpers/storage.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
   registerAgent
-} from "../src/storage/index.js";
+} from "../storage/index.js";
 import {
   TEST_GATE_OPTIONS,
   testChannel,
   type TestChannelOptions
-} from "../src/testing/index.js";
-import {
-  MaintenanceWorkflow,
-  createGate,
-  type Gate
-} from "../src/worker/index.js";
+} from "../testing/index.js";
+import { MaintenanceWorkflow, createGate, type Gate } from "./index.js";
 
 /**
  * The gate's cron: the channel's own scheduled work, then core's Maintenance

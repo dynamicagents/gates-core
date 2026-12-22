@@ -5,7 +5,7 @@ import {
   originOf,
   SHARED_INFRA_ROOTS,
   validateRemoteEndpoint
-} from "../../src/a2a/endpoint.js";
+} from "./endpoint.js";
 
 describe("validateRemoteEndpoint — format / protocol", () => {
   it("rejects a non-URL string", () => {

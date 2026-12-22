@@ -4,8 +4,8 @@ import {
   turnAuthorId,
   turnContextFromPayload,
   type TurnContext
-} from "../../src/dispatch/turn.js";
-import { installTestChannel } from "../../src/testing/index.js";
+} from "./turn.js";
+import { installTestChannel } from "../testing/index.js";
 
 const ctx: TurnContext = {
   author: { id: "U123", label: "Ada" },

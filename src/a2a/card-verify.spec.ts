@@ -1,15 +1,15 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { FlattenedSign } from "jose";
 import type { AgentCard } from "@a2a-js/sdk";
-import { buildAgentCard } from "../../src/a2a/card.js";
+import { buildAgentCard } from "./card.js";
 import {
   AgentCardVerificationError,
   canonicalCardPayload,
   fetchAgentCard,
   verifyAgentCardSignature,
   verifyRemoteAgentEndpoint
-} from "../../src/a2a/card-verify.js";
-import { makeKey, stubJwks, type TestKey } from "../helpers/auth.js";
+} from "./card-verify.js";
+import { makeKey, stubJwks, type TestKey } from "../../test/helpers/auth.js";
 
 const JKU = "https://agent.example.com/.well-known/jwks.json";
 

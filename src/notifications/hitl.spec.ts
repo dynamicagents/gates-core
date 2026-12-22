@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { TaskState } from "@a2a-js/sdk";
-import { testEnv as env } from "../helpers/env.js";
-import { registerAgent, getAgent } from "../../src/storage/agents.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { registerAgent, getAgent } from "../storage/agents.js";
 import {
   completeAgentTask,
   createAgentTask,
@@ -9,25 +9,22 @@ import {
   resumeFromInput,
   STARTED_BY_PROCESS,
   STARTED_BY_UNKNOWN
-} from "../../src/storage/agent-tasks.js";
-import { claimHitlAnswer, getHitlForm } from "../../src/storage/hitl-forms.js";
-import { deliverTask } from "../../src/notifications/shared.js";
-import { closeOpenHitlPrompts } from "../../src/hitl/lifecycle.js";
-import { HITL_APPROVE_OPTION_ID } from "../../src/hitl/protocol.js";
-import { dataPart, textPart } from "../../src/a2a/parts.js";
-import type { TaskSnapshot } from "../../src/a2a/snapshot.js";
+} from "../storage/agent-tasks.js";
+import { claimHitlAnswer, getHitlForm } from "../storage/hitl-forms.js";
+import { deliverTask } from "./shared.js";
+import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
+import { HITL_APPROVE_OPTION_ID } from "../hitl/protocol.js";
+import { dataPart, textPart } from "../a2a/parts.js";
+import type { TaskSnapshot } from "../a2a/snapshot.js";
 import type {
   HitlFormView,
   HitlPromptState,
   PostedHitlForm
-} from "../../src/contract/channel.js";
-import {
-  installTestChannel,
-  type TestChannel
-} from "../../src/testing/index.js";
-import { makeSnapshot } from "../helpers/a2a.js";
-import { useStorageReset } from "../helpers/storage.js";
-import { approvalForm, choiceForm } from "../helpers/hitl.js";
+} from "../contract/channel.js";
+import { installTestChannel, type TestChannel } from "../testing/index.js";
+import { makeSnapshot } from "../../test/helpers/a2a.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
+import { approvalForm, choiceForm } from "../../test/helpers/hitl.js";
 
 useStorageReset();
 

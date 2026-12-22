@@ -1,9 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import {
-  verifyAgentCallbackToken,
-  AgentCallbackAuthError
-} from "../../src/auth/inbound.js";
-import { makeKey, stubJwks, signJwt } from "../helpers/auth.js";
+import { verifyAgentCallbackToken, AgentCallbackAuthError } from "./inbound.js";
+import { makeKey, stubJwks, signJwt } from "../../test/helpers/auth.js";
 
 const JKU = "https://agent.example.com/.well-known/jwks.json";
 const KID = "cb1";

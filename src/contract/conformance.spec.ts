@@ -16,18 +16,22 @@ import {
   JWKS_PATH,
   NOTIFICATION_TOKEN_HEADER
 } from "@dynamicagents/g2a-protocol";
-import { testEnv as env } from "./helpers/env.js";
-import { makeKey, signJwt, type TestKey } from "./helpers/auth.js";
-import { makeTask, notificationBody, taskEnvelope } from "./helpers/a2a.js";
-import { answerTurn, choiceForm } from "./helpers/hitl.js";
-import { useStorageReset } from "./helpers/storage.js";
-import { dataPart, textPart } from "../src/a2a/parts.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
+import {
+  makeTask,
+  notificationBody,
+  taskEnvelope
+} from "../../test/helpers/a2a.js";
+import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
+import { dataPart, textPart } from "../a2a/parts.js";
 import type {
   AgentReply,
   HitlFormView,
   HitlPromptState,
   PostedHitlForm
-} from "../src/contract/index.js";
+} from "./index.js";
 import {
   BuiltinUnavailableError,
   cancelTaskRow,
@@ -35,9 +39,9 @@ import {
   dispatchToAgent,
   type DispatchAgentRef,
   type DispatchPayload
-} from "../src/dispatch/index.js";
-import { answerHumanPrompt, expireHitlRequests } from "../src/hitl/index.js";
-import { NOTIFICATIONS_PATH } from "../src/notifications/index.js";
+} from "../dispatch/index.js";
+import { answerHumanPrompt, expireHitlRequests } from "../hitl/index.js";
+import { NOTIFICATIONS_PATH } from "../notifications/index.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
@@ -46,15 +50,15 @@ import {
   registerAgent,
   setAdminChannelId,
   setAllowedRemoteAgentDomains
-} from "../src/storage/index.js";
+} from "../storage/index.js";
 import {
   __resetGateForTests,
   TEST_GATE_OPTIONS,
   testChannel,
   type TestChannel,
   type TestChannelOptions
-} from "../src/testing/index.js";
-import { createGate, type Gate } from "../src/worker/index.js";
+} from "../testing/index.js";
+import { createGate, type Gate } from "../worker/index.js";
 
 /**
  * Core end to end against the in-memory test channel: what the contract
