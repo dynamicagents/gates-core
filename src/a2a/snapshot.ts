@@ -20,7 +20,7 @@ import { partsText } from "./parts.js";
  *
  * Artifact updates and stand-alone messages produce no snapshot: the gate
  * delivers replies from the status message, and a message with no task
- * association can't be correlated to a pending `agent_tasks` row.
+ * association can't be correlated to a pending task row.
  */
 export interface TaskSnapshot {
   taskId: string;

@@ -11,9 +11,8 @@ import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
-import { installTestChannel } from "../testing/index.js";
+import { installTestChannel, useStorageReset } from "../testing/index.js";
 import { makeTask } from "../../test/helpers/a2a.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 
 /**
  * What stopping one task leaves in the ledger, for each answer the agent can

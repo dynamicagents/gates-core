@@ -1,18 +1,56 @@
-import { eq, sql } from "drizzle-orm";
-import { getDb } from "./client.js";
-import * as schema from "./schema.js";
 import { channel } from "../worker/install.js";
+import { registry } from "./stub.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
- * The deployment's key/value configuration store — one scope, because there is
- * one deployment: a Worker is bound to a single channel workspace for good, and
- * the gate no longer partitions anything below it. The table,
- * `workspace_configs`, is keyed by `key` alone.
+ * The deployment's key/value configuration store, in one scope because there is
+ * one deployment: a Worker is bound to a single channel workspace for good. It
+ * holds the public URL, the admin channel, the approved agent domains, and the
+ * admin agent's own name and avatar.
  *
  * Core owns the generic keys. A channel package keeps its own keys (Slack's
  * team anchor, `slack_team_id`) in the same table through {@link getConfig} /
  * {@link setConfig}, under names that do not collide with these.
  */
+
+const STEPS: readonly TableStep[] = [
+  (sql) => {
+    // A key that is not set has no row, so `value` is never null.
+    sql`CREATE TABLE da_configs (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    )`;
+  }
+];
+
+/** The configuration table, inside the registry. */
+export class Configs {
+  readonly #sql: Sql;
+
+  constructor(storage: DurableObjectStorage) {
+    applySteps(storage, "configs", STEPS);
+    this.#sql = sqlOf(storage);
+  }
+
+  set(key: string, value: string): void {
+    this.#sql`INSERT INTO da_configs (key, value) VALUES (${key}, ${value})
+      ON CONFLICT (key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = unixepoch()`;
+  }
+
+  get(key: string): string | null {
+    const rows = this.#sql<{ value: string }>`
+      SELECT value FROM da_configs WHERE key = ${key}`;
+    return rows[0]?.value ?? null;
+  }
+
+  unset(key: string): void {
+    this.#sql`DELETE FROM da_configs WHERE key = ${key}`;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Key namespaces
@@ -89,14 +127,7 @@ export type SystemConfigKey =
  * intentional Slack-workspace migration).
  */
 export async function setConfig(key: string, value: string): Promise<void> {
-  const db = getDb();
-  await db
-    .insert(schema.workspaceConfigs)
-    .values({ key, value })
-    .onConflictDoUpdate({
-      target: schema.workspaceConfigs.key,
-      set: { value, updatedAt: sql`(unixepoch())` }
-    });
+  await registry().setConfig(key, value);
 }
 
 /**
@@ -104,13 +135,7 @@ export async function setConfig(key: string, value: string): Promise<void> {
  * Returns `null` when the row does not exist (absence = unset).
  */
 export async function getConfig(key: string): Promise<string | null> {
-  const db = getDb();
-  const rows = await db
-    .select({ value: schema.workspaceConfigs.value })
-    .from(schema.workspaceConfigs)
-    .where(eq(schema.workspaceConfigs.key, key))
-    .limit(1);
-  return rows[0]?.value ?? null;
+  return registry().getConfig(key);
 }
 
 /**
@@ -118,10 +143,7 @@ export async function getConfig(key: string): Promise<string | null> {
  * No-op if the row does not exist.
  */
 export async function unsetConfig(key: string): Promise<void> {
-  const db = getDb();
-  await db
-    .delete(schema.workspaceConfigs)
-    .where(eq(schema.workspaceConfigs.key, key));
+  await registry().unsetConfig(key);
 }
 
 // ---------------------------------------------------------------------------

@@ -27,9 +27,9 @@ export interface TestChannelCall {
   args: unknown[];
 }
 
-/** The built-ins a test channel declares: names always, behaviour as needed. */
-export type TestChannelBuiltins = Pick<ChannelBuiltins, "names"> &
-  Partial<Omit<ChannelBuiltins, "names">>;
+/** The built-ins a test channel declares: who always, behaviour as needed. */
+export type TestChannelBuiltins = Pick<ChannelBuiltins, "agents"> &
+  Partial<Omit<ChannelBuiltins, "agents">>;
 
 export interface TestChannelOptions {
   /** Declare built-ins; omitted, the channel has none. */
@@ -96,7 +96,7 @@ export function testChannel(options: TestChannelOptions = {}): TestChannel {
 
   const declared = options.builtins;
   const builtins: ChannelBuiltins | undefined = declared && {
-    names: declared.names,
+    agents: declared.agents,
     identityFor: declared.identityFor ?? (() => notDeclared("identityFor")),
     endpoint: declared.endpoint ?? (() => notDeclared("endpoint")),
     transport: declared.transport ?? (() => notDeclared("transport")),

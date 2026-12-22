@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { TaskState } from "@a2a-js/sdk";
-import { testEnv as env } from "../../test/helpers/env.js";
 import { registerAgent, getAgent } from "../storage/agents.js";
 import {
   completeAgentTask,
@@ -21,9 +20,13 @@ import type {
   HitlPromptState,
   PostedHitlForm
 } from "../contract/channel.js";
-import { installTestChannel, type TestChannel } from "../testing/index.js";
+import {
+  installTestChannel,
+  type TestChannel,
+  registrySql,
+  useStorageReset
+} from "../testing/index.js";
 import { makeSnapshot } from "../../test/helpers/a2a.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 import { approvalForm, choiceForm } from "../../test/helpers/hitl.js";
 
 useStorageReset();
@@ -222,11 +225,10 @@ describe("deliverTask: HITL input-required branch", () => {
       asks++;
       return { promptId: "prompt-recovered" };
     };
-    await env.DB.prepare(
-      "UPDATE hitl_forms SET prompt_claimed_at = unixepoch() - 60 WHERE request_id = ?"
-    )
-      .bind("req-dead")
-      .run();
+    await registrySql(
+      "UPDATE da_hitl_forms SET prompt_claimed_at = unixepoch() - 60 WHERE request_id = ?",
+      "req-dead"
+    );
     await deliver(hitlTask("req-dead"));
 
     expect(asks).toBe(1);
@@ -449,12 +451,11 @@ describe("deliverTask: a prompt names whoever started the task", () => {
     // A row as the gate's started-by rebuild left the ones written before
     // the column: the sentinel it backfilled with, written here as raw SQL
     // because the types make it unrepresentable through `createAgentTask`.
-    await env.DB.prepare(
-      `INSERT INTO agent_tasks (token, task_id, agent_name, channel_id, message_id, reply_thread_id, thread_key, event_id, started_by, context_id)
-       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1')`
-    )
-      .bind(STARTED_BY_UNKNOWN)
-      .run();
+    await registrySql(
+      `INSERT INTO da_agent_tasks (token, task_id, agent_name, channel_id, message_id, reply_thread_id, thread_key, event_id, started_by, context_id)
+       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1')`,
+      STARTED_BY_UNKNOWN
+    );
 
     await deliverUnstarted("tok-legacy", "req-ap-legacy", STARTED_BY_UNKNOWN);
   });

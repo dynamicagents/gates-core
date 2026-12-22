@@ -1,13 +1,14 @@
 /**
- * `@dynamicagents/gates-core/storage`: the drizzle schema and models of the
- * tables core owns. The tables live in the deploying gate's D1, created
- * by its migrations; this package ships the schema, never migration history.
+ * `@dynamicagents/gates-core/storage`: what the gate keeps, as functions any
+ * module of a gate calls. The tables behind them are the registry's, a Durable
+ * Object core ships (`GateRegistry`, exported from `./worker`), which creates
+ * and changes them itself. A channel keeps its own tables in an object of its
+ * own, the same way, with `applySteps`.
  */
 
-export * as schema from "./schema.js";
-export * from "./schema.js";
-export { getDb, type Db } from "./client.js";
+export { CONTEXT_SCOPES, type ContextScope } from "../contract/options.js";
 export * from "./agents.js";
 export * from "./agent-tasks.js";
 export * from "./hitl-forms.js";
 export * from "./configs.js";
+export * from "./tables.js";

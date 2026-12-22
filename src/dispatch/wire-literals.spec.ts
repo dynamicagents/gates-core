@@ -27,14 +27,14 @@ import {
 } from "../../test/helpers/legacy-gate.js";
 import { makeTask } from "../../test/helpers/a2a.js";
 import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
+import { useStorageReset } from "../testing/index.js";
 
 /**
  * The values the gate puts on the wire, written out as literals.
  *
  * A remote agent keys its dedupe on the `messageId`, its conversation memory on
  * the `contextId`, and echoes the push `token` back to correlate a callback with
- * its `agent_tasks` row. Every one of them is state on the other side of the
+ * its task row. Every one of them is state on the other side of the
  * wire, so a change re-keys every remote silently. The other specs check these
  * by shape or by recomputing them through the same function, which passes for
  * any derivation; only a typed-out literal fails when the derivation moves.

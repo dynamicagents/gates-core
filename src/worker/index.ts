@@ -8,4 +8,5 @@ export {
   MaintenanceWorkflow,
   type MaintenanceWorkflowPayload
 } from "./maintenance.js";
+export { GateRegistry } from "../storage/registry.js";
 export { GateSetupError, channel, gateOptions } from "./install.js";

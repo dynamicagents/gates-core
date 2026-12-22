@@ -40,10 +40,13 @@ import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
-import { installTestChannel, type TestChannel } from "../testing/index.js";
+import {
+  installTestChannel,
+  type TestChannel,
+  useStorageReset
+} from "../testing/index.js";
 import { importGatePublicKey } from "../../test/helpers/auth.js";
 import { agentMessage, makeTask } from "../../test/helpers/a2a.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
 
 /**
@@ -799,7 +802,7 @@ describe("timeoutAgentTask (remote continuation)", () => {
     });
 
     // Accepted → the row is un-parked (awaiting-input → pending) so the resumed
-    // turn's terminal callback is honored on the same agent_tasks row.
+    // turn's terminal callback is honored on the same task row.
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("pending");
   });
 

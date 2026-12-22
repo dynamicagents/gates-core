@@ -16,6 +16,7 @@ import {
   JWKS_PATH,
   NOTIFICATION_TOKEN_HEADER
 } from "@dynamicagents/g2a-protocol";
+import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { testEnv as env } from "../../test/helpers/env.js";
 import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
 import {
@@ -24,7 +25,6 @@ import {
   taskEnvelope
 } from "../../test/helpers/a2a.js";
 import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 import { dataPart, textPart } from "../a2a/parts.js";
 import type {
   AgentReply,
@@ -56,7 +56,9 @@ import {
   TEST_GATE_OPTIONS,
   testChannel,
   type TestChannel,
-  type TestChannelOptions
+  type TestChannelOptions,
+  registrySql,
+  useStorageReset
 } from "../testing/index.js";
 import { createGate, type Gate } from "../worker/index.js";
 
@@ -263,12 +265,16 @@ let channel: TestChannel;
 let gate: Gate;
 
 /**
- * Install a gate over a fresh test channel, then register the remote agent
- * (a registration writes a display name, which the channel sanitizes).
+ * Install a gate over a fresh test channel, then write what the cases read.
+ * Before any write, because the first one opens the registry, which declares
+ * the installed channel's built-ins as it starts.
  */
 async function install(options: TestChannelOptions = {}): Promise<void> {
   channel = testChannel(options);
   gate = createGate({ channel, options: TEST_GATE_OPTIONS });
+  await recordVerifiedOrigin(ORIGIN);
+  await setAllowedRemoteAgentDomains(["agent.example.com"]);
+  await setAdminChannelId(ADMIN_CHANNEL);
   await registerAgent({
     ...ALPHA,
     notifyOn: "mention",
@@ -280,7 +286,7 @@ async function install(options: TestChannelOptions = {}): Promise<void> {
 /** The test channel's built-ins: an admin pinned to the admin channel. */
 function builtins(): NonNullable<TestChannelOptions["builtins"]> {
   return {
-    names: ["admin"],
+    agents: BUILTIN_AGENTS.filter(({ name }) => name === "admin"),
     identityFor: vi.fn(async (tenant: string) => ({
       key: `local:${tenant}`,
       name: tenant,
@@ -306,9 +312,6 @@ beforeEach(async () => {
   received = [];
   builtinReceived = [];
   stubNetwork(agentKey, received);
-  await recordVerifiedOrigin(ORIGIN);
-  await setAllowedRemoteAgentDomains(["agent.example.com"]);
-  await setAdminChannelId(ADMIN_CHANNEL);
 });
 
 afterEach(() => {
@@ -428,9 +431,9 @@ describe("a remote agent's task, end to end", () => {
       env,
       createExecutionContext()
     );
-    await env.DB.prepare(
-      "UPDATE hitl_forms SET deadline_at = 0 WHERE request_id = 'req-ttl'"
-    ).run();
+    await registrySql(
+      "UPDATE da_hitl_forms SET deadline_at = 0 WHERE request_id = 'req-ttl'"
+    );
 
     await expireHitlRequests();
 
@@ -454,9 +457,9 @@ describe("a remote agent's task, end to end", () => {
       env,
       createExecutionContext()
     );
-    await env.DB.prepare(
-      "UPDATE hitl_forms SET deadline_at = 0 WHERE request_id = 'req-noch'"
-    ).run();
+    await registrySql(
+      "UPDATE da_hitl_forms SET deadline_at = 0 WHERE request_id = 'req-noch'"
+    );
     // A Maintenance isolate whose entry module never ran `createGate`.
     __resetGateForTests();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -629,6 +632,11 @@ describe("a channel with no built-ins", () => {
   });
 
   it("refuses a built-in row's callback", async () => {
+    // The row a channel left behind when it stopped declaring the built-in.
+    await registerAgent({
+      ...ADMIN,
+      notifyOn: "channel_messages"
+    });
     await recordTask("tok-orphan", "admin", "Ev-o", ADMIN_CHANNEL);
 
     const res = await gate.handle(

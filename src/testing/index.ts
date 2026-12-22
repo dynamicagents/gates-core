@@ -25,11 +25,7 @@ export function __resetGateForTests(): void {
  */
 export { clearJwksCache } from "../a2a/card-verify.js";
 
-export {
-  STATEMENT_BREAKPOINT,
-  schemaStatements,
-  useStorageReset
-} from "./storage.js";
+export { registrySql, useStorageReset } from "./storage.js";
 
 export {
   TEST_GATE_OPTIONS,

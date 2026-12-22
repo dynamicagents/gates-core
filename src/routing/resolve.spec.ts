@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { testEnv as env } from "../../test/helpers/env.js";
+import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { resolveTargets } from "./resolve.js";
 import {
   SystemConfigKeys,
@@ -8,8 +8,12 @@ import {
   setAdminDisplayName,
   unsetConfig
 } from "../storage/configs.js";
-import { __resetGateForTests, installTestChannel } from "../testing/index.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
+import {
+  __resetGateForTests,
+  installTestChannel,
+  registrySql,
+  useStorageReset
+} from "../testing/index.js";
 
 useStorageReset();
 
@@ -19,30 +23,30 @@ const names = (ts: Awaited<ReturnType<typeof resolveTargets>>) =>
 beforeEach(async () => {
   // The built-ins the Slack gate declares; `D…` is the test channel's
   // direct conversation.
-  installTestChannel({ builtins: { names: ["admin", "onboarding"] } });
+  installTestChannel({ builtins: { agents: BUILTIN_AGENTS } });
   await setAdminChannelId("C_ADMIN");
 
   // Custom agents: weather is mention-only, sales is a channel_messages co-worker.
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO agents (name, kind, enabled, a2a_endpoint, tenant_id, notify_on, task_deadline_seconds, context_scope) VALUES ('weather','remote',1,'https://example.com/weather','main','mention',3600, 'channel')"
-  ).run();
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO agents (name, kind, enabled, a2a_endpoint, tenant_id, notify_on, task_deadline_seconds, context_scope) VALUES ('sales','remote',1,'https://example.com/sales','main','channel_messages',3600, 'channel')"
-  ).run();
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO agents (name, kind, enabled, a2a_endpoint, tenant_id, notify_on, task_deadline_seconds, context_scope) VALUES ('off','remote',0,'https://example.com/off','main','channel_messages',3600, 'channel')"
-  ).run();
+  await registrySql(
+    "INSERT OR IGNORE INTO da_agents (name, kind, enabled, a2a_endpoint, tenant_id, notify_on, task_deadline_seconds, context_scope) VALUES ('weather','remote',1,'https://example.com/weather','main','mention',3600, 'channel')"
+  );
+  await registrySql(
+    "INSERT OR IGNORE INTO da_agents (name, kind, enabled, a2a_endpoint, tenant_id, notify_on, task_deadline_seconds, context_scope) VALUES ('sales','remote',1,'https://example.com/sales','main','channel_messages',3600, 'channel')"
+  );
+  await registrySql(
+    "INSERT OR IGNORE INTO da_agents (name, kind, enabled, a2a_endpoint, tenant_id, notify_on, task_deadline_seconds, context_scope) VALUES ('off','remote',0,'https://example.com/off','main','channel_messages',3600, 'channel')"
+  );
 
   // C_WEATHER → weather (mention) only. C_MULTI → weather + sales.
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO agent_channels (channel_id, agent_name) VALUES ('C_WEATHER','weather')"
-  ).run();
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO agent_channels (channel_id, agent_name) VALUES ('C_MULTI','weather')"
-  ).run();
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO agent_channels (channel_id, agent_name) VALUES ('C_MULTI','sales')"
-  ).run();
+  await registrySql(
+    "INSERT OR IGNORE INTO da_agent_channels (channel_id, agent_name) VALUES ('C_WEATHER','weather')"
+  );
+  await registrySql(
+    "INSERT OR IGNORE INTO da_agent_channels (channel_id, agent_name) VALUES ('C_MULTI','weather')"
+  );
+  await registrySql(
+    "INSERT OR IGNORE INTO da_agent_channels (channel_id, agent_name) VALUES ('C_MULTI','sales')"
+  );
 });
 
 describe("resolveTargets — built-in context routing", () => {
@@ -86,14 +90,14 @@ describe("resolveTargets — built-in context routing", () => {
   it("wakes no built-in whose row's tenant differs from its name", async () => {
     // Dispatch maps a built-in by its tenant, so a row woken by a name its
     // tenant does not match would only be refused there.
-    await env.DB.prepare(
-      "UPDATE agents SET tenant_id = 'other' WHERE name = 'onboarding'"
-    ).run();
+    await registrySql(
+      "UPDATE da_agents SET tenant_id = 'other' WHERE name = 'onboarding'"
+    );
     expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
   it("wakes no built-in for a channel that declares none", async () => {
-    // The seeded rows are still there; a channel without built-ins never
+    // Their rows are still there; a channel without built-ins never
     // names them, so neither the admin channel nor a DM reaches one.
     __resetGateForTests();
     installTestChannel();
@@ -106,7 +110,7 @@ describe("resolveTargets — built-in context routing", () => {
   it("asks the channel whether it is direct, and for its name", async () => {
     __resetGateForTests();
     installTestChannel({
-      builtins: { names: ["admin", "onboarding"] },
+      builtins: { agents: BUILTIN_AGENTS },
       isDirect: (ref) => ref.channelId === "C_PRIVATE",
       channelNames: { C_PRIVATE: "private-chat" }
     });
@@ -155,17 +159,17 @@ describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
   });
 
   it("disabled agents are excluded even when channel_messages", async () => {
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO agent_channels (channel_id, agent_name) VALUES ('C_OFF','off')"
-    ).run();
+    await registrySql(
+      "INSERT OR IGNORE INTO da_agent_channels (channel_id, agent_name) VALUES ('C_OFF','off')"
+    );
     const t = await resolveTargets({ channelId: "C_OFF", text: "hi" });
     expect(t).toHaveLength(0);
   });
 
   it("matches a mention agent by display name", async () => {
-    await env.DB.prepare(
-      "UPDATE agents SET display_name = 'Forecast Service' WHERE name = 'weather'"
-    ).run();
+    await registrySql(
+      "UPDATE da_agents SET display_name = 'Forecast Service' WHERE name = 'weather'"
+    );
     const t = await resolveTargets({
       channelId: "C_MULTI",
       text: "Forecast Service what's up"

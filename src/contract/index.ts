@@ -9,6 +9,7 @@ export {
   defineChannel,
   type AgentAuthor,
   type AgentReply,
+  type BuiltinAgent,
   type ChannelAdapter,
   type ChannelBuiltins,
   type HitlFormView,

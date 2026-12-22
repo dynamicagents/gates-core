@@ -5,7 +5,6 @@ import {
   introspectWorkflow
 } from "cloudflare:test";
 import { testEnv as env } from "../../test/helpers/env.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
@@ -14,7 +13,9 @@ import {
 import {
   TEST_GATE_OPTIONS,
   testChannel,
-  type TestChannelOptions
+  type TestChannelOptions,
+  registrySql,
+  useStorageReset
 } from "../testing/index.js";
 import { MaintenanceWorkflow, createGate, type Gate } from "./index.js";
 
@@ -58,9 +59,9 @@ describe("scheduled", () => {
       startedBy: "U1",
       contextId: "ctx-1"
     });
-    await env.DB.prepare(
-      "UPDATE agent_tasks SET created_at = 0 WHERE token = 'tok-old'"
-    ).run();
+    await registrySql(
+      "UPDATE da_agent_tasks SET created_at = 0 WHERE token = 'tok-old'"
+    );
     await using introspector = await introspectWorkflow(
       env.MAINTENANCE_WORKFLOW
     );

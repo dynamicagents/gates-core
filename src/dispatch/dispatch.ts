@@ -26,7 +26,7 @@ import {
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { getAgent, type AgentRow } from "../storage/agents.js";
-import type { ContextScope } from "../storage/schema.js";
+import type { ContextScope } from "../contract/options.js";
 import {
   getAllowedRemoteAgentDomains,
   getPublicUrl,
@@ -48,7 +48,7 @@ export interface DispatchAgentRef {
   name: string;
   kind: AgentRow["kind"];
   a2aEndpoint: string;
-  /** Which agent to address at `a2aEndpoint`: see `agents.tenantId`. */
+  /** Which agent to address at `a2aEndpoint`: see `AgentRow.tenantId`. */
   tenantId: string;
 }
 
@@ -151,7 +151,7 @@ function base36Id(bytes: Uint8Array, length: number): string {
  * truncated to 96 bits and base36-encoded into a compact 19-char alphanumeric
  * token (e.g. `k3n7p2q9x4m8r5t6w1a`). Used verbatim as the A2A `messageId` (a
  * conformant remote dedupes on it) and the push `token` (so a retried dispatch
- * reuses one `agent_tasks` row and one callback target). Same inputs give the
+ * reuses one task row and one callback target). Same inputs give the
  * same id, so a re-send is safe; 96 bits makes a collision within the
  * short-lived task set negligible, and hashing means the id exposes neither
  * the channel's event id nor the agent key.
@@ -195,7 +195,7 @@ function buildRemoteIdentity(
 
 /**
  * The A2A `contextId` for an agent called as `identity` whose `context_scope`
- * is `scope`. What each scope covers is `CONTEXT_SCOPES` in `src/storage/schema.ts`.
+ * is `scope`. What each scope covers is `CONTEXT_SCOPES` in `src/contract/options.ts`.
  *
  * Every shape starts with the caller's instance key, so sibling agents sharing
  * one endpoint never share a context, and each part is encoded on its own, so
@@ -203,7 +203,7 @@ function buildRemoteIdentity(
  * `contextId`, so changing a shape here starts every session it covers afresh,
  * like changing {@link buildAgentInstanceKey} does; `dispatch.spec.ts` pins each
  * one. A task never sees such a change: it keeps the `contextId` it started
- * with (`agent_tasks.context_id`).
+ * with (`AgentTaskRow.contextId`).
  */
 export function buildContextId(
   identity: Pick<RemoteIdentity, "key">,
@@ -269,7 +269,7 @@ async function builtinIdentity(
     console.error(`[dispatch] ${noBuiltinsMessage(agent)}`);
     return null;
   }
-  if (!builtins.names.includes(agent.tenantId)) return null;
+  if (!builtins.agents.some(({ name }) => name === agent.tenantId)) return null;
   if (agent.tenantId === ADMIN_TENANT && !(await isAdminChannel(channelId))) {
     return null;
   }
@@ -374,7 +374,7 @@ async function requireIdentityFor(
  * The `contextId` a task for `agent` starts with: {@link buildContextId} for the
  * identity the agent is called as in that channel. The message workflow decides
  * it once, when it records the task, and stores it on the task's row
- * (`agent_tasks.context_id`), which is what {@link dispatchToAgent} and
+ * (`AgentTaskRow.contextId`), which is what {@link dispatchToAgent} and
  * {@link joinAgentTask} then send.
  *
  * Throws {@link BuiltinUnavailableError} for a built-in row nothing can serve
@@ -698,7 +698,7 @@ async function notifyHitlContinuationFailed(
  * {@link dispatchToAgent} does but *continues* an existing task rather than
  * starting one: the message carries the paused `taskId` + `contextId` +
  * `referenceTaskIds` (A2A multi-turn), and the push config reuses the original
- * `token` so continued callbacks land on the same `agent_tasks` row. An accept
+ * `token` so continued callbacks land on the same task row. An accept
  * returns `"resumed"`; any failure returns `"failed"` so the caller can tell
  * the user the task did not continue. The row is the caller's to wake before
  * this and park again after a failure (`wakeTask`, `parkTask`).

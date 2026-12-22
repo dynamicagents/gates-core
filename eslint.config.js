@@ -18,6 +18,13 @@ export default tseslint.config(
     files: LINTED_FILES,
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
+      // A storage statement (`sql`…``) is a tagged template run for its side
+      // effect; the rule stays for everything else.
+      "no-unused-expressions": "off",
+      "@typescript-eslint/no-unused-expressions": [
+        "error",
+        { allowTaggedTemplates: true }
+      ],
       "@typescript-eslint/no-unused-vars": [
         "error",
         {

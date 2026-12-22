@@ -13,8 +13,7 @@ import {
   getPublicUrl,
   recordVerifiedOrigin
 } from "./configs.js";
-import { installTestChannel } from "../testing/index.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
+import { installTestChannel, useStorageReset } from "../testing/index.js";
 
 useStorageReset();
 

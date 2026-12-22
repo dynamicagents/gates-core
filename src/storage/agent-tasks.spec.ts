@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { testEnv as env } from "../../test/helpers/env.js";
 import { registerAgent } from "./agents.js";
 import {
   createAgentTask,
@@ -24,9 +23,13 @@ import {
   claimHitlAnswer,
   createHitlForm
 } from "./hitl-forms.js";
-import { TEST_GATE_OPTIONS, installTestChannel } from "../testing/index.js";
+import {
+  TEST_GATE_OPTIONS,
+  installTestChannel,
+  registrySql,
+  useStorageReset
+} from "../testing/index.js";
 import { choiceForm } from "../../test/helpers/hitl.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 
@@ -39,7 +42,7 @@ beforeEach(() => {
 const DEFAULT_TASK_DEADLINE_SECONDS =
   TEST_GATE_OPTIONS.defaultTaskDeadlineSeconds;
 
-// agent_tasks.agent_name is an FK; seed a real agent so inserts satisfy it.
+// A task's agent is a foreign key; seed a real agent so inserts satisfy it.
 beforeEach(async () => {
   await registerAgent({
     name: "remoteagent",
@@ -81,13 +84,13 @@ describe("agent-tasks model", () => {
 
   // message_id is a stop's only lookup key (a stop names just the message it
   // was put on), so a NULL would make the row permanently uncancelable. Pinned
-  // at the DB level via raw SQL — the drizzle types make it unrepresentable
+  // at the DB level via raw SQL: the types make it unrepresentable
   // through createAgentTask.
   it("rejects a task row without a message_id", async () => {
     await expect(
-      env.DB.prepare(
-        "INSERT INTO agent_tasks (token, agent_name, channel_id, thread_key, event_id, started_by) VALUES ('tok-null-id', 'remoteagent', 'C1', '1700.1', 'Ev1', 'U1')"
-      ).run()
+      registrySql(
+        "INSERT INTO da_agent_tasks (token, agent_name, channel_id, thread_key, event_id, started_by) VALUES ('tok-null-id', 'remoteagent', 'C1', '1700.1', 'Ev1', 'U1')"
+      )
     ).rejects.toThrow(/NOT NULL.*message_id/i);
   });
 
@@ -96,9 +99,9 @@ describe("agent-tasks model", () => {
   // started_by below.
   it("rejects a task row without a thread_key", async () => {
     await expect(
-      env.DB.prepare(
-        "INSERT INTO agent_tasks (token, agent_name, channel_id, message_id, event_id, started_by, context_id) VALUES ('tok-null-key', 'remoteagent', 'C1', '1700.1', 'Ev1', 'U1', 'ctx-1')"
-      ).run()
+      registrySql(
+        "INSERT INTO da_agent_tasks (token, agent_name, channel_id, message_id, event_id, started_by, context_id) VALUES ('tok-null-key', 'remoteagent', 'C1', '1700.1', 'Ev1', 'U1', 'ctx-1')"
+      )
     ).rejects.toThrow(/NOT NULL.*thread_key/i);
   });
 
@@ -107,23 +110,19 @@ describe("agent-tasks model", () => {
   // are pinned at the DB level and both are unrepresentable through
   // `createAgentTask`, whose input requires the field: an insert that omits the
   // column has nothing to fall back on, and an explicit NULL is refused too.
-  // What the rebuild in 0023 left on the rows written before the column is
-  // 0023's own spec.
   it.each([
     [
       "omits started_by",
-      `INSERT INTO agent_tasks (token, agent_name, channel_id, message_id, thread_key, event_id)
+      `INSERT INTO da_agent_tasks (token, agent_name, channel_id, message_id, thread_key, event_id)
        VALUES ('tok-omitted-starter', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev1')`
     ],
     [
       "nulls started_by",
-      `INSERT INTO agent_tasks (token, agent_name, channel_id, message_id, thread_key, event_id, started_by)
+      `INSERT INTO da_agent_tasks (token, agent_name, channel_id, message_id, thread_key, event_id, started_by)
        VALUES ('tok-null-starter', 'remoteagent', 'C1', '1700.1', '1700.1', 'Ev1', NULL)`
     ]
   ])("rejects a task row that %s", async (_what, sql) => {
-    await expect(env.DB.prepare(sql).run()).rejects.toThrow(
-      /NOT NULL.*started_by/i
-    );
+    await expect(registrySql(sql)).rejects.toThrow(/NOT NULL.*started_by/i);
   });
 
   it("is idempotent on the token PK (no throw, no clobber)", async () => {
@@ -188,11 +187,11 @@ describe("agent-tasks model", () => {
     /** A task that started `secondsAgo`, and has only now shown a prompt. */
     async function oldTaskWithFreshPrompt(token: string, requestId: string) {
       await createAgentTask(input(token));
-      await env.DB.prepare(
-        "UPDATE agent_tasks SET created_at = unixepoch() - ? WHERE token = ?"
-      )
-        .bind(RETENTION + 60, token)
-        .run();
+      await registrySql(
+        "UPDATE da_agent_tasks SET created_at = unixepoch() - ? WHERE token = ?",
+        RETENTION + 60,
+        token
+      );
       await createHitlForm({
         requestId,
         token,
@@ -210,11 +209,11 @@ describe("agent-tasks model", () => {
       await oldTaskWithFreshPrompt("tok-open", "req-open");
       // Without the prompt the same row goes.
       await createAgentTask(input("tok-plain", { eventId: "Ev2" }));
-      await env.DB.prepare(
-        "UPDATE agent_tasks SET created_at = unixepoch() - ? WHERE token = ?"
-      )
-        .bind(RETENTION + 60, "tok-plain")
-        .run();
+      await registrySql(
+        "UPDATE da_agent_tasks SET created_at = unixepoch() - ? WHERE token = ?",
+        RETENTION + 60,
+        "tok-plain"
+      );
 
       expect(await sweepStaleAgentTasks(RETENTION)).toBe(1);
       expect(await getAgentTaskByToken("tok-open")).not.toBeNull();
@@ -232,11 +231,11 @@ describe("agent-tasks model", () => {
       expect(await getAgentTaskByToken("tok-ans")).not.toBeNull();
 
       // A retention after the answer, nothing is owed to the row any more.
-      await env.DB.prepare(
-        "UPDATE hitl_forms SET answered_at = unixepoch() - ? WHERE request_id = ?"
-      )
-        .bind(RETENTION + 60, "req-ans")
-        .run();
+      await registrySql(
+        "UPDATE da_hitl_forms SET answered_at = unixepoch() - ? WHERE request_id = ?",
+        RETENTION + 60,
+        "req-ans"
+      );
       expect(await sweepStaleAgentTasks(RETENTION)).toBe(1);
       expect(await getAgentTaskByToken("tok-ans")).toBeNull();
     });

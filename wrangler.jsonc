@@ -13,15 +13,12 @@
   "compatibility_date": "2026-12-07",
   "compatibility_flags": ["nodejs_compat"],
 
-  // The registry core reads and writes. A local, empty database: specs apply
-  // their own schema, and no `database_id` names a real one.
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "gates-core-test",
-      "database_id": "00000000-0000-0000-0000-000000000000"
-    }
-  ],
+  // The registry core reads and writes, under the binding and the migration a
+  // deploying gate declares, served by the host Worker's re-export of the class.
+  "durable_objects": {
+    "bindings": [{ "name": "GATE_REGISTRY", "class_name": "GateRegistry" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateRegistry"] }],
 
   // Core's Maintenance Workflow, under the binding a deploying gate
   // declares, served by the host Worker's re-export of the class.

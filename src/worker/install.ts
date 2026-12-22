@@ -3,8 +3,7 @@ import {
   type ChannelAdapter
 } from "../contract/channel.js";
 import type { GateEnv } from "../contract/env.js";
-import type { GateOptions } from "../contract/options.js";
-import { CONTEXT_SCOPES } from "../storage/schema.js";
+import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
 
 /**
  * The installed gate: one channel and one timing policy per isolate.
@@ -96,6 +95,15 @@ export function installGate<Env extends GateEnv>(
   }
   assertOptions(options);
   installed = { channel: channel as ChannelAdapter<GateEnv>, options };
+}
+
+/**
+ * The installed gate, or `null` before `createGate` has run. For the registry
+ * alone, whose tables are usable without one; everything else reads through
+ * {@link channel} and {@link gateOptions}, which throw.
+ */
+export function installedGate(): InstalledGate | null {
+  return installed;
 }
 
 function requireInstalled(): InstalledGate {

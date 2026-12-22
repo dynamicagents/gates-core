@@ -16,9 +16,12 @@ import {
   getHitlForm,
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
-import { installTestChannel, type TestChannel } from "../testing/index.js";
+import {
+  installTestChannel,
+  type TestChannel,
+  useStorageReset
+} from "../testing/index.js";
 import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 

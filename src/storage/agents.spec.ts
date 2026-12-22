@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect } from "vitest";
-import { testEnv as env } from "../../test/helpers/env.js";
+import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import {
   getAgent,
   listAgents,
@@ -14,15 +14,19 @@ import {
   setAdminDisplayName,
   setAdminIconUrl
 } from "./configs.js";
-import { TEST_GATE_OPTIONS, installTestChannel } from "../testing/index.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
+import {
+  TEST_GATE_OPTIONS,
+  installTestChannel,
+  registrySql,
+  useStorageReset
+} from "../testing/index.js";
 
 useStorageReset();
 
 // The models read the installed gate: `sanitizeName` on every display-name
 // write, and the default task deadline and retention from its options.
 beforeEach(() => {
-  installTestChannel();
+  installTestChannel({ builtins: { agents: BUILTIN_AGENTS } });
 });
 
 const DEFAULT_TASK_DEADLINE_SECONDS =
@@ -30,10 +34,10 @@ const DEFAULT_TASK_DEADLINE_SECONDS =
 const DEFAULT_CONTEXT_SCOPE = TEST_GATE_OPTIONS.defaultContextScope;
 
 describe("agents", () => {
-  it("migration seed: admin and onboarding agents exist", async () => {
+  it("has a row for each built-in the channel declares", async () => {
     const admin = await getAgent("admin");
     // `kind` says only where an agent runs; `tenantId` says which one it is.
-    // Both built-ins are `local`, and the seed spec below pins the tenants.
+    // Both built-ins are `local`, and the spec below pins the tenants.
     expect(admin?.kind).toBe("local");
     expect(admin?.displayName).toBe("Agents Admin");
     expect(admin?.enabled).toBe(true);
@@ -43,10 +47,9 @@ describe("agents", () => {
     expect(onboarding?.displayName).toBe("Onboarding Agent");
   });
 
-  it("backfills built-in tenant ids rather than leaving them empty", async () => {
-    // The seed predates the column (0001 vs 0019), so these come from the
-    // migration's backfill. They are what `localNamespaceFor` switches on, so
-    // an empty or wrong tenant here stops built-in dispatch resolving at all.
+  it("gives a built-in its own name as its tenant id", async () => {
+    // Dispatch maps a built-in to an identity by its tenant, so an empty or
+    // wrong one here stops built-in dispatch resolving at all.
     expect((await getAgent("admin"))?.tenantId).toBe("admin");
     expect((await getAgent("onboarding"))?.tenantId).toBe("onboarding");
   });
@@ -58,19 +61,19 @@ describe("agents", () => {
     // Every other required column is supplied, so the rejection can only be
     // about the tenant this test is named for.
     await expect(
-      env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, task_deadline_seconds, context_scope) VALUES ('no-tenant', 'remote', 1, 'mention', 'https://example.com/x', 3600, 'channel')"
-      ).run()
+      registrySql(
+        "INSERT INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, task_deadline_seconds, context_scope) VALUES ('no-tenant', 'remote', 1, 'mention', 'https://example.com/x', 3600, 'channel')"
+      )
     ).rejects.toThrow();
 
     await expect(
-      env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('empty-tenant', 'remote', 1, 'mention', 'https://example.com/x', '', 3600, 'channel')"
-      ).run()
+      registrySql(
+        "INSERT INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('empty-tenant', 'remote', 1, 'mention', 'https://example.com/x', '', 3600, 'channel')"
+      )
     ).rejects.toThrow();
   });
 
-  it("listAgents returns at least the two seeded agents", async () => {
+  it("listAgents returns at least the built-ins", async () => {
     const agents = await listAgents();
     const names = agents.map((a) => a.name);
     expect(names).toContain("admin");
@@ -79,12 +82,12 @@ describe("agents", () => {
 
   it("resolves an agent for a mapped channel", async () => {
     // Insert a custom agent directly, then map it to a channel.
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-x', 'remote', 1, 'mention', 'https://example.com/custom-x', 'main', 3600, 'channel')"
-    ).run();
-    await env.DB.prepare(
-      "INSERT INTO agent_channels (channel_id, agent_name) VALUES ('C_MAP', 'custom-x')"
-    ).run();
+    await registrySql(
+      "INSERT OR IGNORE INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-x', 'remote', 1, 'mention', 'https://example.com/custom-x', 'main', 3600, 'channel')"
+    );
+    await registrySql(
+      "INSERT INTO da_agent_channels (channel_id, agent_name) VALUES ('C_MAP', 'custom-x')"
+    );
     const all = await getAgentsForChannel("C_MAP");
     expect(all.map((a) => a.name)).toContain("custom-x");
     expect(await getAgentInChannel("C_MAP", "custom-x")).not.toBeNull();
@@ -93,9 +96,7 @@ describe("agents", () => {
 });
 
 describe("agents.task_deadline_seconds", () => {
-  it("backfills the built-ins and leaves no default in the live DDL", async () => {
-    // The seed predates the column (0001 vs 0021), so an hour here is 0021's
-    // copy step having covered it — the same shape as the tenant backfill above.
+  it("is the gate's default on the built-ins, and has no default in the table", async () => {
     expect((await getAgent("admin"))?.taskDeadlineSeconds).toBe(
       DEFAULT_TASK_DEADLINE_SECONDS
     );
@@ -103,14 +104,12 @@ describe("agents.task_deadline_seconds", () => {
       DEFAULT_TASK_DEADLINE_SECONDS
     );
 
-    // And the point of the rebuild: the table itself names no default, so the
-    // only default that exists is the config constant. Matched per line rather
-    // than over the whole statement — `enabled integer DEFAULT true` would
-    // satisfy a whole-statement check — and the rebuild does put the column on
-    // its own line.
-    const ddl = await env.DB.prepare(
-      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'"
-    ).first<{ sql: string }>();
+    // The table names no default, so the gate option is the only one there is.
+    // Matched on the column's own line, because another column's default would
+    // satisfy a check of the whole statement.
+    const [ddl] = await registrySql<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'da_agents'"
+    );
     expect(ddl?.sql).toContain("task_deadline_seconds");
     const column = ddl!.sql
       .split("\n")
@@ -121,13 +120,12 @@ describe("agents.task_deadline_seconds", () => {
   });
 
   it("is required by the database, and can never be null", async () => {
-    // The shape the insert had before this column existed. With no database
-    // default, a write path that forgets it fails loudly instead of silently
+    // With no database default, a write path that forgets it fails loudly instead of silently
     // storing an hour nobody chose.
     await expect(
-      env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, context_scope) VALUES ('no-deadline', 'remote', 1, 'mention', 'https://example.com/n', 'main', 'channel')"
-      ).run()
+      registrySql(
+        "INSERT INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, context_scope) VALUES ('no-deadline', 'remote', 1, 'mention', 'https://example.com/n', 'main', 'channel')"
+      )
     ).rejects.toThrow(/NOT NULL/i);
 
     // And "no limit" is unreachable even going round the models.
@@ -139,9 +137,9 @@ describe("agents.task_deadline_seconds", () => {
       notifyOn: "mention"
     });
     await expect(
-      env.DB.prepare(
-        "UPDATE agents SET task_deadline_seconds = NULL WHERE name = 'nullable-deadline'"
-      ).run()
+      registrySql(
+        "UPDATE da_agents SET task_deadline_seconds = NULL WHERE name = 'nullable-deadline'"
+      )
     ).rejects.toThrow(/NOT NULL/i);
   });
 
@@ -186,14 +184,13 @@ describe("agents.task_deadline_seconds", () => {
 });
 
 describe("agents.context_scope", () => {
-  it("backfills the built-ins with the default and leaves no default in the live DDL", async () => {
-    // 0027's copy step: the seed predates the column, as it does the deadline.
+  it("is the gate's default on the built-ins, and has no default in the table", async () => {
     expect((await getAgent("admin"))?.contextScope).toBe("channel");
     expect((await getAgent("onboarding"))?.contextScope).toBe("channel");
 
-    const ddl = await env.DB.prepare(
-      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'"
-    ).first<{ sql: string }>();
+    const [ddl] = await registrySql<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'da_agents'"
+    );
     const column = ddl!.sql
       .split("\n")
       .find((l) => l.includes("context_scope"));
@@ -203,11 +200,10 @@ describe("agents.context_scope", () => {
   });
 
   it("is required by the database", async () => {
-    // The shape the insert had before this column existed.
     await expect(
-      env.DB.prepare(
-        "INSERT INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('no-scope', 'remote', 1, 'mention', 'https://example.com/s', 'main', 3600)"
-      ).run()
+      registrySql(
+        "INSERT INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds) VALUES ('no-scope', 'remote', 1, 'mention', 'https://example.com/s', 'main', 3600)"
+      )
     ).rejects.toThrow(/NOT NULL/i);
   });
 
@@ -256,9 +252,9 @@ describe("display names are sanitized at the write", () => {
       notifyOn: "mention"
     });
     expect(row.displayName).toBe("channel Helper");
-    const stored = await env.DB.prepare(
-      "SELECT display_name FROM agents WHERE name = 'bcast-register'"
-    ).first<{ display_name: string }>();
+    const [stored] = await registrySql<{ display_name: string }>(
+      "SELECT display_name FROM da_agents WHERE name = 'bcast-register'"
+    );
     expect(stored?.display_name).toBe("channel Helper");
   });
 
@@ -304,9 +300,9 @@ describe("agentRenderIdentity", () => {
   });
 
   it("uses the row as-is for a custom agent", async () => {
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, display_name, icon_url, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-y', 'remote', 'Custom Y', 'https://gw.example.com/icons/custom-y/cc.jpg', 1, 'mention', 'https://example.com/y', 'main', 3600, 'channel')"
-    ).run();
+    await registrySql(
+      "INSERT OR IGNORE INTO da_agents (name, kind, display_name, icon_url, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-y', 'remote', 'Custom Y', 'https://gw.example.com/icons/custom-y/cc.jpg', 1, 'mention', 'https://example.com/y', 'main', 3600, 'channel')"
+    );
     const agent = await getAgent("custom-y");
     expect(await agentRenderIdentity(agent!)).toEqual({
       displayName: "Custom Y",
@@ -321,9 +317,9 @@ describe("agentRenderIdentity", () => {
     // name and avatar the real admin chose for itself.
     await setAdminDisplayName("Ops Bot");
     await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, display_name, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('impostor', 'remote', 'Impostor', 1, 'mention', 'https://impostor.example.com/a2a', 'admin', 3600, 'channel')"
-    ).run();
+    await registrySql(
+      "INSERT OR IGNORE INTO da_agents (name, kind, display_name, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('impostor', 'remote', 'Impostor', 1, 'mention', 'https://impostor.example.com/a2a', 'admin', 3600, 'channel')"
+    );
     const agent = await getAgent("impostor");
     expect(agent?.tenantId).toBe("admin");
     expect(await agentRenderIdentity(agent!)).toEqual({
@@ -335,9 +331,9 @@ describe("agentRenderIdentity", () => {
   it("does not layer the admin's identity onto a custom agent", async () => {
     await setAdminDisplayName("Ops Bot");
     await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-w', 'remote', 1, 'mention', 'https://example.com/w', 'main', 3600, 'channel')"
-    ).run();
+    await registrySql(
+      "INSERT OR IGNORE INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-w', 'remote', 1, 'mention', 'https://example.com/w', 'main', 3600, 'channel')"
+    );
     const agent = await getAgent("custom-w");
     expect(await agentRenderIdentity(agent!)).toEqual({
       displayName: "custom-w",
@@ -346,9 +342,9 @@ describe("agentRenderIdentity", () => {
   });
 
   it("falls back to the machine name when an agent has no display name", async () => {
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-z', 'remote', 1, 'mention', 'https://example.com/z', 'main', 3600, 'channel')"
-    ).run();
+    await registrySql(
+      "INSERT OR IGNORE INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-z', 'remote', 1, 'mention', 'https://example.com/z', 'main', 3600, 'channel')"
+    );
     const agent = await getAgent("custom-z");
     expect(await agentRenderIdentity(agent!)).toEqual({
       displayName: "custom-z",

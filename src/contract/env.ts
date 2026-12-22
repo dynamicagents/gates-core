@@ -1,3 +1,5 @@
+import type { GateRegistry } from "../storage/registry.js";
+
 /**
  * The Worker `env` slice core reads, declared structurally.
  *
@@ -10,8 +12,12 @@
  * passes it, so this slice never grows a channel's secrets.
  */
 export interface GateEnv {
-  /** The registry: agents, tasks, prompts, configuration. */
-  DB: D1Database;
+  /**
+   * The registry: agents, tasks, prompts, configuration. Bound to the
+   * `GateRegistry` that `./worker` exports, which the entry module re-exports
+   * under that class name.
+   */
+  GATE_REGISTRY: DurableObjectNamespace<GateRegistry>;
   /**
    * The gate's Ed25519 private JWK, as JSON. Signs every token core
    * mints toward an agent; its public half is what the JWKS route serves.

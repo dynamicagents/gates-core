@@ -58,10 +58,13 @@ const gate = createGate({
   }
 });
 
-// The runtime resolves a Workflow's `class_name` from the entry module's
-// exports. Re-exporting the class by name, rather than destructuring it off
-// `gate`, also lets `wrangler types` name the Workflow's payload in `Env`.
-export { MaintenanceWorkflow } from "@dynamicagents/gates-core/worker";
+// The runtime resolves a Workflow's and a Durable Object's `class_name` from the
+// entry module's exports. Re-exporting each class by name, rather than
+// destructuring one off `gate`, also lets `wrangler types` name it in `Env`.
+export {
+  GateRegistry,
+  MaintenanceWorkflow
+} from "@dynamicagents/gates-core/worker";
 
 export default {
   async fetch(request, env, ctx) {
@@ -83,55 +86,62 @@ The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.
 and the timing policy is `GateOptions`
 ([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
 
+The gate keeps its agents, tasks, prompts and configuration in one Durable
+Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY`:
+
+```jsonc
+// wrangler.jsonc
+"durable_objects": {
+  "bindings": [{ "name": "GATE_REGISTRY", "class_name": "GateRegistry" }]
+},
+"migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateRegistry"] }]
+```
+
+It creates and changes its own tables as it starts, and writes a row for each
+built-in agent the channel declares, so a gate has no database to create, no
+schema to migrate and nothing to seed.
+
 `createGate` throws a `GateSetupError` for a channel built against another
 contract version (naming both), an invalid option, or a second install in one
 isolate.
 
 ## Subpaths
 
-| subpath                | what it is                                                                             |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| `.`                    | the channel contract: `defineChannel`, `ChannelAdapter`, the types                     |
-| `./worker`             | `createGate`, `MaintenanceWorkflow`, and `channel()` / `gateOptions()`                 |
-| `./auth`               | the gate's tokens and public JWKS, and the push-callback check                         |
-| `./a2a`                | agent cards, endpoint and card verification, the A2A client, task views                |
-| `./dispatch`           | sending a turn to an agent, joining, answering, timing out and cancelling its task     |
-| `./notifications`      | the push callback and the delivery of a task's updates to the channel                  |
-| `./hitl`               | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire) |
-| `./storage`            | the drizzle schema and models of core's tables, and `recordVerifiedOrigin`             |
-| `./routing`            | which agents a channel message wakes                                                   |
-| `./testing`            | spec isolation only, see [Testing](#testing)                                           |
-| `./testing/schema.sql` | the database a deploying gate's migrations produce, for `useStorageReset`              |
+| subpath           | what it is                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `.`               | the channel contract: `defineChannel`, `ChannelAdapter`, the types                     |
+| `./worker`        | `createGate`, `GateRegistry`, `MaintenanceWorkflow`, `channel()` / `gateOptions()`     |
+| `./auth`          | the gate's tokens and public JWKS, and the push-callback check                         |
+| `./a2a`           | agent cards, endpoint and card verification, the A2A client, task views                |
+| `./dispatch`      | sending a turn to an agent, joining, answering, timing out and cancelling its task     |
+| `./notifications` | the push callback and the delivery of a task's updates to the channel                  |
+| `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire) |
+| `./storage`       | reading and writing the registry, `recordVerifiedOrigin`, and `applySteps`             |
+| `./routing`       | which agents a channel message wakes                                                   |
+| `./testing`       | spec isolation only, see [Testing](#testing)                                           |
 
-`./storage` ships schema, never migrations: the deploying gate owns its
-D1 and its migration history. `recordVerifiedOrigin` pins the gate's
-public origin, the issuer of every token core mints; call it only from a
-request the channel has already authenticated.
+`recordVerifiedOrigin` pins the gate's public origin, the issuer of every token
+core mints; call it only from a request the channel has already authenticated.
+
+A channel that keeps tables of its own keeps them in a Durable Object of its own,
+and `applySteps` is how that object creates and changes them: an ordered list of
+steps, each run once per object. `GateRegistry` uses it for core's.
 
 ## Testing
 
 `./testing` is what a spec needs and a deployment never does. No runtime
 subpath imports it.
 
-| export                                     | for                                                                              |
-| ------------------------------------------ | -------------------------------------------------------------------------------- |
-| `testChannel`, `installTestChannel`        | an in-memory `ChannelAdapter` that records every call, optionally with built-ins |
-| `TEST_GATE_OPTIONS`                        | a valid `GateOptions` for specs                                                  |
-| `useStorageReset(sql)`, `schemaStatements` | wiping D1 and replaying a schema dump before each case of a file                 |
-| `clearJwksCache`, `__resetGateForTests`    | module state a spec file's cases would otherwise share                           |
+| export                                  | for                                                                              |
+| --------------------------------------- | -------------------------------------------------------------------------------- |
+| `testChannel`, `installTestChannel`     | an in-memory `ChannelAdapter` that records every call, optionally with built-ins |
+| `TEST_GATE_OPTIONS`                     | a valid `GateOptions` for specs                                                  |
+| `useStorageReset`                       | wiping every Durable Object, the registry among them, before each case of a file |
+| `registrySql`                           | one SQL statement on the registry's tables, for what no exported function does   |
+| `clearJwksCache`, `__resetGateForTests` | module state a spec file's cases would otherwise share                           |
 
-`./testing/schema.sql` is a dump of the database a deploying gate's
-migrations produce (core's tables, a channel's directory tables, and the seeded
-built-in rows), regenerated and diffed against those migrations by
-slack-gate. A spec in workerd cannot read the host's files, so a harness
-reads it on the Node side and binds it into the pool:
-
-```ts
-// vitest.config.ts
-createRequire(import.meta.url).resolve(
-  "@dynamicagents/gates-core/testing/schema.sql"
-);
-```
+The registry declares the installed channel's built-ins as it starts, so a case
+that needs them installs its channel before its first read or write.
 
 ## Working on this package
 

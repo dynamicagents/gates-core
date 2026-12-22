@@ -98,7 +98,7 @@ export async function resolveTargets(
   // channel, and a name it does not declare is never looked up. Each name is
   // both a registry row's name and its tenant id, which is what dispatch checks,
   // so a row that differs is not woken here only to be refused there.
-  for (const name of channel().builtins?.names ?? []) {
+  for (const { name } of channel().builtins?.agents ?? []) {
     const wakes = name === ADMIN_AGENT_NAME ? isAdmin : isDm;
     if (!wakes) continue;
     const builtin = await getAgent(name);

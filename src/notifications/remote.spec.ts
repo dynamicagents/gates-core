@@ -19,7 +19,12 @@ import {
   NOTIFICATIONS_PATH
 } from "./remote.js";
 import type { AgentReply, ReplyRef } from "../contract/index.js";
-import { installTestChannel, type TestChannel } from "../testing/index.js";
+import {
+  installTestChannel,
+  type TestChannel,
+  useStorageReset
+} from "../testing/index.js";
+import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
 import {
   makeStatusUpdate,
@@ -28,7 +33,6 @@ import {
   statusEnvelope,
   taskEnvelope
 } from "../../test/helpers/a2a.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
 
 useStorageReset();
 
@@ -154,7 +158,7 @@ beforeEach(async () => {
   builtinKey = await makeKey("builtin-1");
   channel = installTestChannel({
     builtins: {
-      names: ["admin", "onboarding"],
+      agents: BUILTIN_AGENTS,
       callbackKey: (_env, origin) => ({
         jku: builtinJwksUrl(origin),
         kid: builtinKey.publicJwk.kid as string,

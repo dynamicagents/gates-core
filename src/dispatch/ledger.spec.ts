@@ -6,8 +6,11 @@ import {
   getAgentTaskByToken
 } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
-import { installTestChannel, type TestChannel } from "../testing/index.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
+import {
+  installTestChannel,
+  type TestChannel,
+  useStorageReset
+} from "../testing/index.js";
 
 useStorageReset();
 

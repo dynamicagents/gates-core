@@ -52,7 +52,7 @@ interface SignGateTokenArgs {
    */
   audience: string;
   /**
-   * This gate's public origin — stored in D1 by the fetch isolate on first
+   * This gate's public origin, kept in the registry by the fetch isolate on first
    * request and passed in here so Workflow context (no `Request`) can sign correctly.
    */
   issuer: string;

@@ -31,7 +31,7 @@ export class AgentCallbackAuthError extends Error {
  * be fresh (short max age + small clock tolerance).
  *
  * This authenticates the caller; durable single-use is enforced separately by the
- * caller atomically flipping the `agent_tasks` row (`completeAgentTask`), which
+ * caller atomically flipping the task row (`completeAgentTask`), which
  * dedupes replays across isolates. Returns the verified claims on success.
  *
  * A built-in agent's key is this Worker's own secret, so its caller passes the

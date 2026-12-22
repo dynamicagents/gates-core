@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { testEnv as env } from "../../test/helpers/env.js";
 import { registerAgent } from "./agents.js";
 import {
   createAgentTask,
@@ -26,8 +25,11 @@ import {
   type CreateHitlFormInput
 } from "./hitl-forms.js";
 import { choiceForm } from "../../test/helpers/hitl.js";
-import { installTestChannel } from "../testing/index.js";
-import { useStorageReset } from "../../test/helpers/storage.js";
+import {
+  installTestChannel,
+  registrySql,
+  useStorageReset
+} from "../testing/index.js";
 
 useStorageReset();
 
@@ -371,11 +373,11 @@ describe("hitl-forms model", () => {
 
     /** Age the claim on `requestId`, as time passing would. */
     async function ageClaim(requestId: string, seconds: number) {
-      await env.DB.prepare(
-        "UPDATE hitl_forms SET prompt_claimed_at = unixepoch() - ? WHERE request_id = ?"
-      )
-        .bind(seconds, requestId)
-        .run();
+      await registrySql(
+        "UPDATE da_hitl_forms SET prompt_claimed_at = unixepoch() - ? WHERE request_id = ?",
+        seconds,
+        requestId
+      );
     }
 
     it("belongs to whoever created the form, until it lapses", async () => {
@@ -406,11 +408,10 @@ describe("hitl-forms model", () => {
 
     it("is free on a row written before the claim was recorded", async () => {
       await createHitlForm(input("req-old"));
-      await env.DB.prepare(
-        "UPDATE hitl_forms SET prompt_claimed_at = NULL WHERE request_id = ?"
-      )
-        .bind("req-old")
-        .run();
+      await registrySql(
+        "UPDATE da_hitl_forms SET prompt_claimed_at = NULL WHERE request_id = ?",
+        "req-old"
+      );
       expect(await claimHitlPromptDelivery("req-old", LEASE)).toBe(true);
     });
 
