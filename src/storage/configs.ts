@@ -30,7 +30,7 @@ export class Configs {
   readonly #sql: Sql;
 
   constructor(storage: DurableObjectStorage) {
-    applySteps(storage, "configs", STEPS);
+    applySteps(storage, "da_configs", STEPS);
     this.#sql = sqlOf(storage);
   }
 

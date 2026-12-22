@@ -93,6 +93,22 @@ describe("the built-ins a channel declares", () => {
   });
 });
 
+describe("the registry's table owners", () => {
+  it("are each named for their main table, as live objects recorded them", async () => {
+    await deploy();
+    await listAgents();
+    const owners = await registrySql<{ owner: string }>(
+      "SELECT owner FROM da_schema ORDER BY owner"
+    );
+    expect(owners.map(({ owner }) => owner)).toEqual([
+      "da_agent_tasks",
+      "da_agents",
+      "da_configs",
+      "da_hitl_forms"
+    ]);
+  });
+});
+
 describe("unregistering an agent", () => {
   it("deletes what references it, and nothing of another agent's", async () => {
     await deploy();

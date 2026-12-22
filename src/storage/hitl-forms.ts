@@ -167,7 +167,7 @@ export class HitlForms {
   readonly #sql: Sql;
 
   constructor(storage: DurableObjectStorage) {
-    applySteps(storage, "hitl-forms", STEPS);
+    applySteps(storage, "da_hitl_forms", STEPS);
     this.#sql = sqlOf(storage);
   }
 

@@ -31,6 +31,10 @@ export type TableStep = (sql: Sql) => void;
  * in order, and record how many it has. Call it in the object's constructor,
  * before anything reads the tables.
  *
+ * - **The owner is the name of its main table**, and is never renamed once
+ *   released. Table names are already unique in an object, so no two owners in
+ *   it can share one; two that did would share a version, and the second's
+ *   tables would never be created. A renamed owner starts over at step one.
  * - **A released step is never edited**, because an object that ran it will not
  *   run it again. A change to a table is a new step at the end of the list.
  * - All in one transaction, so a step that throws leaves the tables and the

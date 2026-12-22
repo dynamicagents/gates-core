@@ -267,7 +267,7 @@ export class AgentTasks {
   readonly #sql: Sql;
 
   constructor(storage: DurableObjectStorage) {
-    applySteps(storage, "agent-tasks", STEPS);
+    applySteps(storage, "da_agent_tasks", STEPS);
     this.#sql = sqlOf(storage);
   }
 
