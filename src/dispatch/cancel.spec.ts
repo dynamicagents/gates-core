@@ -1,0 +1,180 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { Task, TaskState } from "@a2a-js/sdk";
+import { cancelTaskRow } from "./cancel.js";
+import {
+  createAgentTask,
+  getAgentTaskByToken,
+  type AgentTaskRow
+} from "../storage/agent-tasks.js";
+import { registerAgent } from "../storage/agents.js";
+import {
+  recordVerifiedOrigin,
+  setAllowedRemoteAgentDomains
+} from "../storage/configs.js";
+import { installTestChannel } from "../testing/index.js";
+import { makeTask } from "../../test/helpers/a2a.js";
+import { useStorageReset } from "../../test/helpers/storage.js";
+
+/**
+ * What stopping one task leaves in the ledger, for each answer the agent can
+ * give. That a stop also closes the task's open prompt is the conformance
+ * spec's, which has a prompt the agent really asked.
+ */
+
+useStorageReset();
+
+beforeEach(async () => {
+  installTestChannel();
+  await recordVerifiedOrigin("https://gate.test");
+  await setAllowedRemoteAgentDomains(["agent.example.com"]);
+  await registerAgent({
+    name: "alpha",
+    kind: "remote",
+    a2aEndpoint: "https://agent.example.com/a2a",
+    tenantId: "main",
+    notifyOn: "mention"
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** `CancelTask` returns the Task itself, as protobuf-JSON on the wire. */
+const CANCELED = {
+  result: Task.toJSON(
+    makeTask({ id: "task-9", state: TaskState.TASK_STATE_CANCELED })
+  )
+};
+
+type Answer =
+  { result: unknown } | { error: { code: number; message: string } };
+
+/** The agent, answering every JSON-RPC call with what `answer` returns. */
+function stubAgent(answer: () => Answer | Promise<Answer>): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request =
+        input instanceof Request ? input : new Request(input, init);
+      const { id } = (await request.json()) as { id?: unknown };
+      return Response.json({ jsonrpc: "2.0", id, ...(await answer()) });
+    })
+  );
+}
+
+/** Record a pending task of alpha's; `taskId` is null until its accept returns. */
+async function seedTask(
+  token: string,
+  taskId: string | null
+): Promise<AgentTaskRow> {
+  await createAgentTask({
+    token,
+    taskId,
+    agentName: "alpha",
+    channelId: "C1",
+    messageId: "1.1",
+    replyThreadId: null,
+    threadKey: "1.1",
+    eventId: "Ev1",
+    startedBy: "U1",
+    contextId: "ctx-1"
+  });
+  return (await getAgentTaskByToken(token))!;
+}
+
+/** A person's stop: the origin for every case that isn't about the timeout. */
+const USER_ORIGIN = { reason: "user", actorUserId: "U1" } as const;
+
+describe("cancelTaskRow", () => {
+  it("cancels a task with a known taskId and terminalizes the ledger row", async () => {
+    stubAgent(() => CANCELED);
+    const row = await seedTask("tok-1", "task-9");
+
+    const res = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
+  });
+
+  it("terminalizes the row before the agent is asked to stop", async () => {
+    // The call goes to the agent being stopped, which decides how long it takes
+    // to answer. A row still `pending` while it waits would let that agent's
+    // reply through the notification boundary, so the stop is recorded first.
+    let statusWhenAsked: string | undefined;
+    stubAgent(async () => {
+      statusWhenAsked = (await getAgentTaskByToken("tok-1"))?.status;
+      return CANCELED;
+    });
+    const row = await seedTask("tok-1", "task-9");
+
+    const res = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect(statusWhenAsked).toBe("canceled");
+  });
+
+  it("records intent, asking the agent nothing, while the taskId isn't known", async () => {
+    const fetchSpy = vi.fn(async () => new Response("nope", { status: 500 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const row = await seedTask("tok-1", null);
+
+    const res = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    // The row stays pending, flagged for the dispatch's accept path to honor.
+    const after = await getAgentTaskByToken("tok-1");
+    expect(after?.status).toBe("pending");
+    expect(after?.cancelRequested).toBe(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("terminalizes even when the agent refuses to cancel (unsupported)", async () => {
+    stubAgent(() => ({ error: { code: -32004, message: "unsupported" } }));
+    const row = await seedTask("tok-1", "task-9");
+
+    const res = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(res).toEqual({ agentName: "alpha", kind: "unsupported" });
+    // The agent may run on, but the stop stands: the row is terminal and the
+    // reply it still produces is dropped at the notification boundary.
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
+  });
+
+  it("terminalizes even when the cancel attempt fails (error)", async () => {
+    stubAgent(() => ({ error: { code: -32603, message: "boom" } }));
+    const row = await seedTask("tok-1", "task-9");
+
+    const res = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(res).toEqual({ agentName: "alpha", kind: "error" });
+    // A failed attempt doesn't reprieve the task: the user asked for it to stop,
+    // so the row goes terminal and any late callback is dropped.
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
+  });
+
+  it("treats a task the agent says is already over as stopped", async () => {
+    stubAgent(() => ({ error: { code: -32002, message: "not cancelable" } }));
+    const row = await seedTask("tok-1", "task-9");
+
+    const res = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
+  });
+
+  it("records the same canceled status when the gate times the task out", async () => {
+    stubAgent(() => CANCELED);
+    const row = await seedTask("tok-1", "task-9");
+
+    const res = await cancelTaskRow(row, {
+      reason: "task-timeout",
+      actorUserId: null
+    });
+
+    // One terminal state for both triggers: which one fired lives in the log
+    // line, since the actor is not a column.
+    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
+  });
+});

@@ -13,17 +13,9 @@ useStorageReset();
 
 let channel: TestChannel;
 
-beforeEach(async () => {
-  channel = installTestChannel();
-  await registerAgent({
-    name: "alpha",
-    kind: "remote",
-    a2aEndpoint: "https://agent.example.com/a2a",
-    tenantId: "main",
-    notifyOn: "mention"
-  });
+async function seedTask(token: string): Promise<void> {
   await createAgentTask({
-    token: "tok-1",
+    token,
     taskId: "task-1",
     agentName: "alpha",
     channelId: "C1",
@@ -34,6 +26,18 @@ beforeEach(async () => {
     startedBy: "U1",
     contextId: "ctx-1"
   });
+}
+
+beforeEach(async () => {
+  channel = installTestChannel();
+  await registerAgent({
+    name: "alpha",
+    kind: "remote",
+    a2aEndpoint: "https://agent.example.com/a2a",
+    tenantId: "main",
+    notifyOn: "mention"
+  });
+  await seedTask("tok-1");
 });
 
 afterEach(() => {
@@ -68,6 +72,20 @@ describe("the task ledger", () => {
     await completeAgentTask("tok-1");
     await collectIfEventDrained("Ev1", { routed: true });
     expect(signals()).toEqual([["Ev1", { routed: true }]]);
+  });
+
+  it("holds the drain until the last task of a fan-out is done", async () => {
+    await seedTask("tok-2");
+    await collectIfEventDrained("Ev1");
+    expect(signals()).toEqual([]);
+
+    await completeAgentTask("tok-1");
+    await collectIfEventDrained("Ev1");
+    expect(signals()).toEqual([]);
+
+    await completeAgentTask("tok-2");
+    await collectIfEventDrained("Ev1");
+    expect(signals()).toEqual([["Ev1", {}]]);
   });
 
   it("keeps the row's change when the nudge fails, logging it at error level", async () => {
