@@ -5,7 +5,7 @@ import { saveChannelNames } from "../storage/channels.js";
 import { setAdminIconUrl, setAdminDisplayName } from "../storage/configs.js";
 import {
   __resetGateForTests,
-  installTestChannel,
+  installTestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
@@ -16,9 +16,9 @@ const names = (ts: Awaited<ReturnType<typeof resolveTargets>>) =>
   ts.map((t) => t.agent.name).sort();
 
 beforeEach(async () => {
-  // The built-ins the Slack gate declares; `D…` is the test channel's
+  // The built-ins the Slack gate declares; `D…` is the test adapter's
   // direct conversation.
-  installTestChannel({ builtins: { agents: BUILTIN_AGENTS } });
+  installTestAdapter({ builtins: { agents: BUILTIN_AGENTS } });
 
   // Custom agents: weather is mention-only, sales is a channel_messages co-worker.
   await registrySql(
@@ -84,20 +84,20 @@ describe("resolveTargets — built-in context routing", () => {
     expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
-  it("wakes no built-in for a channel that declares none", async () => {
-    // Their rows are still there; a channel without built-ins never
+  it("wakes no built-in for an adapter that declares none", async () => {
+    // Their rows are still there; an adapter without built-ins never
     // names them, so neither the admin channel nor a DM reaches one.
     __resetGateForTests();
-    installTestChannel();
+    installTestAdapter();
     expect(await resolveTargets({ channelId: "C_ADMIN", text: "hi" })).toEqual(
       []
     );
     expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
-  it("asks the channel whether it is direct", async () => {
+  it("asks the adapter whether a channel is direct", async () => {
     __resetGateForTests();
-    installTestChannel({
+    installTestAdapter({
       builtins: { agents: BUILTIN_AGENTS },
       isDirect: (ref) => ref.channelId === "C_PRIVATE"
     });

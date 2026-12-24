@@ -4,7 +4,7 @@
  * `wrangler.jsonc`, and to export the Workflow and Durable Object classes they
  * name, as a deploying gate's entry module does.
  *
- * No gate is installed here: each spec installs its own channel.
+ * No gate is installed here: each spec installs its own adapter.
  */
 export { GateRegistry } from "../src/storage/registry.js";
 export { MaintenanceWorkflow } from "../src/worker/maintenance.js";

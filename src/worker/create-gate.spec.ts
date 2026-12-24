@@ -12,23 +12,23 @@ import {
 } from "../storage/index.js";
 import {
   TEST_GATE_OPTIONS,
-  testChannel,
-  type TestChannelOptions,
+  testAdapter,
+  type TestAdapterOptions,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
 import { MaintenanceWorkflow, createGate, type Gate } from "./index.js";
 
 /**
- * The gate's cron: the channel's own scheduled work, then core's Maintenance
+ * The gate's cron: the adapter's own scheduled work, then core's Maintenance
  * Workflow, each contained so one failing never stops the other.
  */
 
 useStorageReset();
 
-function gateWith(options: TestChannelOptions = {}): Gate {
+function gateWith(options: TestAdapterOptions = {}): Gate {
   return createGate({
-    channel: testChannel(options),
+    adapter: testAdapter(options),
     options: TEST_GATE_OPTIONS
   });
 }
@@ -78,11 +78,11 @@ describe("scheduled", () => {
     expect(await getAgentTaskByToken("tok-old")).toBeNull();
   });
 
-  it("runs the channel's own cron first, then starts Maintenance", async () => {
+  it("runs the adapter's own cron first, then starts Maintenance", async () => {
     const order: string[] = [];
     const gate = gateWith({
       scheduled: async () => {
-        order.push("channel");
+        order.push("adapter");
       }
     });
     vi.spyOn(env.MAINTENANCE_WORKFLOW, "create").mockImplementation(
@@ -98,10 +98,10 @@ describe("scheduled", () => {
       createExecutionContext()
     );
 
-    expect(order).toEqual(["channel", "maintenance"]);
+    expect(order).toEqual(["adapter", "maintenance"]);
   });
 
-  it("still starts Maintenance when the channel's cron throws", async () => {
+  it("still starts Maintenance when the adapter's cron throws", async () => {
     const gate = gateWith({
       scheduled: async () => {
         throw new Error("directory unreachable");

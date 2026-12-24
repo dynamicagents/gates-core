@@ -67,7 +67,7 @@ export type CancelReason = "user" | "task-timeout";
 /** Who or what issued a stop, for the one log line that records it. */
 export interface CancelOrigin {
   reason: CancelReason;
-  /** The channel's user id of whoever stopped it; null when the gate timed the task out. */
+  /** The platform's user id of whoever stopped it; null when the gate timed the task out. */
   actorUserId: string | null;
 }
 

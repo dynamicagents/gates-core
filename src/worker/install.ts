@@ -1,12 +1,12 @@
 import {
-  CHANNEL_CONTRACT_VERSION,
-  type ChannelAdapter
-} from "../contract/channel.js";
+  ADAPTER_CONTRACT_VERSION,
+  type GateAdapter
+} from "../contract/adapter.js";
 import type { GateEnv } from "../contract/env.js";
 import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
 
 /**
- * The installed gate: one channel and one set of options per isolate.
+ * The installed gate: one adapter and one set of options per isolate.
  *
  * A module-level slot rather than a value threaded through every call, because
  * core's callers include Workflow and Durable Object entrypoints the runtime
@@ -15,7 +15,7 @@ import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
  * so the slot is filled before any of them runs.
  */
 interface InstalledGate {
-  channel: ChannelAdapter<GateEnv>;
+  adapter: GateAdapter<GateEnv>;
   options: GateOptions;
 }
 
@@ -83,36 +83,36 @@ function assertOptions(options: GateOptions): void {
 }
 
 /**
- * Fill the slot. Refuses a channel built against another contract version, and
+ * Fill the slot. Refuses an adapter built against another contract version, and
  * a second install: two gates in one isolate would silently answer every read
  * with whichever came last.
  */
 export function installGate<Env extends GateEnv>(
-  channel: ChannelAdapter<Env>,
+  adapter: GateAdapter<Env>,
   options: GateOptions
 ): void {
   if (installed) {
     throw new GateSetupError(
-      `a gate is already installed (channel "${installed.channel.name}"); ` +
+      `a gate is already installed (adapter "${installed.adapter.name}"); ` +
         "createGate runs once, at the top level of the Worker's entry module"
     );
   }
-  if (channel.contractVersion !== CHANNEL_CONTRACT_VERSION) {
+  if (adapter.contractVersion !== ADAPTER_CONTRACT_VERSION) {
     throw new GateSetupError(
-      `channel "${channel.name}" was built against channel contract v${channel.contractVersion}, ` +
-        `but this @dynamicagents/gates-core speaks v${CHANNEL_CONTRACT_VERSION}. ` +
+      `adapter "${adapter.name}" was built against adapter contract v${adapter.contractVersion}, ` +
+        `but this @dynamicagents/gates-core speaks v${ADAPTER_CONTRACT_VERSION}. ` +
         "Upgrade whichever of the two is behind: they publish from separate repos, " +
         "so a release train can leave one lagging."
     );
   }
   assertOptions(options);
-  installed = { channel: channel as ChannelAdapter<GateEnv>, options };
+  installed = { adapter: adapter as GateAdapter<GateEnv>, options };
 }
 
 /**
  * The installed gate, or `null` before `createGate` has run. For the registry
  * alone, whose tables are usable without one; everything else reads through
- * {@link channel} and {@link gateOptions}, which throw.
+ * {@link adapter} and {@link gateOptions}, which throw.
  */
 export function installedGate(): InstalledGate | null {
   return installed;
@@ -129,9 +129,9 @@ function requireInstalled(): InstalledGate {
   return installed;
 }
 
-/** The installed channel adapter. Throws before `createGate` has run. */
-export function channel(): ChannelAdapter<GateEnv> {
-  return requireInstalled().channel;
+/** The installed adapter. Throws before `createGate` has run. */
+export function adapter(): GateAdapter<GateEnv> {
+  return requireInstalled().adapter;
 }
 
 /** The installed options. Throws before `createGate` has run. */

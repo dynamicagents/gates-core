@@ -1,33 +1,33 @@
-import type { TaskLedgerChange } from "../contract/channel.js";
+import type { TaskLedgerChange } from "../contract/adapter.js";
 import {
   getAgentTaskByToken,
   getPendingAgentTasksByEventId,
   resumeFromInput,
   suspendForInput
 } from "../storage/agent-tasks.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 
 /**
- * The task ledger's state changes that a channel's progress display cares
+ * The task ledger's state changes that an adapter's progress display cares
  * about: a task parking on a person, waking, or the last task of an event
- * finishing. Each writes the row first and then nudges the channel through
+ * finishing. Each writes the row first and then nudges the adapter through
  * `taskLedgerChanged`, so whatever it shows (a working indicator, a deadline
  * clock) re-reads the ledger now rather than at its next scheduled look.
  */
 
 /**
- * Nudge the channel. Best-effort: the channel re-derives everything from
+ * Nudge the adapter. Best-effort: the adapter re-derives everything from
  * storage when it next looks, so a lost nudge costs lateness, never
  * correctness, and a failure is logged rather than thrown into the caller,
  * whose own write already landed. Logged at error level all the same: a
- * nudge that keeps failing is a channel that has stopped tracking its tasks.
+ * nudge that keeps failing is an adapter that has stopped tracking its tasks.
  */
 async function ledgerChanged(
   eventId: string,
   change: TaskLedgerChange
 ): Promise<void> {
   try {
-    await channel().taskLedgerChanged(eventId, change);
+    await adapter().taskLedgerChanged(eventId, change);
   } catch (err) {
     console.error("[ledger] task ledger signal failed", {
       eventId,
@@ -72,19 +72,19 @@ export async function wakeTask(
 }
 
 /**
- * Tell the channel an event's tasks have drained, once none of them is still
+ * Tell the adapter an event's tasks have drained, once none of them is still
  * pending. A single message can wake several agents; each finishes
  * independently, so the event drains only when the last one is terminal.
  * Called at every point a task leaves the pending set: a terminal delivery, a
- * cancel, and the end of the channel's own fan-out.
+ * cancel, and the end of the adapter's own fan-out.
  *
  * Every fan-out row is recorded before any dispatch, so a fast terminal
  * callback never observes an incomplete sibling set. The rows are recorded
  * after the message's joins, which can take minutes against an agent slow to
  * answer, so the fan-out says when it is done (`routed`), and until then the
- * channel does not read nothing open as drained.
+ * adapter does not read nothing open as drained.
  *
- * The drain check keeps the signal to the one the channel needs: one per
+ * The drain check keeps the signal to the one the adapter needs: one per
  * completion would end a budget leg each time a fast sibling finished.
  */
 export async function collectIfEventDrained(

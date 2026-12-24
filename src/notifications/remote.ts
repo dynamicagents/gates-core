@@ -16,7 +16,7 @@ import {
   getPublicUrl
 } from "../storage/configs.js";
 import { gateEnv } from "../worker/env.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 import { NOTIFICATIONS_PATH } from "./path.js";
 import { deliverTask, TaskDeliveryValidationError } from "./shared.js";
 
@@ -47,7 +47,7 @@ async function captureCallbackError(
 /**
  * Handle an agent's authenticated push-notification callback. The token and
  * pinned card key are verified here, before shared delivery reads the
- * notification body or hands any agent-controlled output to the channel.
+ * notification body or hands any agent-controlled output to the adapter.
  */
 export async function handleRemoteAgentNotification(
   request: Request
@@ -98,21 +98,21 @@ export async function handleRemoteAgentNotification(
 
   // A built-in is hosted in this Worker, calling back over HTTP like any
   // remote agent. Its key is the deployment's own secret, so it is pinned by
-  // construction: the channel's built-ins name the `jku` their card advertises
+  // construction: the adapter's built-ins name the `jku` their card advertises
   // and the key itself. Decided by `kind`, never by tenant, and a built-in row
-  // in a deployment whose channel declares none has no key to verify against.
+  // in a deployment whose adapter declares none has no key to verify against.
   let pin: { cardSigningJku: string; cardSigningKid: string };
   let key: JWK | undefined;
   if (agent.kind === "local") {
-    const builtins = channel().builtins;
+    const builtins = adapter().builtins;
     if (!builtins) {
       console.error("[remote-notifications] built-in row, no built-ins", {
         agent: row.agentName,
-        channel: channel().name
+        adapter: adapter().name
       });
       await captureCallbackError(
         notificationToken,
-        "the agent is a built-in, but the installed channel declares no built-ins, so its callback could not be verified"
+        "the agent is a built-in, but the installed adapter declares no built-ins, so its callback could not be verified"
       );
       return new Response("agent not verifiable", { status: 401 });
     }

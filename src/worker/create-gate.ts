@@ -1,6 +1,6 @@
 import { JWKS_PATH } from "@dynamicagents/g2a-protocol";
 import { getPublicJwks } from "../auth/outbound.js";
-import type { ChannelAdapter } from "../contract/channel.js";
+import type { GateAdapter } from "../contract/adapter.js";
 import type { GateEnv } from "../contract/env.js";
 import type { GateOptions } from "../contract/options.js";
 import { handleRemoteAgentNotification } from "../notifications/remote.js";
@@ -8,9 +8,9 @@ import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import { installGate } from "./install.js";
 import { MaintenanceWorkflow } from "./maintenance.js";
 
-/** What a deploying gate hands core: its channel and its options. */
+/** What a deploying gate hands core: its adapter and its options. */
 export interface GateConfig<Env extends GateEnv = GateEnv> {
-  channel: ChannelAdapter<Env>;
+  adapter: GateAdapter<Env>;
   options: GateOptions;
 }
 
@@ -18,8 +18,8 @@ export interface GateConfig<Env extends GateEnv = GateEnv> {
 export interface Gate<Env extends GateEnv = GateEnv> {
   /**
    * Serve core's routes: the gate's public JWKS, the push callback every
-   * agent reports to, and the channel's built-in agents' own routes. Returns
-   * `null` for any other request, which is the entry module's (the channel's
+   * agent reports to, and the adapter's built-in agents' own routes. Returns
+   * `null` for any other request, which is the entry module's (the adapter's
    * ingress, a 404).
    */
   handle(
@@ -28,7 +28,7 @@ export interface Gate<Env extends GateEnv = GateEnv> {
     ctx: ExecutionContext
   ): Promise<Response | null>;
   /**
-   * The cron handler: runs the channel's own scheduled work, then starts core's
+   * The cron handler: runs the adapter's own scheduled work, then starts core's
    * Maintenance Workflow. Each is logged and contained on failure, so one never
    * stops the other, and a failed run is retried by the next tick.
    */
@@ -50,14 +50,14 @@ export interface Gate<Env extends GateEnv = GateEnv> {
  * the top level of the Worker's entry module, so Workflow and Durable Object
  * isolates, which load the same module, install it too.
  *
- * Throws a `GateSetupError` for a channel built against another contract
+ * Throws a `GateSetupError` for an adapter built against another contract
  * version, an invalid option, or a second call.
  */
 export function createGate<Env extends GateEnv>(
   config: GateConfig<Env>
 ): Gate<Env> {
-  installGate(config.channel, config.options);
-  const { channel } = config;
+  installGate(config.adapter, config.options);
+  const { adapter } = config;
 
   return {
     async handle(request, env) {
@@ -82,18 +82,18 @@ export function createGate<Env extends GateEnv>(
       // The built-ins' own A2A endpoint. Dispatch normally reaches it
       // in-process; it is public because a card has to be, and the
       // gate's token, minted for that tenant, is what guards it.
-      if (channel.builtins) {
-        return channel.builtins.routes(request, env);
+      if (adapter.builtins) {
+        return adapter.builtins.routes(request, env);
       }
       return null;
     },
 
     async scheduled(controller, env) {
-      if (channel.scheduled) {
+      if (adapter.scheduled) {
         try {
-          await channel.scheduled(controller, env);
+          await adapter.scheduled(controller, env);
         } catch (err) {
-          console.error(`Channel "${channel.name}" scheduled work failed`, err);
+          console.error(`Adapter "${adapter.name}" scheduled work failed`, err);
         }
       }
       try {

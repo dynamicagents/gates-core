@@ -14,7 +14,7 @@ export interface HitlDraft {
  * A human-in-the-loop (HITL) prompt: one row per form an agent raised by
  * transitioning its task to `input-required`. This is the correlation store
  * between a prompt in the channel and the paused A2A task: when a person
- * answers, the channel looks the row up by `requestId`, records the answers
+ * answers, the adapter looks the row up by `requestId`, records the answers
  * atomically (first answer wins), and resumes the task on the same `token` (so
  * continued callbacks land on the paired task row).
  *
@@ -24,7 +24,7 @@ export interface HitlDraft {
  */
 export interface HitlFormRow {
   /**
-   * The agent-chosen unique id of this prompt, carried in the channel's controls
+   * The agent-chosen unique id of this prompt, carried in the platform's controls
    * and echoed back on the interaction. {@link createHitlForm} is idempotent on
    * it so an at-least-once push redelivery does not double-post the prompt.
    */
@@ -46,14 +46,14 @@ export interface HitlFormRow {
   /** Thread the prompt was posted into; null = channel top-level. */
   replyThreadId: string | null;
   /**
-   * The channel's id of the posted prompt, which is what the channel is handed
+   * The platform's id of the posted prompt, which is what the adapter is handed
    * to change it to an answered / expired / canceled state. Null until the
-   * channel was asked; `""` once it was asked and posted nothing it could change
+   * adapter was asked; `""` once it was asked and posted nothing it could change
    * later, so a redelivery does not ask it again.
    */
   promptMessageId: string | null;
   /**
-   * Unix seconds at which a delivery last took on asking the channel. While
+   * Unix seconds at which a delivery last took on asking the adapter. While
    * `promptMessageId` is null it tells a delivery still asking (a recent claim)
    * from one that died before it recorded anything (a lapsed one), so only the
    * second is taken over. Null once a delivery gave its claim up, and on a row
@@ -66,13 +66,13 @@ export interface HitlFormRow {
    */
   requestJson: HitlRequestData;
   status: "awaiting" | "answered" | "expired" | "canceled";
-  /** The channel's user id of whoever answered (anyone in the thread may). */
+  /** The platform's user id of whoever answered (anyone in the thread may). */
   answeredBy: string | null;
   /** One answer per question id, as sent to the agent. */
   answersJson: Record<string, HitlAnswer> | null;
   /**
    * A form paged across modals: what each person has entered so far, keyed by
-   * the channel's user id (escaped: see {@link draftKey}), kept between its
+   * the platform's user id (escaped: see {@link draftKey}), kept between its
    * pages until they send it.
    */
   draftsJson: Record<string, HitlDraft> | null;
@@ -319,7 +319,7 @@ export interface CreateHitlFormInput {
  * at-least-once push redelivery of the same `input-required` update inserts
  * nothing and returns `false`, so the caller skips re-posting the Slack prompt.
  * Returns `true` only when this call created the row (the caller then posts).
- * Creating the row is also the first claim on asking the channel
+ * Creating the row is also the first claim on asking the adapter
  * (`prompt_claimed_at`), so a delivery overlapping this one does not ask too.
  */
 export async function createHitlForm(
@@ -342,7 +342,7 @@ export async function getHitlForm(
 }
 
 /**
- * Take over asking the channel for a form no delivery recorded a prompt for.
+ * Take over asking the adapter for a form no delivery recorded a prompt for.
  * One statement, so of any number of deliveries only one gets `true`. It
  * succeeds only once the claim before it is older than `leaseSeconds`: a newer
  * one belongs to a delivery that may still be asking.
@@ -355,7 +355,7 @@ export async function claimHitlPromptDelivery(
 }
 
 /**
- * Give up the claim on asking the channel, for a delivery whose ask failed: the
+ * Give up the claim on asking the adapter, for a delivery whose ask failed: the
  * next delivery takes it over without waiting for it to lapse.
  */
 export async function releaseHitlPromptDelivery(
@@ -366,7 +366,7 @@ export async function releaseHitlPromptDelivery(
 
 /**
  * Record the id of the posted prompt, so it can be updated later, or `""` when
- * the channel was asked and posted nothing to change.
+ * the adapter was asked and posted nothing to change.
  */
 export async function setHitlFormPromptMessageId(
   requestId: string,
@@ -399,7 +399,7 @@ export function hitlDraftOf(
 }
 
 /**
- * The key a person's draft is kept under. A channel's user id has any shape,
+ * The key a person's draft is kept under. A platform's user id has any shape,
  * and the key is spliced into a JSON path, where a `"` would end it. So every
  * character but a letter or a digit is written as `%` and four hex digits, one
  * id to one key; an id of letters and digits, as Slack's are, is its own key.

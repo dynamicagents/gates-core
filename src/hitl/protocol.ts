@@ -29,7 +29,7 @@ import { renderTurn, type TurnContext } from "../dispatch/turn.js";
  * What stays here is everything this side *enforces*, and nothing about Slack:
  * the protocol declares the shapes as types only, so this module validates them
  * with the schema library this side already carries. How a form looks is the
- * channel's.
+ * adapter's.
  *
  * Only the request is validated, because only the request arrives here. The
  * answer and the timeout are what this side *sends*; the side that reads them

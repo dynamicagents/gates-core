@@ -1,11 +1,11 @@
-import type { BuiltinAgent } from "../contract/channel.js";
+import type { BuiltinAgent } from "../contract/adapter.js";
 import type { ContextScope } from "../contract/options.js";
-import { channel, gateOptions } from "../worker/install.js";
+import { adapter, gateOptions } from "../worker/install.js";
 import { getAdminDisplayName, getAdminIconUrl } from "./configs.js";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
-/** An agent in the registry: a built-in the channel declares, or a remote one. */
+/** An agent in the registry: a built-in the adapter declares, or a remote one. */
 export interface AgentRow {
   name: string;
   /**
@@ -76,7 +76,7 @@ export interface AgentRow {
 }
 /**
  * Where an agent runs: `local` is one of this Worker's own core tenants (the
- * built-ins the channel declares), `remote` is reached over HTTP at its endpoint.
+ * built-ins the adapter declares), `remote` is reached over HTTP at its endpoint.
  */
 export type AgentKind = AgentRow["kind"];
 export type NotifyOn = AgentRow["notifyOn"];
@@ -242,7 +242,7 @@ export class Agents {
   }
 
   /**
-   * Bring the built-ins' rows to what the channel declares: a missing one is
+   * Bring the built-ins' rows to what the adapter declares: a missing one is
    * inserted, and one that is there takes the declared display name and
    * `notify_on`. Its other columns are the registry's once written, so an admin
    * who disabled a built-in or changed its deadline keeps that.
@@ -364,12 +364,12 @@ function definedFields(patch: UpdateAgentPatch): UpdateAgentPatch {
  * Insert a new agent row. Caller is responsible for uniqueness checks.
  *
  * `displayName` is sanitized here, at the write, so no unsafe name can enter the
- * table in the first place, through the installed channel's `sanitizeName`. This is the last
+ * table in the first place, through the installed adapter's `sanitizeName`. This is the last
  * writer in the path, and the admin tools reject a *human-chosen* name outright
  * rather than silently rewriting it; sanitizing here covers the names the gate
  * does not control (a remote agent's own A2A card).
  *
- * The channel is the only sink this makes a name safe for. A built-in also
+ * The platform is the only sink this makes a name safe for. A built-in also
  * reads the name, in a tool result, where it is data rather than a speaker: a
  * speaker is named only by the `<turn>` that opens a user message, so a card
  * name that spells a wrapper is text.
@@ -380,7 +380,7 @@ export async function registerAgent(
   return registry().registerAgent({
     name: input.name.trim().toLowerCase(),
     kind: input.kind,
-    displayName: channel().sanitizeName(input.displayName ?? "") || null,
+    displayName: adapter().sanitizeName(input.displayName ?? "") || null,
     iconUrl: input.iconUrl?.trim() || null,
     a2aEndpoint: input.a2aEndpoint,
     tenantId: input.tenantId,
@@ -417,7 +417,7 @@ export interface AgentRenderIdentity {
  * Resolve how `agent` should render when posting.
  *
  * For every agent this is just its registry row, except the admin. Its row
- * holds what the channel declares it as, and the name and avatar it chooses for
+ * holds what the adapter declares it as, and the name and avatar it chooses for
  * itself are config values (written by `self_set_avatar` /
  * `self_set_display_name`). Reading the row directly renders it under its
  * declared name with no avatar, so every path that posts as an agent must come
@@ -496,7 +496,7 @@ export async function updateAgent(
   return registry().updateAgent(name, {
     ...patch,
     ...(patch.displayName !== undefined
-      ? { displayName: channel().sanitizeName(patch.displayName ?? "") || null }
+      ? { displayName: adapter().sanitizeName(patch.displayName ?? "") || null }
       : {}),
     ...(patch.iconUrl !== undefined
       ? { iconUrl: patch.iconUrl?.trim() || null }

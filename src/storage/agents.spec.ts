@@ -16,7 +16,7 @@ import {
 } from "./configs.js";
 import {
   TEST_GATE_OPTIONS,
-  installTestChannel,
+  installTestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
@@ -26,7 +26,7 @@ useStorageReset();
 // The models read the installed gate: `sanitizeName` on every display-name
 // write, and the default task deadline and retention from its options.
 beforeEach(() => {
-  installTestChannel({ builtins: { agents: BUILTIN_AGENTS } });
+  installTestAdapter({ builtins: { agents: BUILTIN_AGENTS } });
 });
 
 const DEFAULT_TASK_DEADLINE_SECONDS =
@@ -34,7 +34,7 @@ const DEFAULT_TASK_DEADLINE_SECONDS =
 const DEFAULT_CONTEXT_SCOPE = TEST_GATE_OPTIONS.defaultContextScope;
 
 describe("agents", () => {
-  it("has a row for each built-in the channel declares", async () => {
+  it("has a row for each built-in the adapter declares", async () => {
     const admin = await getAgent("admin");
     // `kind` says only where an agent runs; `tenantId` says which one it is.
     // Both built-ins are `local`, and the spec below pins the tenants.

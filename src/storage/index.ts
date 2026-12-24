@@ -2,7 +2,7 @@
  * `@dynamicagents/gates-core/storage`: what the gate keeps, as functions any
  * module of a gate calls. The tables behind them are the registry's, a Durable
  * Object core ships (`GateRegistry`, exported from `./worker`), which creates
- * and changes them itself. A channel keeps its own tables in an object of its
+ * and changes them itself. An adapter keeps its own tables in an object of its
  * own, the same way, with `applySteps`.
  */
 

@@ -13,16 +13,16 @@ import {
 } from "./configs.js";
 import {
   TEST_GATE_OPTIONS,
-  installTestChannel,
+  installTestAdapter,
   useStorageReset
 } from "../testing/index.js";
 
 useStorageReset();
 
-// The admin display name is written through the installed channel's
+// The admin display name is written through the installed adapter's
 // `sanitizeName`.
 beforeEach(() => {
-  installTestChannel();
+  installTestAdapter();
 });
 
 describe("the config store", () => {

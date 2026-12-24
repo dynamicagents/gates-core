@@ -53,18 +53,18 @@ import {
 import {
   __resetGateForTests,
   TEST_GATE_OPTIONS,
-  testChannel,
-  type TestChannel,
-  type TestChannelOptions,
+  testAdapter,
+  type TestAdapter,
+  type TestAdapterOptions,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
 import { createGate, type Gate } from "../worker/index.js";
 
 /**
- * Core end to end against the in-memory test channel: what the contract
- * promises a channel, and the trust decisions core keeps for itself whatever
- * the channel answers. Nothing here names a real channel; a case that needed
+ * Core end to end against the in-memory test adapter: what the contract
+ * promises an adapter, and the trust decisions core keeps for itself whatever
+ * the adapter answers. Nothing here names a real adapter; a case that needed
  * one would mean the contract is wrong.
  */
 
@@ -72,7 +72,7 @@ useStorageReset();
 
 /**
  * The `contextId` a case hands `dispatchToAgent` where which one it is does not
- * matter: the channel decides it before the dispatch, with `contextIdFor`.
+ * matter: the adapter decides it before the dispatch, with `contextIdFor`.
  */
 const SENT_CONTEXT = "agent=test&channel=C1";
 
@@ -252,25 +252,25 @@ function hitlParts(requestId: string, labels = ["Approve", "Reject"]): Part[] {
   ];
 }
 
-function callsOf(channel: TestChannel, method: string): unknown[][] {
-  return channel.calls.filter((c) => c.method === method).map((c) => c.args);
+function callsOf(adapter: TestAdapter, method: string): unknown[][] {
+  return adapter.calls.filter((c) => c.method === method).map((c) => c.args);
 }
 
 let agentKey: TestKey;
 let builtinKey: TestKey;
 let received: Received[];
 let builtinReceived: Received[];
-let channel: TestChannel;
+let adapter: TestAdapter;
 let gate: Gate;
 
 /**
- * Install a gate over a fresh test channel, then write what the cases read.
+ * Install a gate over a fresh test adapter, then write what the cases read.
  * Before any write, because the first one opens the registry, which declares
- * the installed channel's built-ins as it starts.
+ * the installed adapter's built-ins as it starts.
  */
-async function install(options: TestChannelOptions = {}): Promise<void> {
-  channel = testChannel(options);
-  gate = createGate({ channel, options: TEST_GATE_OPTIONS });
+async function install(options: TestAdapterOptions = {}): Promise<void> {
+  adapter = testAdapter(options);
+  gate = createGate({ adapter, options: TEST_GATE_OPTIONS });
   await recordVerifiedOrigin(ORIGIN);
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await registerAgent({
@@ -281,8 +281,8 @@ async function install(options: TestChannelOptions = {}): Promise<void> {
   });
 }
 
-/** The test channel's built-ins: an admin pinned to the admin channel. */
-function builtins(): NonNullable<TestChannelOptions["builtins"]> {
+/** The test adapter's built-ins: an admin pinned to the admin channel. */
+function builtins(): NonNullable<TestAdapterOptions["builtins"]> {
   return {
     agents: BUILTIN_AGENTS.filter(({ name }) => name === "admin"),
     identityFor: vi.fn(async (tenant: string) => ({
@@ -320,7 +320,7 @@ afterEach(() => {
 describe("a remote agent's task, end to end", () => {
   beforeEach(() => install());
 
-  /** Dispatch to alpha and record its row, as the channel's fan-out does. */
+  /** Dispatch to alpha and record its row, as the adapter's fan-out does. */
   async function dispatched(eventId: string): Promise<string> {
     const result = await dispatchToAgent(ALPHA, payload(eventId), SENT_CONTEXT);
     if (result.kind !== "accepted") throw new Error("not accepted");
@@ -347,7 +347,7 @@ describe("a remote agent's task, end to end", () => {
     );
 
     expect(res?.status).toBe(200);
-    expect(callsOf(channel, "deliver")).toEqual([
+    expect(callsOf(adapter, "deliver")).toEqual([
       [
         { channelId: "C1", replyThreadId: "1700.1" },
         {
@@ -357,7 +357,7 @@ describe("a remote agent's task, end to end", () => {
       ]
     ]);
     expect((await getAgentTaskByToken(token))?.status).toBe("completed");
-    expect(callsOf(channel, "taskLedgerChanged")).toEqual([["Ev-done", {}]]);
+    expect(callsOf(adapter, "taskLedgerChanged")).toEqual([["Ev-done", {}]]);
   });
 
   it("asks a person, sends their answer back, and marks the prompt answered", async () => {
@@ -375,7 +375,7 @@ describe("a remote agent's task, end to end", () => {
       createExecutionContext()
     );
 
-    const [askRef, form] = callsOf(channel, "askHuman")[0] as [
+    const [askRef, form] = callsOf(adapter, "askHuman")[0] as [
       unknown,
       HitlFormView
     ];
@@ -391,7 +391,7 @@ describe("a remote agent's task, end to end", () => {
     expect(outcome.kind).toBe("answered");
     expect(received.at(-1)?.message.messageId).toBe(`${token}:r:req-ask`);
     expect((await getAgentTaskByToken(token))?.status).toBe("pending");
-    const [posted, state] = callsOf(channel, "updateHumanPrompt")[0] as [
+    const [posted, state] = callsOf(adapter, "updateHumanPrompt")[0] as [
       PostedHitlForm,
       HitlPromptState
     ];
@@ -436,13 +436,13 @@ describe("a remote agent's task, end to end", () => {
     await expireHitlRequests();
 
     expect((await getHitlForm("req-ttl"))?.status).toBe("expired");
-    expect(callsOf(channel, "updateHumanPrompt").map((c) => c[1])).toEqual([
+    expect(callsOf(adapter, "updateHumanPrompt").map((c) => c[1])).toEqual([
       "expired"
     ]);
     expect(received.at(-1)?.message.messageId).toBe(`${token}:t:req-ttl`);
   });
 
-  it("leaves open prompts alone while no channel is installed", async () => {
+  it("leaves open prompts alone while no adapter is installed", async () => {
     const token = await dispatched("Ev-noch");
     await gate.handle(
       await callback(
@@ -492,7 +492,7 @@ describe("a remote agent's task, end to end", () => {
     expect(received.at(-1)?.method).toBe("CancelTask");
     expect((await getAgentTaskByToken(token))?.status).toBe("canceled");
     expect((await getHitlForm("req-stop"))?.status).toBe("canceled");
-    expect(callsOf(channel, "updateHumanPrompt").map((c) => c[1])).toEqual([
+    expect(callsOf(adapter, "updateHumanPrompt").map((c) => c[1])).toEqual([
       "canceled"
     ]);
   });
@@ -501,7 +501,7 @@ describe("a remote agent's task, end to end", () => {
 describe("a built-in agent", () => {
   beforeEach(() => install({ builtins: builtins() }));
 
-  it("is dispatched through the channel's transport, never the network", async () => {
+  it("is dispatched through the adapter's transport, never the network", async () => {
     const result = await dispatchToAgent(
       ADMIN,
       {
@@ -533,11 +533,11 @@ describe("a built-in agent", () => {
         SENT_CONTEXT
       )
     ).rejects.toThrow();
-    expect(channel.builtins?.identityFor).not.toHaveBeenCalled();
+    expect(adapter.builtins?.identityFor).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
   });
 
-  it("has its push verified against the channel's callback key", async () => {
+  it("has its push verified against the adapter's callback key", async () => {
     await recordTask("tok-builtin", "admin", "Ev-b", ADMIN_CHANNEL);
 
     const res = await gate.handle(
@@ -553,7 +553,7 @@ describe("a built-in agent", () => {
     );
 
     expect(res?.status).toBe(200);
-    expect(callsOf(channel, "deliver")).toHaveLength(1);
+    expect(callsOf(adapter, "deliver")).toHaveLength(1);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -574,7 +574,7 @@ describe("a built-in agent", () => {
     );
 
     expect(res?.status).toBe(401);
-    expect(callsOf(channel, "deliver")).toHaveLength(0);
+    expect(callsOf(adapter, "deliver")).toHaveLength(0);
     expect((await getAgentTaskByToken("tok-forged"))?.status).toBe("pending");
   });
 
@@ -594,11 +594,11 @@ describe("a built-in agent", () => {
     );
 
     expect(res?.status).toBe(401);
-    expect(callsOf(channel, "deliver")).toHaveLength(0);
+    expect(callsOf(adapter, "deliver")).toHaveLength(0);
   });
 });
 
-describe("a channel with no built-ins", () => {
+describe("an adapter with no built-ins", () => {
   beforeEach(() => install());
 
   it("refuses to dispatch a built-in row, saying why", async () => {
@@ -619,7 +619,7 @@ describe("a channel with no built-ins", () => {
   });
 
   it("refuses a built-in row a context, as an error a caller can tell apart", async () => {
-    // What a channel calls before it records a task. A fan-out that holds this
+    // What an adapter calls before it records a task. A fan-out that holds this
     // row beside others has to know it is this one agent's, and final.
     await expect(
       contextIdFor(ADMIN, "agent", {
@@ -630,7 +630,7 @@ describe("a channel with no built-ins", () => {
   });
 
   it("refuses a built-in row's callback", async () => {
-    // The row a channel left behind when it stopped declaring the built-in.
+    // The row an adapter left behind when it stopped declaring the built-in.
     await registerAgent({
       ...ADMIN,
       notifyOn: "channel_messages"
@@ -688,8 +688,8 @@ describe("privilege", () => {
     );
 
     expect(result.kind).toBe("accepted");
-    expect(channel.builtins?.identityFor).not.toHaveBeenCalled();
-    expect(channel.builtins?.transport).not.toHaveBeenCalled();
+    expect(adapter.builtins?.identityFor).not.toHaveBeenCalled();
+    expect(adapter.builtins?.transport).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
     expect(received).toHaveLength(1);
     expect(received[0].url).toBe(ENDPOINT);
@@ -728,7 +728,7 @@ describe("sanitising agent output", () => {
     expect(question?.kind === "choice" && question.options[0].label).toBe(
       "channel"
     );
-    const [, form] = callsOf(channel, "askHuman")[0] as [unknown, HitlFormView];
+    const [, form] = callsOf(adapter, "askHuman")[0] as [unknown, HitlFormView];
     expect(JSON.stringify(form.request)).not.toContain("<!channel>");
   });
 
@@ -737,7 +737,7 @@ describe("sanitising agent output", () => {
       text: "\u0001\u0002\u0007"
     });
 
-    expect(callsOf(channel, "deliver")).toHaveLength(0);
+    expect(callsOf(adapter, "deliver")).toHaveLength(0);
     expect((await getAgentTaskByToken("tok-control"))?.status).toBe(
       "completed"
     );
@@ -771,7 +771,7 @@ describe("the gate's handlers", () => {
     ).toBeNull();
   });
 
-  it("returns null for a channel route when the channel has no built-ins", async () => {
+  it("returns null for a built-in route when the adapter has no built-ins", async () => {
     await install();
     expect(
       await gate.handle(

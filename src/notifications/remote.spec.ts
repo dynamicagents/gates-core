@@ -20,8 +20,8 @@ import {
 } from "./remote.js";
 import type { AgentReply, ReplyRef } from "../contract/index.js";
 import {
-  installTestChannel,
-  type TestChannel,
+  installTestAdapter,
+  type TestAdapter,
   useStorageReset
 } from "../testing/index.js";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
@@ -43,10 +43,10 @@ const AUD = `${ISSUER}${NOTIFICATIONS_PATH}`;
 const SUB = "custom:0:remoteagent";
 const NTOK = "ntok-123";
 
-/** Where the test channel's built-ins publish their callback key. */
+/** Where the test adapter's built-ins publish their callback key. */
 const builtinJwksUrl = (origin: string) => `${origin}/agents/jwks.json`;
 
-/** One reply core handed the channel, flattened for assertions. */
+/** One reply core handed the adapter, flattened for assertions. */
 interface Posted {
   channel: string;
   text: string;
@@ -58,7 +58,7 @@ interface Posted {
 
 /** Every reply core delivered, oldest first. */
 function posts(): Posted[] {
-  return channel.calls
+  return adapter.calls
     .filter((c) => c.method === "deliver")
     .map((c) => {
       const [ref, reply] = c.args as [ReplyRef, AgentReply];
@@ -149,14 +149,14 @@ function rawCallbackRequest(
 }
 
 let key: TestKey;
-/** The built-ins' own signing key, which the channel publishes as their callback key. */
+/** The built-ins' own signing key, which the adapter publishes as their callback key. */
 let builtinKey: TestKey;
-let channel: TestChannel;
+let adapter: TestAdapter;
 
 beforeEach(async () => {
   key = await makeKey(KID);
   builtinKey = await makeKey("builtin-1");
-  channel = installTestChannel({
+  adapter = installTestAdapter({
     builtins: {
       agents: BUILTIN_AGENTS,
       callbackKey: (_env, origin) => ({
@@ -543,7 +543,7 @@ describe("handleRemoteAgentNotification", () => {
 
     expect(res.status).toBe(200);
     expect(posts()).toHaveLength(1);
-    // Delivered as a failure with nothing to say: the channel words the notice.
+    // Delivered as a failure with nothing to say: the adapter words the notice.
     expect(posts()[0].text).toBe("");
     expect(posts()[0].failure).toEqual({ state: "failed" });
     expect((await getAgentTaskByToken(NTOK))?.status).toBe("completed");

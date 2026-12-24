@@ -7,14 +7,14 @@ import {
 } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
 import {
-  installTestChannel,
-  type TestChannel,
+  installTestAdapter,
+  type TestAdapter,
   useStorageReset
 } from "../testing/index.js";
 
 useStorageReset();
 
-let channel: TestChannel;
+let adapter: TestAdapter;
 
 async function seedTask(token: string): Promise<void> {
   await createAgentTask({
@@ -32,7 +32,7 @@ async function seedTask(token: string): Promise<void> {
 }
 
 beforeEach(async () => {
-  channel = installTestChannel();
+  adapter = installTestAdapter();
   await registerAgent({
     name: "alpha",
     kind: "remote",
@@ -48,13 +48,13 @@ afterEach(() => {
 });
 
 function signals(): unknown[][] {
-  return channel.calls
+  return adapter.calls
     .filter((c) => c.method === "taskLedgerChanged")
     .map((c) => c.args);
 }
 
 describe("the task ledger", () => {
-  it("nudges the channel when a task parks and wakes", async () => {
+  it("nudges the adapter when a task parks and wakes", async () => {
     expect(await parkTask("tok-1", "Ev1")).toBe(true);
     expect(await wakeTask("tok-1")).toBe(true);
     expect(signals()).toEqual([
@@ -92,7 +92,7 @@ describe("the task ledger", () => {
   });
 
   it("keeps the row's change when the nudge fails, logging it at error level", async () => {
-    channel.failing.add("taskLedgerChanged");
+    adapter.failing.add("taskLedgerChanged");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(await parkTask("tok-1", "Ev1")).toBe(true);

@@ -13,7 +13,7 @@ import {
   sanitizeAgentReply
 } from "./client.js";
 import { buildAgentCard } from "./card.js";
-import { installTestChannel } from "../testing/index.js";
+import { installTestAdapter } from "../testing/index.js";
 import {
   agentMessage,
   makeTask,
@@ -379,9 +379,9 @@ describe("cancelA2ARemote — A2A tasks/cancel", () => {
 });
 
 describe("sanitizeAgentReply — untrusted reply hardening", () => {
-  // The defanging is the installed channel's; the cap is core's.
+  // The defanging is the installed adapter's; the cap is core's.
   beforeEach(() => {
-    installTestChannel();
+    installTestAdapter();
   });
 
   it("strips control characters and caps an oversized reply", () => {

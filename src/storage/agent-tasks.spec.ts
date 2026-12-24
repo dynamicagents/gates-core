@@ -25,7 +25,7 @@ import {
 } from "./hitl-forms.js";
 import {
   TEST_GATE_OPTIONS,
-  installTestChannel,
+  installTestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
@@ -36,7 +36,7 @@ useStorageReset();
 // The models read the installed gate: `sanitizeName` on every display-name
 // write, and the default task deadline and retention from its options.
 beforeEach(() => {
-  installTestChannel();
+  installTestAdapter();
 });
 
 const DEFAULT_TASK_DEADLINE_SECONDS =
@@ -508,7 +508,7 @@ describe("getOpenAgentTaskInThread", () => {
   });
 
   it("finds a task a top-level message started by that message's key", async () => {
-    // It replies at channel level, so the channel keyed the conversation by the
+    // It replies at channel level, so the adapter keyed the conversation by the
     // message, which is the thread a reply under that message is in.
     await createAgentTask(
       input("t-top", {
@@ -523,8 +523,8 @@ describe("getOpenAgentTaskInThread", () => {
   });
 
   it("matches the stored key alone, whatever the message and reply thread are", async () => {
-    // A channel with no threads keys every message of a chat alike, and
-    // answers at its top level: the key is neither the message nor a reply
+    // On a platform with no threads every message of a chat is keyed alike, and
+    // the answer goes at its top level: the key is neither the message nor a reply
     // thread, and neither of those finds the task.
     await createAgentTask(
       input("t-chat", {

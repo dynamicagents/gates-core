@@ -10,7 +10,7 @@ import { resetInstalledGate } from "../worker/install.js";
  * Uninstall the gate, so the next `createGate` starts clean, and forget the
  * public origin dispatch memoized from storage. A spec file shares one isolate
  * across its cases, and both are module state, so without this the first
- * case's channel and origin would answer every later case.
+ * case's adapter and origin would answer every later case.
  */
 export function __resetGateForTests(): void {
   resetInstalledGate();
@@ -29,11 +29,11 @@ export { registrySql, useStorageReset } from "./storage.js";
 
 export {
   TEST_GATE_OPTIONS,
-  installTestChannel,
-  testChannel,
-  type TestChannel,
-  type TestChannelBuiltins,
-  type TestChannelCall,
-  type TestChannelFallible,
-  type TestChannelOptions
-} from "./test-channel.js";
+  installTestAdapter,
+  testAdapter,
+  type TestAdapter,
+  type TestAdapterBuiltins,
+  type TestAdapterCall,
+  type TestAdapterFallible,
+  type TestAdapterOptions
+} from "./test-adapter.js";

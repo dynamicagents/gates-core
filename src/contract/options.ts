@@ -20,12 +20,12 @@ export type ContextScope = (typeof CONTEXT_SCOPES)[number];
  * What the deployment decides: its admin channel, its timing policy, and the
  * context scope an agent gets by default. Every field is required and core holds
  * no default, so the deploying gate is the one place each value is written and
- * the channel reads the same value core does (through `gateOptions()`). A
+ * the adapter reads the same value core does (through `gateOptions()`). A
  * prompt's visible expiry and the parked leg of a task then cannot drift apart.
  */
 export interface GateOptions {
   /**
-   * The id of the one admin channel, as the installed channel spells its ids.
+   * The id of the one admin channel, as the platform spells its ids.
    * Whoever can post there administers the gate (see `isAdminChannel` in
    * `src/storage/configs.ts`).
    *

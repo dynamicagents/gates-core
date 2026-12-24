@@ -2,7 +2,7 @@ import { TaskState } from "@a2a-js/sdk";
 import { sanitizeAgentReply } from "../a2a/client.js";
 import { isTerminalTaskState, taskStateLabel } from "../a2a/parts.js";
 import { snapshotText, type TaskSnapshot } from "../a2a/snapshot.js";
-import type { AgentReply } from "../contract/channel.js";
+import type { AgentReply } from "../contract/adapter.js";
 import { collectIfEventDrained, parkTask } from "../dispatch/ledger.js";
 import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
 import { parseHitlRequest } from "../hitl/protocol.js";
@@ -14,7 +14,7 @@ import {
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { agentRenderIdentity, type AgentRow } from "../storage/agents.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 import { deliverHitlRequest } from "./hitl.js";
 
 /** A malformed task snapshot that is safe to report to a task's owner. */
@@ -28,9 +28,9 @@ export class TaskDeliveryValidationError extends Error {}
  * regardless of boundary, since even a built-in agent relays untrusted model
  * output.
  *
- * Core hands the channel data, never text shaped for it: the reply, its
+ * Core hands the adapter data, never text shaped for it: the reply, its
  * author, and for a failure the state it failed in. How a failure is marked is
- * the channel's.
+ * the adapter's.
  */
 export async function deliverTask(
   token: string,
@@ -83,7 +83,7 @@ export async function deliverTask(
     if (hitl) {
       await deliverHitlRequest(token, row, agent, snapshot, hitl);
     } else if (isNew && text) {
-      await channel().deliver(ref, await reply());
+      await adapter().deliver(ref, await reply());
     }
     return;
   }
@@ -113,7 +113,7 @@ export async function deliverTask(
     // Re-read the row: the boundary's `row` was read before it verified the
     // callback, which waits on the agent's own key host, and a stop that landed
     // since then must still win. Taken after every await the agent can pace, so
-    // only the channel's own call is left between this decision and the post.
+    // only the adapter's own call is left between this decision and the post.
     const current = await getAgentTaskByToken(token);
     if (!current || isTerminalTaskStatus(current.status)) {
       console.log("[notifications] dropping callback for a finished task", {
@@ -123,10 +123,10 @@ export async function deliverTask(
       });
       return;
     }
-    await channel().deliver(ref, answer);
+    await adapter().deliver(ref, answer);
   }
 
-  // Tell the channel the event drained only when this was the last pending task
+  // Tell the adapter the event drained only when this was the last pending task
   // of its fan-out; other agents woken by the same message may still be working.
   if (await completeAgentTask(token)) {
     await collectIfEventDrained(row.eventId);

@@ -19,10 +19,10 @@ import type {
   HitlFormView,
   HitlPromptState,
   PostedHitlForm
-} from "../contract/channel.js";
+} from "../contract/adapter.js";
 import {
-  installTestChannel,
-  type TestChannel,
+  installTestAdapter,
+  type TestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
@@ -32,9 +32,9 @@ import { approvalForm, choiceForm } from "../../test/helpers/hitl.js";
 useStorageReset();
 
 /**
- * The human-in-the-loop half of a task's delivery: what core asks the channel
+ * The human-in-the-loop half of a task's delivery: what core asks the adapter
  * to show, when, and what it asks to change. How a prompt looks, and whom it
- * mentions, is the channel's.
+ * mentions, is the adapter's.
  */
 
 function hitlTask(
@@ -67,10 +67,10 @@ function approvalTask(requestId: string): TaskSnapshot {
 const STARTER = "U1";
 const OTHER = "U2";
 
-let channel: TestChannel;
+let adapter: TestAdapter;
 
 beforeEach(async () => {
-  channel = installTestChannel();
+  adapter = installTestAdapter();
   await registerAgent({
     name: "remoteagent",
     kind: "remote",
@@ -98,16 +98,16 @@ async function deliver(snapshot: TaskSnapshot) {
   await deliverTask("tok-del", row!, agent!, snapshot);
 }
 
-/** Every prompt core asked the channel to show, with where it went. */
+/** Every prompt core asked the adapter to show, with where it went. */
 function asked(): { ref: unknown; form: HitlFormView }[] {
-  return channel.calls
+  return adapter.calls
     .filter((c) => c.method === "askHuman")
     .map((c) => ({ ref: c.args[0], form: c.args[1] as HitlFormView }));
 }
 
 /** Every prompt update core asked for. */
 function updated(): { form: PostedHitlForm; state: HitlPromptState }[] {
-  return channel.calls
+  return adapter.calls
     .filter((c) => c.method === "updateHumanPrompt")
     .map((c) => ({
       form: c.args[0] as PostedHitlForm,
@@ -116,11 +116,11 @@ function updated(): { form: PostedHitlForm; state: HitlPromptState }[] {
 }
 
 function delivered(): unknown[][] {
-  return channel.calls.filter((c) => c.method === "deliver").map((c) => c.args);
+  return adapter.calls.filter((c) => c.method === "deliver").map((c) => c.args);
 }
 
 describe("deliverTask: HITL input-required branch", () => {
-  it("asks the channel, persists the request, and parks the task", async () => {
+  it("asks the adapter, persists the request, and parks the task", async () => {
     await deliver(hitlTask("req-del-1"));
 
     // Asked once, in the task's reply thread, as the agent.
@@ -155,10 +155,10 @@ describe("deliverTask: HITL input-required branch", () => {
     expect(asked()).toHaveLength(1);
   });
 
-  it("does not ask twice on a redelivery when the channel posted nothing to change", async () => {
-    // A channel that shows the question somewhere it cannot later edit.
+  it("does not ask twice on a redelivery when the adapter posted nothing to change", async () => {
+    // An adapter that shows the question somewhere it cannot later edit.
     let asks = 0;
-    channel.askHuman = async () => {
+    adapter.askHuman = async () => {
       asks++;
       return { promptId: null };
     };
@@ -170,12 +170,12 @@ describe("deliverTask: HITL input-required branch", () => {
   });
 
   it("does not ask twice when the same update arrives while the first is still asking", async () => {
-    // The first delivery is held inside the channel's call, with nothing
+    // The first delivery is held inside the adapter's call, with nothing
     // recorded yet, which is all a second delivery of the update can see.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     let asks = 0;
-    channel.askHuman = async () => {
+    adapter.askHuman = async () => {
       asks++;
       await held;
       return { promptId: `prompt-${asks}` };
@@ -198,9 +198,9 @@ describe("deliverTask: HITL input-required branch", () => {
   });
 
   it("asks again at once after an ask that failed", async () => {
-    channel.failing.add("askHuman");
+    adapter.failing.add("askHuman");
     await expect(deliver(hitlTask("req-failed"))).rejects.toThrow();
-    channel.failing.delete("askHuman");
+    adapter.failing.delete("askHuman");
 
     await deliver(hitlTask("req-failed"));
 
@@ -212,7 +212,7 @@ describe("deliverTask: HITL input-required branch", () => {
     // The form exists and nothing was recorded for it, as a delivery killed
     // between the two leaves it.
     let died = false;
-    channel.askHuman = async () => {
+    adapter.askHuman = async () => {
       died = true;
       // Never settles: the isolate is gone.
       return new Promise<never>(() => {});
@@ -221,7 +221,7 @@ describe("deliverTask: HITL input-required branch", () => {
     await expect.poll(() => died).toBe(true);
 
     let asks = 0;
-    channel.askHuman = async () => {
+    adapter.askHuman = async () => {
       asks++;
       return { promptId: "prompt-recovered" };
     };
@@ -240,7 +240,7 @@ describe("deliverTask: HITL input-required branch", () => {
   it("closes a prompt with no id whose task ended while it was being shown", async () => {
     // The final status closed the task's prompts before this form existed,
     // and the task completes mid-ask, so only this delivery can close it.
-    channel.askHuman = async () => {
+    adapter.askHuman = async () => {
       await completeAgentTask("tok-del");
       return { promptId: null };
     };
@@ -358,8 +358,8 @@ describe("deliverTask: HITL input-required branch", () => {
   it("closes a prompt whose task ended while it was being shown", async () => {
     // The task's final status lands mid-ask, before the prompt has an id the
     // closing could update.
-    const ask = channel.askHuman.bind(channel);
-    channel.askHuman = async (ref, form) => {
+    const ask = adapter.askHuman.bind(adapter);
+    adapter.askHuman = async (ref, form) => {
       await closeOpenHitlPrompts("tok-del", "closed");
       await completeAgentTask("tok-del");
       return ask(ref, form);
@@ -378,7 +378,7 @@ describe("deliverTask: HITL input-required branch", () => {
     await deliver(hitlTask("req-leg"));
 
     expect(
-      channel.calls
+      adapter.calls
         .filter((c) => c.method === "taskLedgerChanged")
         .map((c) => c.args)
     ).toEqual([["Ev1", {}]]);
@@ -407,15 +407,15 @@ describe("deliverTask: HITL input-required branch", () => {
 
 /**
  * The question is addressed to the person who asked for the work: core hands
- * the channel whoever started the task, from the trusted channel event's user
+ * the adapter whoever started the task, from the trusted platform event's user
  * id carried on the task row since dispatch, never from the agent's own form.
- * How it addresses them (a mention, a notification) is the channel's.
+ * How it addresses them (a mention, a notification) is the adapter's.
  */
 describe("deliverTask: a prompt names whoever started the task", () => {
   it.each([
     ["an approval", approvalTask, "req-ap-1"],
     ["an ask", hitlTask, "req-ask-1"]
-  ])("hands the channel the starter for %s", async (_what, task, requestId) => {
+  ])("hands the adapter the starter for %s", async (_what, task, requestId) => {
     await deliver(task(requestId));
 
     expect(asked()).toHaveLength(1);
@@ -425,7 +425,7 @@ describe("deliverTask: a prompt names whoever started the task", () => {
 
   /**
    * Deliver `task` for a row nobody started, and assert the prompt is still
-   * asked, handing the channel the row's sentinel, which names no person.
+   * asked, handing the adapter the row's sentinel, which names no person.
    */
   async function deliverUnstarted(
     token: string,
@@ -539,7 +539,7 @@ describe("deliverTask: a final status closes the task's open prompt", () => {
 
     // The final reply fails to post, so the delivery throws with the row still
     // open, which is what lets the agent's retry through the boundary at all.
-    channel.failing.add("deliver");
+    adapter.failing.add("deliver");
     await expect(deliver(final)).rejects.toThrow();
     expect((await getAgentTaskByToken("tok-del"))?.status).toBe(
       "awaiting-input"
@@ -547,7 +547,7 @@ describe("deliverTask: a final status closes the task's open prompt", () => {
     expect((await getHitlForm("req-retry"))?.status).toBe("canceled");
 
     // The retry posts the reply and completes, without updating the prompt again.
-    channel.failing.delete("deliver");
+    adapter.failing.delete("deliver");
     await deliver(final);
     expect(updated()).toHaveLength(1);
     expect((await getAgentTaskByToken("tok-del"))?.status).toBe("completed");

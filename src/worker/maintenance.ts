@@ -24,7 +24,7 @@ export class MaintenanceWorkflow extends WorkflowEntrypoint<
     step: WorkflowStep
   ) {
     try {
-      // Drop stale task rows. The channel's deadline backstop already settles
+      // Drop stale task rows. The adapter's deadline backstop already settles
       // tasks that never called back, so these rows are pure correlation
       // records: sweep old ones so the table stays bounded.
       await step.do("sweep-agent-tasks", () => sweepStaleAgentTasks());

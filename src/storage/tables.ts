@@ -2,7 +2,7 @@
  * How a Durable Object of a gate keeps tables: plain SQL on its own SQLite,
  * through a tagged template, and an ordered list of steps per owner that
  * creates them and later changes them. Core's registry
- * (`src/storage/registry.ts`) and a channel's own object both keep theirs so.
+ * (`src/storage/registry.ts`) and an adapter's own object both keep theirs so.
  */
 
 /**

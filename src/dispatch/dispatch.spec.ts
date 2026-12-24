@@ -41,8 +41,8 @@ import {
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
 import {
-  installTestChannel,
-  type TestChannel,
+  installTestAdapter,
+  type TestAdapter,
   useStorageReset
 } from "../testing/index.js";
 import { importGatePublicKey } from "../../test/helpers/auth.js";
@@ -52,7 +52,7 @@ import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
 /**
  * Dispatch to a remote agent: the token, the tenant, the turn, and the task's
  * continuations. The built-in path is the conformance spec's, through the test
- * channel's built-ins; the real built-ins are the deploying gate's.
+ * adapter's built-ins; the real built-ins are the deploying gate's.
  */
 
 useStorageReset();
@@ -61,12 +61,12 @@ const author = (id: string): TurnAuthor => ({ id, displayName: null });
 
 /**
  * The `contextId` a spec hands `dispatchToAgent`, where which one it is does
- * not matter: the channel decides it before the dispatch (`contextIdFor`), and
+ * not matter: the adapter decides it before the dispatch (`contextIdFor`), and
  * the dispatch sends what it is given.
  */
 const SENT_CONTEXT = "agent=test&channel=C1";
 
-/** The instant the test channel reads off every message id. */
+/** The instant the test adapter reads off every message id. */
 const AT = new Date(0).toISOString();
 
 const ENDPOINT = "https://remote.example.com/a2a";
@@ -215,10 +215,10 @@ function stubRemoteRpcError(code: number, posts: RemotePost[]) {
   );
 }
 
-let channel: TestChannel;
+let adapter: TestAdapter;
 
 beforeEach(() => {
-  channel = installTestChannel();
+  adapter = installTestAdapter();
 });
 
 afterEach(() => {
@@ -226,9 +226,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The ledger nudges core sent the channel, oldest first. */
+/** The ledger nudges core sent the adapter, oldest first. */
 function ledgerSignals(): unknown[][] {
-  return channel.calls
+  return adapter.calls
     .filter((c) => c.method === "taskLedgerChanged")
     .map((c) => c.args);
 }
@@ -322,7 +322,7 @@ describe("dispatchToAgent (remote)", () => {
       author: { ...author("U2"), displayName: "Grace" },
       metadata: { agentKind: "remote", tenant: "main" }
     };
-    // Decided before the dispatch, as the channel's workflow does.
+    // Decided before the dispatch, as the adapter's workflow does.
     const alphaContext = await contextIdFor(alpha, "channel", alphaPayload.ref);
     const betaContext = await contextIdFor(beta, "channel", betaPayload.ref);
 
@@ -836,7 +836,7 @@ describe("timeoutAgentTask (remote continuation)", () => {
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
     // The user is told the agent couldn't be reached, so a silently-down agent
     // doesn't leave them staring at a prompt that never resolves.
-    const notices = channel.calls.filter((c) => c.method === "notify");
+    const notices = adapter.calls.filter((c) => c.method === "notify");
     expect(notices).toHaveLength(1);
     const [ref, text] = notices[0].args as [unknown, string];
     expect(ref).toEqual({ channelId: "C1", replyThreadId: "1700.1" });
@@ -969,7 +969,7 @@ describe("joinAgentTask (remote)", () => {
       answeredBy: "U1",
       turn: ANSWER_TURN
     });
-    // Whoever answered, where, and when, as the channel resolved them: the
+    // Whoever answered, where, and when, as the adapter resolved them: the
     // answer is a turn like any other, and its words cannot spoof a wrapper.
     expect(partsText(posts[0].message.parts)).toMatch(
       /^<turn from="Bea" id="U1" channel="general" at="2026-01-01T00:00:00\.000Z">/

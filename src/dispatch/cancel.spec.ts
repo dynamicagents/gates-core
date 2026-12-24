@@ -11,7 +11,7 @@ import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
-import { installTestChannel, useStorageReset } from "../testing/index.js";
+import { installTestAdapter, useStorageReset } from "../testing/index.js";
 import { makeTask } from "../../test/helpers/a2a.js";
 
 /**
@@ -23,7 +23,7 @@ import { makeTask } from "../../test/helpers/a2a.js";
 useStorageReset();
 
 beforeEach(async () => {
-  installTestChannel();
+  installTestAdapter();
   await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await registerAgent({

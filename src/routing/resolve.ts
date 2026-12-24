@@ -2,7 +2,7 @@ import type { AgentRow } from "../storage/agents.js";
 import { getAgent, getAgentsForChannel } from "../storage/agents.js";
 import { getChannelName } from "../storage/channels.js";
 import { isAdminChannel } from "../storage/configs.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 import { findAllAgentNameMentions } from "./parse.js";
 
 /** A resolved agent target plus the cleaned prompt. */
@@ -23,7 +23,7 @@ export interface ResolveInput {
 /**
  * The built-in woken in the admin channel. Core decides which channel that is
  * (an equality test against the configured admin channel id), so core names the
- * agent it wakes there too; every other built-in the channel declares is woken
+ * agent it wakes there too; every other built-in the adapter declares is woken
  * in a direct conversation instead.
  */
 const ADMIN_AGENT_NAME = "admin";
@@ -37,7 +37,7 @@ const ADMIN_AGENT_NAME = "admin";
  *   - `channel_messages` agents on the channel → always.
  *   - `mention` agents on the channel → only when named (machine or display name).
  *   - The admin channel → the `admin` built-in (always; it's a channel_messages agent).
- *   - Direct channels   → every other built-in the installed channel declares
+ *   - Direct channels   → every other built-in the installed adapter declares
  *                         (always; a DM is an implicit mention).
  * Returns an empty list when nothing applies — the caller stays silent.
  */
@@ -47,7 +47,7 @@ export async function resolveTargets(
   const text = input.text;
   const channelEntries = await getAgentsForChannel(input.channelId);
   const isAdmin = isAdminChannel(input.channelId);
-  const isDm = channel().isDirect({ channelId: input.channelId });
+  const isDm = adapter().isDirect({ channelId: input.channelId });
   const channelName = await getChannelName(input.channelId);
 
   const byName = new Map<string, ResolvedTarget>();
@@ -94,11 +94,11 @@ export async function resolveTargets(
   // delivery time (see `agentRenderIdentity`). Overriding the row here too would
   // be a second source of truth for the same thing.
   //
-  // A channel without built-ins wakes none: the names come from the installed
-  // channel, and a name it does not declare is never looked up. Each name is
+  // An adapter without built-ins wakes none: the names come from the installed
+  // adapter, and a name it does not declare is never looked up. Each name is
   // both a registry row's name and its tenant id, which is what dispatch checks,
   // so a row that differs is not woken here only to be refused there.
-  for (const { name } of channel().builtins?.agents ?? []) {
+  for (const { name } of adapter().builtins?.agents ?? []) {
     const wakes = name === ADMIN_AGENT_NAME ? isAdmin : isDm;
     if (!wakes) continue;
     const builtin = await getAgent(name);

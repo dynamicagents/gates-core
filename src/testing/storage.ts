@@ -6,7 +6,7 @@ import type { SqlValue } from "../storage/tables.js";
 /**
  * Wipe every Durable Object before every test in the calling file, the registry
  * among them. The next call to it finds it new, with its tables created and the
- * installed channel's built-ins declared, so install the channel first.
+ * installed adapter's built-ins declared, so install the adapter first.
  *
  * Call it once at the top of a spec, directly under the imports and above
  * every other hook: hooks run in registration order, so a `beforeEach`

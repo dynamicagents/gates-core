@@ -7,7 +7,7 @@ import {
   type DispatchResult
 } from "../../src/dispatch/dispatch.js";
 import { recordVerifiedOrigin } from "../../src/storage/configs.js";
-import { installTestChannel } from "../../src/testing/index.js";
+import { installTestAdapter } from "../../src/testing/index.js";
 
 /**
  * The Slack gate's names for the paths that put values on the wire,
@@ -79,7 +79,7 @@ export async function dispatchToAgent(
 /**
  * Stands in for the Slack gate's ReactionWorkflow binding, which the
  * spec stubs so a park or wake does not reach a real instance. Core nudges the
- * channel instead (`taskLedgerChanged`), so nothing ever calls this.
+ * adapter instead (`taskLedgerChanged`), so nothing ever calls this.
  */
 export const env = {
   REACTION_WORKFLOW: {
@@ -89,7 +89,7 @@ export const env = {
   }
 };
 
-// Every core path needs an installed channel; the spec predates there being one.
+// Every core path needs an installed adapter; the spec predates there being one.
 beforeEach(() => {
-  installTestChannel();
+  installTestAdapter();
 });

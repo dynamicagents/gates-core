@@ -8,8 +8,8 @@ import type { GateRegistry } from "../storage/registry.js";
  * generated `Env` satisfies this slice with no cast.
  *
  * Only what core itself reads is here. The built-in agents' signing key and a
- * channel's own credentials are the adapter's to read from the `env` core
- * passes it, so this slice never grows a channel's secrets.
+ * platform's own credentials are the adapter's to read from the `env` core
+ * passes it, so this slice never grows a platform's secrets.
  */
 export interface GateEnv {
   /**

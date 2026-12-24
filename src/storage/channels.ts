@@ -3,7 +3,7 @@ import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The names of the channels people talk in, keyed by the channel's id. A channel
- * is what a gate controls, so core keeps this for every gate; only the channel
+ * is what a gate controls, so core keeps this for every gate; only the adapter
  * package can list the names, so it is what saves them.
  *
  * A name is a label and never an identity: it is what the `<turn>` wrapper shows
@@ -57,7 +57,7 @@ export class Channels {
 }
 
 /**
- * Save the names of these channels, following a rename. Idempotent, so a channel
+ * Save the names of these channels, following a rename. Idempotent, so an adapter
  * package can pass everything it lists on every pass; it passes the whole list
  * in one call, because the registry that answers it also serves every message.
  *

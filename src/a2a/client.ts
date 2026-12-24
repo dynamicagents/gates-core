@@ -14,7 +14,7 @@ import type {
 import { buildAgentCard } from "./card.js";
 import { isMessageResult } from "./parts.js";
 import { classifyA2AError, isPermanentProtocolError } from "./errors.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 
 /**
  * Where to send an A2A message: a base URL whose card is already known from
@@ -87,7 +87,7 @@ function remoteFetchImpl(
 
 /**
  * Sanitize an agent reply before it reaches the channel: the installed
- * channel's `sanitize` (strip what the channel would act
+ * adapter's `sanitize` (strip what the platform would act
  * on, such as a channel-wide mention, so a hostile agent can't notify everyone)
  * plus a length cap so it can't flood the conversation. Applied at the
  * delivery boundary for every agent, built-ins included, because even a
@@ -95,7 +95,7 @@ function remoteFetchImpl(
  * store only what this returns.
  */
 export function sanitizeAgentReply(text: string): string {
-  const safe = channel().sanitize(text);
+  const safe = adapter().sanitize(text);
   return safe.length > MAX_REPLY_CHARS
     ? `${safe.slice(0, MAX_REPLY_CHARS)}…`
     : safe;

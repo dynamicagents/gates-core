@@ -17,8 +17,8 @@ import {
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
 import {
-  installTestChannel,
-  type TestChannel,
+  installTestAdapter,
+  type TestAdapter,
   useStorageReset
 } from "../testing/index.js";
 import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
@@ -29,10 +29,10 @@ const ANSWERS: Record<string, HitlAnswer> = {
   q1: { optionIds: ["approve"] }
 };
 
-let channel: TestChannel;
+let adapter: TestAdapter;
 
 beforeEach(async () => {
-  channel = installTestChannel();
+  adapter = installTestAdapter();
   await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["example.com"]);
   await registerAgent({
@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 function updates(): unknown[] {
-  return channel.calls
+  return adapter.calls
     .filter((c) => c.method === "updateHumanPrompt")
     .map((c) => c.args[1]);
 }
@@ -102,7 +102,7 @@ describe("answerHumanPrompt", () => {
     expect(outcome.kind).toBe("reopened");
     expect(order).toEqual(["sending"]);
     expect((await getHitlForm("req-1"))?.status).toBe("awaiting");
-    // Not marked answered: the channel asks again instead.
+    // Not marked answered: the adapter asks again instead.
     expect(updates()).toEqual([]);
   });
 
@@ -159,8 +159,8 @@ describe("closing prompts", () => {
     expect(updates()).toEqual(["canceled", "closed"]);
   });
 
-  it("logs, rather than throws, a prompt update the channel fails", async () => {
-    channel.failing.add("updateHumanPrompt");
+  it("logs, rather than throws, a prompt update the adapter fails", async () => {
+    adapter.failing.add("updateHumanPrompt");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await closeOpenHitlPrompts("tok-1", "closed");

@@ -26,7 +26,7 @@ import {
 } from "./hitl-forms.js";
 import { choiceForm } from "../../test/helpers/hitl.js";
 import {
-  installTestChannel,
+  installTestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
@@ -36,7 +36,7 @@ useStorageReset();
 // The models read the installed gate: `sanitizeName` on every display-name
 // write, and the default task deadline and retention from its options.
 beforeEach(() => {
-  installTestChannel();
+  installTestAdapter();
 });
 
 beforeEach(async () => {
@@ -340,8 +340,8 @@ describe("hitl-forms model", () => {
     expect(await saveHitlDraft("req-d", "U1", one)).toBe(false);
   });
 
-  it("keeps a draft for any channel's user id, each apart from the others", async () => {
-    // The contract puts no shape on a user id, so whatever a channel uses,
+  it("keeps a draft for any platform's user id, each apart from the others", async () => {
+    // The contract puts no shape on a user id, so whatever a platform uses,
     // including what would end or step through a JSON path, keeps its own draft.
     const ids = [
       "U1",
@@ -368,7 +368,7 @@ describe("hitl-forms model", () => {
     expect(row.draftsJson).toHaveProperty("U1");
   });
 
-  describe("the claim on asking the channel", () => {
+  describe("the claim on asking the adapter", () => {
     const LEASE = 60;
 
     /** Age the claim on `requestId`, as time passing would. */

@@ -1,6 +1,6 @@
-import type { BuiltinAgent } from "../../src/contract/channel.js";
+import type { BuiltinAgent } from "../../src/contract/adapter.js";
 
-/** The built-ins the Slack gate declares, for a spec's channel to declare too. */
+/** The built-ins the Slack gate declares, for a spec's adapter to declare too. */
 export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
   {
     name: "admin",

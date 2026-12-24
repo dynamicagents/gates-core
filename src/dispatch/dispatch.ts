@@ -34,7 +34,7 @@ import {
 } from "../storage/configs.js";
 import type { HitlFormRow } from "../storage/hitl-forms.js";
 import { gateEnv } from "../worker/env.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 import { parkTask, wakeTask } from "./ledger.js";
 import {
   renderTurn,
@@ -65,13 +65,13 @@ export type DispatchMetadata =
   | { agentKind: "remote"; tenant: string };
 
 /**
- * One turn as dispatch sends it. Built by the channel inside the step that
+ * One turn as dispatch sends it. Built by the adapter inside the step that
  * sends it and never cached as a step output, so its shape may change without
  * an in-flight Workflow replaying an old one.
  */
 export interface DispatchPayload {
   /**
-   * The channel's id for the triggering delivery: the idempotency anchor.
+   * The platform's id for the triggering delivery: the idempotency anchor.
    * Folded with the agent instance into a deterministic {@link buildDispatchId}
    * so a re-dispatch (workflow-step retry) carries the same A2A `messageId` and
    * push `token`; a conformant remote dedupes on the `messageId` instead of
@@ -83,7 +83,7 @@ export interface DispatchPayload {
   /**
    * Where the turn happened: `channelId` and `threadKey` make the A2A
    * `contextId`, `messageId` the turn's instant. Where replies go is the task
-   * row's, recorded by the channel, so it is not needed here.
+   * row's, recorded by the adapter, so it is not needed here.
    */
   ref: Pick<ConversationRef, "channelId" | "threadKey" | "messageId">;
   /** Resolved human channel name (`general`), or null when unresolved / direct. */
@@ -96,7 +96,7 @@ export interface DispatchPayload {
 
 /**
  * A built-in agent row nothing can serve where the turn is: the installed
- * channel declares no built-ins, or names no instance of this one in that
+ * adapter declares no built-ins, or names no instance of this one in that
  * channel (the admin outside the admin channel, say). A fact about the
  * deployment, not a transient error: retrying the same call cannot succeed.
  */
@@ -109,8 +109,8 @@ export class BuiltinUnavailableError extends Error {
 
 function noBuiltinsMessage(agent: Pick<DispatchAgentRef, "name">): string {
   return (
-    `agent "${agent.name}" is a built-in (kind "local"), but channel ` +
-    `"${channel().name}" declares no built-ins, so nothing can serve it`
+    `agent "${agent.name}" is a built-in (kind "local"), but adapter ` +
+    `"${adapter().name}" declares no built-ins, so nothing can serve it`
   );
 }
 
@@ -119,7 +119,7 @@ const ADMIN_TENANT = "admin";
 
 /**
  * Isolate-level memo of the gate's public origin (the JWT `iss` + `jku` host).
- * Written to storage by the fetch isolate on the first authenticated channel
+ * Written to storage by the fetch isolate on the first authenticated platform
  * request; the Workflow isolate reads it once here and caches it for its
  * lifetime. Resets on cold start (redeploy / domain change), so a changed
  * origin is picked up by the new isolate.
@@ -154,7 +154,7 @@ function base36Id(bytes: Uint8Array, length: number): string {
  * reuses one task row and one callback target). Same inputs give the
  * same id, so a re-send is safe; 96 bits makes a collision within the
  * short-lived task set negligible, and hashing means the id exposes neither
- * the channel's event id nor the agent key.
+ * the platform's event id nor the agent key.
  */
 export async function buildDispatchId(
   eventId: string,
@@ -229,7 +229,7 @@ export function buildContextId(
 }
 
 /**
- * Whether an agent is one of the channel's built-ins, hosted in this Worker.
+ * Whether an agent is one of the adapter's built-ins, hosted in this Worker.
  *
  * Two decisions, deliberately kept on two different fields:
  *
@@ -242,7 +242,7 @@ export function buildContextId(
  * The `kind` guard has to come first and has to stay on `kind`. Routing off
  * `tenantId` alone would let a **remote agent registered with `tenantId:
  * "admin"` be dispatched into this gate's own admin**: privilege
- * escalation through a field an admin types. The channel's built-ins are
+ * escalation through a field an admin types. The adapter's built-ins are
  * consulted only after this check, so no adapter can reopen that hole.
  */
 function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
@@ -253,7 +253,7 @@ function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
  * The identity a built-in is dispatched as, derived from the channel the turn
  * is in, so a continuation or a cancel, which know the channel and nothing
  * about the person, reach the same instance the dispatch did. Null when the
- * channel does not name one, or the channel declares no built-ins (logged).
+ * adapter does not name one, or declares no built-ins at all (logged).
  *
  * The admin-channel check stays here, in core, rather than in the adapter: it
  * is one of the gate's independent guards on the admin's tools (the
@@ -264,7 +264,7 @@ async function builtinIdentity(
   agent: Pick<DispatchAgentRef, "name" | "tenantId">,
   channelId: string
 ): Promise<RemoteIdentity | null> {
-  const builtins = channel().builtins;
+  const builtins = adapter().builtins;
   if (!builtins) {
     console.error(`[dispatch] ${noBuiltinsMessage(agent)}`);
     return null;
@@ -282,7 +282,7 @@ async function requireIssuer(): Promise<string> {
   if (!issuer) {
     throw new Error(
       "Gate public URL has not been discovered yet. " +
-        "Ensure the worker has received at least one authenticated channel request before dispatching to agents."
+        "Ensure the worker has received at least one authenticated platform request before dispatching to agents."
     );
   }
   return issuer;
@@ -294,7 +294,7 @@ async function requireIssuer(): Promise<string> {
  * A remote agent is dialed over HTTPS at its registered endpoint, after the
  * SSRF and approved-domain checks. A built-in is hosted in this Worker: its
  * endpoint is derived rather than stored, the domain policy does not apply to
- * our own origin, and the request is handed over in-process by the channel's
+ * our own origin, and the request is handed over in-process by the adapter's
  * built-in transport instead of leaving the isolate. Everything else (the
  * signed token, the tenant, the push callback) is the same on both.
  */
@@ -313,7 +313,7 @@ async function targetFor(
   let endpoint = agent.a2aEndpoint;
   let transport: typeof fetch | undefined;
   if (isBuiltin(agent)) {
-    const builtins = channel().builtins;
+    const builtins = adapter().builtins;
     if (!builtins) throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
     endpoint = builtins.endpoint(issuer);
     transport = builtins.transport(gateEnv());
@@ -336,7 +336,7 @@ async function targetFor(
   };
 }
 
-/** The identity an agent is called as, or null for a built-in whose channel names none. */
+/** The identity an agent is called as, or null for a built-in the adapter names no instance of there. */
 async function identityFor(
   agent: DispatchAgentRef,
   channelId: string
@@ -348,7 +348,7 @@ async function identityFor(
 
 /**
  * {@link identityFor} where an identity has to exist. The router only wakes a
- * built-in in a channel that names an instance of it, but a row can still
+ * built-in in a channel where the adapter names an instance of it, but a row can still
  * arrive without one: attached to a channel by hand, or resolved before the
  * admin channel or the installed built-ins changed. That throws
  * {@link BuiltinUnavailableError}, so a caller can tell it from a failure worth
@@ -361,9 +361,9 @@ async function requireIdentityFor(
   const identity = await identityFor(agent, channelId);
   if (!identity) {
     throw new BuiltinUnavailableError(
-      channel().builtins
+      adapter().builtins
         ? `agent "${agent.name}" is a built-in (tenant "${agent.tenantId}"), ` +
-            "but its channel names no instance of it"
+            "but the adapter names no instance of it in this channel"
         : noBuiltinsMessage(agent)
     );
   }
@@ -501,7 +501,7 @@ function dispatchResultFor(
 
 /**
  * Dispatch a user message to an agent over A2A. Every agent, remote or one of
- * the channel's built-ins on this Worker, is called the same way (see
+ * the adapter's built-ins on this Worker, is called the same way (see
  * {@link targetFor}): a signed token, an accept-first `SendMessage`, and a
  * reply delivered later to the push callback.
  *
@@ -516,7 +516,7 @@ export async function dispatchToAgent(
   payload: DispatchPayload,
   contextId: string
 ): Promise<DispatchResult> {
-  if (isBuiltin(agent) && !channel().builtins) {
+  if (isBuiltin(agent) && !adapter().builtins) {
     throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
   }
 
@@ -539,7 +539,7 @@ export async function dispatchToAgent(
     parts: [textPart(text)],
     contextId,
     // The signed token is the only authority: it names the calling
-    // gate-agent instance, not any channel user.
+    // gate-agent instance, not any platform user.
     metadata: { ...payload.metadata }
   });
 
@@ -615,15 +615,15 @@ export async function joinAgentTask(
   return "joined";
 }
 
-/** A person's answers to a HITL prompt, as the channel captured them. */
+/** A person's answers to a HITL prompt, as the adapter captured them. */
 export interface HitlSubmission {
-  /** The channel's user id of whoever answered. */
+  /** The platform's user id of whoever answered. */
   answeredBy: string;
   /** One per question id. */
   answers: Record<string, HitlAnswer>;
   /**
    * The `<turn>` the answers are sent in: whoever answered, where the question
-   * was asked, and when. The channel resolves it once, when it takes the
+   * was asked, and when. The adapter resolves it once, when it takes the
    * answers, so a form is sent at the size it was checked at.
    */
   turn: TurnContext;
@@ -681,7 +681,7 @@ async function notifyHitlContinuationFailed(
     ? `⚠️ Couldn't continue this task. ${detail}`
     : `⚠️ Couldn't reach *${row.agentName}* to continue this task — the agent looks unreachable. Please check the agent.`;
   try {
-    await channel().notify(
+    await adapter().notify(
       { channelId: row.channelId, replyThreadId: row.replyThreadId },
       text
     );
@@ -740,7 +740,7 @@ async function sendTaskContinuation(
   };
   const identity = await identityFor(ref, row.channelId);
   if (!identity) {
-    console.error("[hitl] continuation: channel names no instance", {
+    console.error("[hitl] continuation: adapter names no instance", {
       agent: agent.name,
       channelId: row.channelId,
       requestId: row.requestId
@@ -785,7 +785,7 @@ async function sendTaskContinuation(
 /**
  * The pauses before the second and third attempt to hand an answer back.
  *
- * The whole ladder runs inside the channel interaction's `ctx.waitUntil`, which
+ * The whole ladder runs inside the platform interaction's `ctx.waitUntil`, which
  * the runtime cancels 30 seconds after the ack, and whatever runs after the
  * last attempt (re-opening the prompt) has to fit in that too, or the answer is
  * lost exactly as it was before there were retries. With

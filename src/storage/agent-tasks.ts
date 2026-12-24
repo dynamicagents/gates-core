@@ -15,7 +15,7 @@ import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
  *   produces it.
  *
  * Neither is shaped like a Slack user id (`U…`/`W…`, uppercase), which is what
- * makes them safe to store in a column read for a mention: the channel only
+ * makes them safe to store in a column read for a mention: the adapter only
  * mentions a value of that shape, so a sentinel can never ping anyone. Keep that
  * true of any value added here.
  */
@@ -36,7 +36,7 @@ export const STARTED_BY_UNKNOWN = "unknown";
  * only by the terminal callback (which then clears the 🛑); rows are swept in the
  * maintenance workflow.
  *
- * Its shape is frozen: a channel's Workflows cache these rows as step outputs
+ * Its shape is frozen: an adapter's Workflows cache these rows as step outputs
  * and replay them under later code.
  */
 export interface AgentTaskRow {
@@ -47,7 +47,7 @@ export interface AgentTaskRow {
   agentName: string;
   channelId: string;
   /**
-   * The channel's id of the trigger message (a Slack `ts`, say): the correlation
+   * The platform's id of the trigger message (a Slack `ts`, say): the correlation
    * key a stop uses to find this task's fan-out, because a stop names only the
    * message it was put on. Required: a row without one could never be canceled.
    */
@@ -55,24 +55,24 @@ export interface AgentTaskRow {
   /** Thread to reply into; null = post at channel top-level. */
   replyThreadId: string | null;
   /**
-   * The thread the task belongs to, as the channel keyed it
+   * The thread the task belongs to, as the adapter keyed it
    * (`ConversationRef.threadKey`): what a later message is matched against to
    * join this task instead of starting one beside it. Stored, not rebuilt from
-   * the two fields above, because only the channel knows how it keys a thread:
-   * the reply thread, or else the message, is one channel's answer, not every
-   * channel's.
+   * the two fields above, because only the adapter knows how it keys a thread:
+   * the reply thread, or else the message, is one adapter's answer, not every
+   * adapter's.
    */
   threadKey: string;
-  /** The channel's event id of the trigger message, which its 🛑 is keyed by. */
+  /** The platform's event id of the trigger message, which its 🛑 is keyed by. */
   eventId: string;
   /**
-   * The channel user who started this task: the sender of the message that woke
+   * The platform's user who started this task: the sender of the message that woke
    * the agent. The one thing it is for is mentioning that person when their
    * agent comes back with a question for a human, so the question reaches
    * whoever asked for the work rather than waiting in a thread nobody is
    * watching.
    *
-   * It comes from the channel's authenticated envelope and from nowhere else,
+   * It comes from the platform's authenticated envelope and from nowhere else,
    * never from the agent's own HITL form, so the line the gate writes in its own
    * voice names somebody the agent did not choose. It is written once, at
    * dispatch, so a task continued by somebody else still mentions the person who
@@ -193,12 +193,12 @@ export interface CreateAgentTaskInput {
   taskId: string | null;
   agentName: string;
   channelId: string;
-  /** The channel's id of the trigger message: the correlation key for a stop. */
+  /** The platform's id of the trigger message: the correlation key for a stop. */
   messageId: string;
   /** Thread to reply into; null = post at channel top-level. */
   replyThreadId: string | null;
   /**
-   * The thread the task belongs to, as the channel keyed it
+   * The thread the task belongs to, as the adapter keyed it
    * (`ConversationRef.threadKey`): what {@link getOpenAgentTaskInThread} matches.
    */
   threadKey: string;
@@ -461,10 +461,10 @@ export async function getPendingAgentTasksByMessage(
  * The task an agent still has open in a thread, if any: what a later message in
  * that thread joins instead of starting a task beside it.
  *
- * A thread is keyed as dispatch keys an A2A context, by the channel's
+ * A thread is keyed as dispatch keys an A2A context, by the adapter's
  * `threadKey`, which each task stores. So a task a top-level message started,
  * which replies at channel level, is found by the thread under that message
- * too, on a channel that keys the two alike. The newest, should two be open: a
+ * too, with an adapter that keys the two alike. The newest, should two be open: a
  * join it refuses starts another.
  */
 export async function getOpenAgentTaskInThread(
@@ -489,7 +489,7 @@ export async function getAgentTaskByToken(
  * pre-send guard (never wake an agent that was already stopped), and a *running*
  * local turn, which re-reads this between steps. The cancel workflow runs on its
  * own request and can't reach into a Durable Object mid-turn, so this row is the
- * only channel it has to the agent — see the stop condition in `shared/loop`.
+ * only path it has to the agent — see the stop condition in `shared/loop`.
  */
 export async function isCancelRequested(token: string): Promise<boolean> {
   const row = await getAgentTaskByToken(token);

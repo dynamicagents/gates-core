@@ -2,15 +2,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { __resetGateForTests } from "../testing/index.js";
 import {
   GateSetupError,
-  channel,
+  adapter,
   createGate,
   gateOptions
 } from "../worker/index.js";
 import {
-  CHANNEL_CONTRACT_VERSION,
-  defineChannel,
-  type ChannelAdapter
-} from "./channel.js";
+  ADAPTER_CONTRACT_VERSION,
+  defineAdapter,
+  type GateAdapter
+} from "./adapter.js";
 import type { GateOptions } from "./options.js";
 
 const OPTIONS: GateOptions = {
@@ -25,9 +25,9 @@ function unused(): never {
   throw new Error("not reached by these specs");
 }
 
-/** A channel that answers nothing: these specs only install it. */
-function inertChannel(contractVersion?: number): ChannelAdapter {
-  return defineChannel({
+/** An adapter that answers nothing: these specs only install it. */
+function inertAdapter(contractVersion?: number): GateAdapter {
+  return defineAdapter({
     name: "inert",
     ...(contractVersion === undefined ? {} : { contractVersion }),
     isDirect: () => false,
@@ -46,40 +46,40 @@ afterEach(() => {
   __resetGateForTests();
 });
 
-describe("defineChannel", () => {
-  it("stamps the contract version the channel compiled against", () => {
-    expect(inertChannel().contractVersion).toBe(CHANNEL_CONTRACT_VERSION);
+describe("defineAdapter", () => {
+  it("stamps the contract version the adapter compiled against", () => {
+    expect(inertAdapter().contractVersion).toBe(ADAPTER_CONTRACT_VERSION);
   });
 });
 
 describe("createGate", () => {
-  it("installs the channel and options every reader sees", () => {
-    const installed = inertChannel();
-    createGate({ channel: installed, options: OPTIONS });
+  it("installs the adapter and options every reader sees", () => {
+    const installed = inertAdapter();
+    createGate({ adapter: installed, options: OPTIONS });
 
-    expect(channel()).toBe(installed);
+    expect(adapter()).toBe(installed);
     expect(gateOptions()).toEqual(OPTIONS);
   });
 
-  it("refuses a channel built against another contract version, naming both", () => {
-    const skewed = inertChannel(CHANNEL_CONTRACT_VERSION + 1);
+  it("refuses an adapter built against another contract version, naming both", () => {
+    const skewed = inertAdapter(ADAPTER_CONTRACT_VERSION + 1);
 
-    expect(() => createGate({ channel: skewed, options: OPTIONS })).toThrow(
+    expect(() => createGate({ adapter: skewed, options: OPTIONS })).toThrow(
       GateSetupError
     );
-    expect(() => createGate({ channel: skewed, options: OPTIONS })).toThrow(
-      `channel "inert" was built against channel contract v${CHANNEL_CONTRACT_VERSION + 1}, ` +
-        `but this @dynamicagents/gates-core speaks v${CHANNEL_CONTRACT_VERSION}`
+    expect(() => createGate({ adapter: skewed, options: OPTIONS })).toThrow(
+      `adapter "inert" was built against adapter contract v${ADAPTER_CONTRACT_VERSION + 1}, ` +
+        `but this @dynamicagents/gates-core speaks v${ADAPTER_CONTRACT_VERSION}`
     );
     // A refused install leaves nothing behind for a reader to find.
-    expect(() => channel()).toThrow(GateSetupError);
+    expect(() => adapter()).toThrow(GateSetupError);
   });
 
   it("refuses a second install in the same isolate", () => {
-    createGate({ channel: inertChannel(), options: OPTIONS });
+    createGate({ adapter: inertAdapter(), options: OPTIONS });
 
     expect(() =>
-      createGate({ channel: inertChannel(), options: OPTIONS })
+      createGate({ adapter: inertAdapter(), options: OPTIONS })
     ).toThrow(/already installed/);
   });
 
@@ -91,7 +91,7 @@ describe("createGate", () => {
   ] as const)("refuses %s = %s", (key, value) => {
     expect(() =>
       createGate({
-        channel: inertChannel(),
+        adapter: inertAdapter(),
         options: { ...OPTIONS, [key]: value }
       })
     ).toThrow(new RegExp(`gate option ${key} must be a positive whole number`));
@@ -103,18 +103,18 @@ describe("createGate", () => {
     (adminChannelId) => {
       expect(() =>
         createGate({
-          channel: inertChannel(),
+          adapter: inertAdapter(),
           options: { ...OPTIONS, adminChannelId: adminChannelId as string }
         })
       ).toThrow(/gate option adminChannelId must be the id/);
-      expect(() => channel()).toThrow(GateSetupError);
+      expect(() => adapter()).toThrow(GateSetupError);
     }
   );
 
   it("refuses a default context scope that is not one of the scopes", () => {
     expect(() =>
       createGate({
-        channel: inertChannel(),
+        adapter: inertAdapter(),
         options: {
           ...OPTIONS,
           defaultContextScope: "workspace" as GateOptions["defaultContextScope"]
@@ -128,7 +128,7 @@ describe("createGate", () => {
   it("refuses a retention that does not outlast an open prompt", () => {
     expect(() =>
       createGate({
-        channel: inertChannel(),
+        adapter: inertAdapter(),
         options: { ...OPTIONS, taskRetentionSeconds: OPTIONS.hitlTtlSeconds }
       })
     ).toThrow(/taskRetentionSeconds .* must exceed hitlTtlSeconds/);
@@ -136,9 +136,9 @@ describe("createGate", () => {
 });
 
 describe("before any install", () => {
-  it("channel() throws, naming where createGate belongs", () => {
-    expect(() => channel()).toThrow(GateSetupError);
-    expect(() => channel()).toThrow(/top level of the Worker's entry module/);
+  it("adapter() throws, naming where createGate belongs", () => {
+    expect(() => adapter()).toThrow(GateSetupError);
+    expect(() => adapter()).toThrow(/top level of the Worker's entry module/);
   });
 
   it("gateOptions() throws", () => {
@@ -146,7 +146,7 @@ describe("before any install", () => {
   });
 
   it("is where __resetGateForTests leaves a gate that was installed", () => {
-    createGate({ channel: inertChannel(), options: OPTIONS });
+    createGate({ adapter: inertAdapter(), options: OPTIONS });
     __resetGateForTests();
 
     expect(() => gateOptions()).toThrow(GateSetupError);

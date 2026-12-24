@@ -1,14 +1,14 @@
-import { channel, gateOptions } from "../worker/install.js";
+import { adapter, gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The deployment's key/value configuration store, in one scope because there is
- * one deployment: a Worker is bound to a single channel workspace for good. It
+ * one deployment: a Worker is bound to a single platform workspace for good. It
  * holds the public URL, the approved agent domains, and the admin agent's own
  * name and avatar.
  *
- * Core owns the generic keys. A channel package keeps its own keys (Slack's
+ * Core owns the generic keys. An adapter package keeps its own keys (Slack's
  * team anchor, `slack_team_id`) in the same table through {@link getConfig} /
  * {@link setConfig}, under names that do not collide with these.
  */
@@ -93,7 +93,7 @@ const OperatorConfigKeys = {
 export const SystemConfigKeys = {
   /**
    * The public origin (scheme + host) of this deployed worker. Recorded through
-   * {@link recordVerifiedOrigin} by the channel's ingress from the first
+   * {@link recordVerifiedOrigin} by the adapter's ingress from the first
    * request it has authenticated, once per isolate cold-start, so a Workflow
    * (which has no `Request` in scope) can read it for JWT signing. Updates
    * automatically when Cloudflare recycles isolates after a domain change.
@@ -155,7 +155,7 @@ async function setPublicUrl(url: string): Promise<void> {
 /**
  * Record the gate's public origin, as seen on an inbound request.
  *
- * Call only after the channel has authenticated that request (for Slack, its
+ * Call only after the adapter has authenticated that request (for Slack, its
  * signature): this value becomes the issuer of every token core mints and the
  * host of the JWKS agents fetch, so an unauthenticated caller reaching this
  * could poison the trust anchor. Refuses anything but a bare http(s) origin,
@@ -240,13 +240,13 @@ export async function getAdminDisplayName(): Promise<string | null> {
 
 /**
  * Set (upsert) the admin agent's display name. The **only** writer of this key:
- * it sanitizes the name through the installed channel's `sanitizeName`, so a
+ * it sanitizes the name through the installed adapter's `sanitizeName`, so a
  * stored name can never carry a channel-wide mention into a message. Writing the key through
  * the generic {@link setConfig} bypasses that and is not allowed.
  */
 export async function setAdminDisplayName(displayName: string): Promise<void> {
   return setConfig(
     OperatorConfigKeys.ADMIN_DISPLAY_NAME,
-    channel().sanitizeName(displayName)
+    adapter().sanitizeName(displayName)
   );
 }

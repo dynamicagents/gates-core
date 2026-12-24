@@ -1,17 +1,17 @@
 # @dynamicagents/gates-core
 
-The channel-agnostic core of a Dynamic Agents gate on Cloudflare Workers.
-It holds what every gate does whatever channel people talk in: agent auth, the
+The platform-agnostic core of a Dynamic Agents gate on Cloudflare Workers.
+It holds what every gate does whatever platform people talk on: agent auth, the
 A2A crossing, dispatch, push notifications, human-in-the-loop prompts and
-routing. A channel plugs in through one contract, `ChannelAdapter`.
+routing. An adapter plugs in through one contract, `GateAdapter`.
 
 ```text
-@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-channels (/slack)  ->  a deploying gate
+@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-adapters (/slack)  ->  a deploying gate
 ```
 
-Core calls the adapter and never imports a channel, so a channel package
+Core calls the adapter and never imports one, so an adapter package
 depends on this one and not the other way round. A change to the contract bumps
-`CHANNEL_CONTRACT_VERSION` and this package's minor; [`AGENTS.md`](AGENTS.md)
+`ADAPTER_CONTRACT_VERSION` and this package's minor; [`AGENTS.md`](AGENTS.md)
 has that rule and the invariants a change here must keep.
 
 ## Install
@@ -22,24 +22,24 @@ npm install @dynamicagents/gates-core
 
 ## Use
 
-A channel package defines its adapter:
+An adapter package defines its adapter:
 
 ```ts
-import { defineChannel } from "@dynamicagents/gates-core";
+import { defineAdapter } from "@dynamicagents/gates-core";
 
-export const myChannel = defineChannel({
-  name: "my-channel",
+export const myAdapter = defineAdapter({
+  name: "my-platform",
   contractVersion: 1
-  // ...every ChannelAdapter method
+  // ...every GateAdapter method
 });
 ```
 
-`contractVersion` is the channel contract the adapter is written against, as a
+`contractVersion` is the adapter contract the adapter is written against, as a
 literal. `createGate` refuses an adapter whose version differs from the
-installed core's. Left out, `defineChannel` fills it in from that same installed
-core, so the check could never fail for a channel published on its own. The
+installed core's. Left out, `defineAdapter` fills it in from that same installed
+core, so the check could never fail for an adapter published on its own. The
 contract and what each member must do are in
-[`src/contract/channel.ts`](src/contract/channel.ts).
+[`src/contract/adapter.ts`](src/contract/adapter.ts).
 
 The deploying gate installs it once, at the top level of its Worker entry
 module, so Workflow and Durable Object isolates that load the same module have
@@ -50,7 +50,7 @@ import { env } from "cloudflare:workers";
 import { createGate } from "@dynamicagents/gates-core/worker";
 
 const gate = createGate({
-  channel: myChannel,
+  adapter: myAdapter,
   options: {
     adminChannelId: env.ADMIN_CHANNEL_ID,
     hitlTtlSeconds: 7 * 24 * 60 * 60,
@@ -80,16 +80,16 @@ export default {
 ```
 
 `gate.handle` serves the public JWKS, the agents' push callback
-(`/a2a/notifications`) and the channel's built-in routes, and returns `null`
-for anything else, which is the channel's ingress to route. `gate.scheduled`
-runs the channel's own cron hook, then starts the Maintenance Workflow, which
+(`/a2a/notifications`) and the adapter's built-in routes, and returns `null`
+for anything else, which is the adapter's ingress to route. `gate.scheduled`
+runs the adapter's own cron hook, then starts the Maintenance Workflow, which
 the deployment binds as `MAINTENANCE_WORKFLOW` to class `MaintenanceWorkflow`.
 The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.ts)),
 and what the deployment decides is `GateOptions`
 ([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
 
 `adminChannelId` is the id of the channel whose members administer the gate, as
-the installed channel spells its ids. Create that channel before the first
+the platform spells its ids. Create that channel before the first
 deploy. Core never looks it up by name, so a rename does not move it and nothing
 at runtime can: changing it is a deploy. The example reads it from a variable of
 the Worker, so each environment can have its own:
@@ -111,10 +111,10 @@ one Durable Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY
 ```
 
 It creates and changes its own tables as it starts, and writes a row for each
-built-in agent the channel declares, so a gate has no database to create, no
+built-in agent the adapter declares, so a gate has no database to create, no
 schema to migrate and nothing to seed.
 
-`createGate` throws a `GateSetupError` for a channel built against another
+`createGate` throws a `GateSetupError` for an adapter built against another
 contract version (naming both), an invalid option, or a second install in one
 isolate.
 
@@ -122,8 +122,8 @@ isolate.
 
 | subpath           | what it is                                                                             |
 | ----------------- | -------------------------------------------------------------------------------------- |
-| `.`               | the channel contract: `defineChannel`, `ChannelAdapter`, the types                     |
-| `./worker`        | `createGate`, `GateRegistry`, `MaintenanceWorkflow`, `channel()` / `gateOptions()`     |
+| `.`               | the adapter contract: `defineAdapter`, `GateAdapter`, the types                        |
+| `./worker`        | `createGate`, `GateRegistry`, `MaintenanceWorkflow`, `adapter()` / `gateOptions()`     |
 | `./auth`          | the gate's tokens and public JWKS, and the push-callback check                         |
 | `./a2a`           | agent cards, endpoint and card verification, the A2A client, task views                |
 | `./dispatch`      | sending a turn to an agent, joining, answering, timing out and cancelling its task     |
@@ -134,13 +134,13 @@ isolate.
 | `./testing`       | spec isolation only, see [Testing](#testing)                                           |
 
 `recordVerifiedOrigin` pins the gate's public origin, the issuer of every token
-core mints; call it only from a request the channel has already authenticated.
+core mints; call it only from a request the adapter has already authenticated.
 
-Core keeps the name of each channel, which only the channel package can list: it
+Core keeps the name of each channel, which only the adapter package can list: it
 passes them to `saveChannelNames`, usually from its `scheduled` hook. A channel
 with no name saved is shown to agents by its id.
 
-A channel that keeps tables of its own keeps them in a Durable Object of its own,
+An adapter that keeps tables of its own keeps them in a Durable Object of its own,
 and `applySteps` is how that object creates and changes them: an ordered list of
 steps, each run once per object. `GateRegistry` uses it for core's.
 
@@ -151,14 +151,14 @@ subpath imports it.
 
 | export                                  | for                                                                              |
 | --------------------------------------- | -------------------------------------------------------------------------------- |
-| `testChannel`, `installTestChannel`     | an in-memory `ChannelAdapter` that records every call, optionally with built-ins |
+| `testAdapter`, `installTestAdapter`     | an in-memory `GateAdapter` that records every call, optionally with built-ins    |
 | `TEST_GATE_OPTIONS`                     | a valid `GateOptions` for specs                                                  |
 | `useStorageReset`                       | wiping every Durable Object, the registry among them, before each case of a file |
 | `registrySql`                           | one SQL statement on the registry's tables, for what no exported function does   |
 | `clearJwksCache`, `__resetGateForTests` | module state a spec file's cases would otherwise share                           |
 
-The registry declares the installed channel's built-ins as it starts, so a case
-that needs them installs its channel before its first read or write.
+The registry declares the installed adapter's built-ins as it starts, so a case
+that needs them installs its adapter before its first read or write.
 
 ## Working on this package
 

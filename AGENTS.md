@@ -1,8 +1,8 @@
 # AGENTS.md: working in `@dynamicagents/gates-core`
 
-The channel-agnostic core of a Dynamic Agents gate. It is consumed by
-`@dynamicagents/gates-channels`, whose subpaths are channels, and deployed by
-`slack-gate` (Looping AI's gate), which installs a channel and hosts the built-in agents.
+The platform-agnostic core of a Dynamic Agents gate. It is consumed by
+`@dynamicagents/gates-adapters`, whose subpaths are adapters, and deployed by
+`slack-gate` (Looping AI's gate), which installs an adapter and hosts the built-in agents.
 [`README.md`](README.md) covers what the package is, how a gate is installed and
 what each subpath holds. This file holds the rules for changing it.
 
@@ -17,37 +17,45 @@ repository may never be shown it, because each repository is its own root.
 
 ---
 
-## The channel contract
+## The adapter contract
 
-**Core never imports a channel.** It reaches one only through `ChannelAdapter`
-([`src/contract/channel.ts`](src/contract/channel.ts)), which the deploying
+Three words, one meaning each, in code and in prose:
+
+- A **channel** is a place people post, known by its id: `channelId`, the admin
+  channel.
+- An **adapter** is the code that connects a gate to one messaging platform. A
+  gate runs exactly one, as an agent runs exactly one harness.
+- The **platform** is Slack or Teams itself: a user id is the platform's.
+
+**Core never imports an adapter.** It reaches one only through `GateAdapter`
+([`src/contract/adapter.ts`](src/contract/adapter.ts)), which the deploying
 gate installs with `createGate`. The interface lives here because core is
 the caller, the same way `AgentPlugin` lives in `@dynamicagents/agents-core`. The
 `no-restricted-imports` rule in [`eslint.config.js`](eslint.config.js) holds the
 boundary: no Slack SDK, no `slackify-markdown`, no `@dynamicagents/agents-core` and no
-`@dynamicagents/gates-channels`. A channel type reaching core would make every
-later channel carry that channel's shape, and the agent runtime here would tie
+`@dynamicagents/gates-adapters`. A platform's type reaching core would make
+every later adapter carry that platform's shape, and the agent runtime here would tie
 the gate to the agent side's release train.
 
-**A change to `ChannelAdapter` bumps `CHANNEL_CONTRACT_VERSION` and the minor.**
-That covers the interface and every type it names (`ChannelBuiltins`,
+**A change to `GateAdapter` bumps `ADAPTER_CONTRACT_VERSION` and the minor.**
+That covers the interface and every type it names (`AdapterBuiltins`,
 `AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs).
 
-- `createGate` asserts the version, so a channel built against another contract
+- `createGate` asserts the version, so an adapter built against another contract
   fails at startup with a sentence naming both, instead of a missing method at
   the first message.
-- On 0.x a minor is a hard break. gates-channels declares this package as a peer
+- On 0.x a minor is a hard break. gates-adapters declares this package as a peer
   inside one minor, so nobody picks up a new contract by accident: someone has
   to widen the range and notice why.
-- gates-channels writes the version it targets as a literal, in the adapter and
+- gates-adapters writes the version it targets as a literal, in the adapter and
   in its own spec, so a bump here fails there, and at startup in a gate that
-  pairs the two, until the channel is updated.
+  pairs the two, until the adapter is updated.
 
-**The contract is tested without a real channel.** `testChannel` from
+**The contract is tested without a real adapter.** `testAdapter` from
 `./testing` is an in-memory adapter, and
 [`src/contract/conformance.spec.ts`](src/contract/conformance.spec.ts) drives dispatch, push,
 delivery, the human-in-the-loop round trip, timeout, cancel and the built-in
-paths through it. If a case there needs a channel's own type, the contract is
+paths through it. If a case there needs a platform's own type, the contract is
 wrong.
 
 ---
@@ -56,7 +64,7 @@ wrong.
 
 ### Trust anchors stay in core
 
-The adapter answers questions about its channel. It never decides who may do
+The adapter answers questions about its platform. It never decides who may do
 what, so each of these stays here even where the adapter supplies an input:
 
 - **The channel is the permission.** A gate controls channels, not people:
@@ -78,20 +86,20 @@ what, so each of these stays here even where the adapter supplies an input:
   adapter would return.
 - **`isBuiltin` before any built-in identity.** Dispatch
   ([`src/dispatch/dispatch.ts`](src/dispatch/dispatch.ts)) decides a row is a
-  built-in from its `kind` alone, before it consults `channel().builtins`. A
+  built-in from its `kind` alone, before it consults `adapter().builtins`. A
   remote row whose tenant names a built-in therefore goes over the network as a
   remote agent and never reaches the built-in's tools. The conformance spec has
   the case.
 - **The verified-origin write of `public_url`.** The gate's public origin
   is the issuer of every token core mints, and the only writer is
-  `recordVerifiedOrigin` (`src/storage/configs.ts`). A channel calls it only
+  `recordVerifiedOrigin` (`src/storage/configs.ts`). An adapter calls it only
   from a request it has already authenticated, and it refuses anything but a
   bare http(s) origin.
 - **Sanitising before storage.** Every string an agent wrote passes through
   `sanitizeAgentReply` ([`src/a2a/client.ts`](src/a2a/client.ts)), the
-  channel's `sanitize` followed by core's length cap, before any emptiness
+  adapter's `sanitize` followed by core's length cap, before any emptiness
   check and before it is stored, so what is stored is what is shown. Display
-  names pass through the channel's `sanitizeName` on every write. A channel's
+  names pass through the adapter's `sanitizeName` on every write. An adapter's
   `sanitize` must not cap length itself, or the cap applies twice.
 
 ### Workflow step names and shapes are frozen
@@ -102,7 +110,7 @@ return shape and the Workflow's params do not change: renaming a step or
 reshaping its output breaks every instance in flight at that deploy.
 
 That reaches past core's own `MaintenanceWorkflow`
-([`src/worker/maintenance.ts`](src/worker/maintenance.ts)). A channel's
+([`src/worker/maintenance.ts`](src/worker/maintenance.ts)). An adapter's
 Workflows cache values core returns as step outputs, such as routing's
 `ResolvedTarget` and the task rows storage reads, so those shapes are frozen
 too. slack-gate's `test/workflow-replay.spec.ts` feeds old-shape cached
@@ -143,10 +151,10 @@ migration a deployment runs.
   one to make the write, and a retry of one that had committed answers no.
   [`src/storage/stub.ts`](src/storage/stub.ts) has the rest.
 - **Core keeps what every channel has: an id and, for most, a name.** The names are
-  [`src/storage/channels.ts`](src/storage/channels.ts), saved by the channel
+  [`src/storage/channels.ts`](src/storage/channels.ts), saved by the adapter
   package, which is the one that can list them. A name is a label, so nothing is
   found by one, and a channel without one is shown by its id.
-- **Any other table a channel needs is the channel's**, in a Durable Object of its
+- **Any other table an adapter needs is the adapter's**, in a Durable Object of its
   own that uses the same `applySteps`. Core never learns it.
 
 One object is one thread. That is enough because a gate serves one workspace and
@@ -164,7 +172,7 @@ generated empty (`wrangler types --include-env=false`), and
 [`src/worker/env.ts`](src/worker/env.ts) is the one place the isolate's `env`
 is narrowed. Specs read bindings through `test/helpers/env.ts` rather than
 widening the ambient type, which would let a stray `env.GATE_REGISTRY` in `src/`
-typecheck. A channel's credentials and the built-ins' signing key are the
+typecheck. A platform's credentials and the built-ins' signing key are the
 adapter's to read from the `env` core passes it, so `GateEnv` never grows them.
 
 ---
@@ -224,8 +232,8 @@ checkable from this checkout, so name that module in prose instead.
 Each is a design of its own, recorded so it is not rediscovered:
 
 - **Task deadlines into core.** Each agent's processing deadline is enforced
-  today by the Slack channel's `ReactionWorkflow`, so a second channel would
-  have to rebuild it. A core-owned deadline would leave the channel only the
+  today by the Slack adapter's `ReactionWorkflow`, so a second adapter would
+  have to rebuild it. A core-owned deadline would leave the adapter only the
   reaction it shows.
 - **Human-in-the-loop forms scoped by `(token, requestId)`.** A form is keyed by
   the agent-chosen `requestId` alone, and an answer is not checked against the

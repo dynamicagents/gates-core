@@ -1,5 +1,5 @@
 import type { ConversationRef } from "../contract/conversation.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 
 /**
  * The `<turn>` wrapper: who / where / when, inlined by the gate into the
@@ -13,7 +13,7 @@ import { channel } from "../worker/install.js";
  */
 
 /**
- * The person who wrote a turn, as the channel identifies them. Used to say "who
+ * The person who wrote a turn, as the platform identifies them. Used to say "who
  * said what" in a channel where several people talk (the admin channel, say)
  * and a flat `role: "user"` is ambiguous.
  *
@@ -22,10 +22,10 @@ import { channel } from "../worker/install.js";
  * it.
  */
 export interface TurnAuthor {
-  /** The channel's user id: stable, and what the wrapper's `id` carries. */
+  /** The platform's user id: stable, and what the wrapper's `id` carries. */
   id: string;
   /**
-   * Their display name, or `null` when the channel has none for them. The
+   * Their display name, or `null` when the adapter has none for them. The
    * wrapper then names them by their id.
    */
   displayName: string | null;
@@ -41,7 +41,7 @@ export interface TurnContext {
   author: TurnAuthor;
   /** WHERE: resolved channel name (e.g. `general`), or the channel id as a fallback. Never null. */
   channel: string;
-  /** WHEN: the turn instant as ISO-8601, from the channel's `turnInstant`. */
+  /** WHEN: the turn instant as ISO-8601, from the adapter's `turnInstant`. */
   at: string;
 }
 
@@ -141,6 +141,6 @@ export function turnContextFromPayload(p: {
   return {
     author: p.author,
     channel: p.channelName ?? p.ref.channelId,
-    at: channel().turnInstant({ messageId: p.ref.messageId })
+    at: adapter().turnInstant({ messageId: p.ref.messageId })
   };
 }

@@ -2,10 +2,10 @@ import { abortAllDurableObjects } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { choiceForm } from "../../test/helpers/hitl.js";
-import type { BuiltinAgent } from "../contract/channel.js";
+import type { BuiltinAgent } from "../contract/adapter.js";
 import {
   __resetGateForTests,
-  installTestChannel,
+  installTestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
@@ -27,11 +27,11 @@ import { createHitlForm, getHitlForm, saveHitlDraft } from "./hitl-forms.js";
 
 useStorageReset();
 
-/** Deploy a gate whose channel declares `agents`: a deploy restarts the object. */
+/** Deploy a gate whose adapter declares `agents`: a deploy restarts the object. */
 async function deploy(agents?: readonly BuiltinAgent[]): Promise<void> {
   await abortAllDurableObjects();
   __resetGateForTests();
-  installTestChannel(agents ? { builtins: { agents } } : {});
+  installTestAdapter(agents ? { builtins: { agents } } : {});
 }
 
 const [ADMIN, ONBOARDING] = BUILTIN_AGENTS;
@@ -44,7 +44,7 @@ const REMOTE = {
   notifyOn: "mention"
 } as const;
 
-describe("the built-ins a channel declares", () => {
+describe("the built-ins an adapter declares", () => {
   it("get their rows as the registry starts, and no second one later", async () => {
     await deploy([ADMIN]);
     expect((await listAgents()).map(({ name }) => name)).toEqual(["admin"]);
@@ -163,7 +163,7 @@ function form(agentName: string, requestId: string) {
 }
 
 /**
- * A channel reads these rows, and its Workflows cache agents and tasks as step
+ * An adapter reads these rows, and its Workflows cache agents and tasks as step
  * outputs, which a deploy replays under the new code: a renamed, missing or
  * retyped property breaks an instance in flight. Written out as literals, so a
  * change here is deliberate.

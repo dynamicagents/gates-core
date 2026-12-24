@@ -139,7 +139,7 @@ describe("the protocol package", () => {
   it("shares only a package that installs nothing", () => {
     // Sharing the contract is acceptable *because* what is shared costs
     // nothing. If the protocol package ever grows a dependency it stops being a
-    // leaf and becomes a channel the runtime could arrive through.
+    // leaf and becomes a path the runtime could arrive through.
     //
     // Note this passes at the type level too: `protocolPkg` is imported as
     // JSON, so TypeScript infers the manifest's exact shape, and it has no

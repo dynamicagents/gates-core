@@ -2,7 +2,7 @@
  * `@dynamicagents/gates-core/notifications`: the push callback every agent
  * reports its task through, and the delivery of what it reports to the
  * channel. A deployment mounts the callback through the gate's `handle`; the
- * route is exported for a channel that builds its own.
+ * route is exported for an adapter that builds its own.
  */
 
 export {

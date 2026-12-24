@@ -1,5 +1,5 @@
 /**
- * Where a turn happened, in the channel's own coordinates, and the slices of it
+ * Where a turn happened, in the platform's own coordinates, and the slices of it
  * each adapter method actually needs.
  *
  * Core stores these values and hands them back; it never parses them. Every

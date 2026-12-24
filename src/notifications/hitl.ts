@@ -17,10 +17,10 @@ import {
   releaseHitlPromptDelivery,
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
-import { channel, gateOptions } from "../worker/install.js";
+import { adapter, gateOptions } from "../worker/install.js";
 
 /**
- * How long a delivery's claim on asking the channel holds before another may
+ * How long a delivery's claim on asking the adapter holds before another may
  * take it over. Longer than asking takes, and short enough that an agent still
  * retrying its push finds a dead delivery's claim lapsed.
  */
@@ -72,7 +72,7 @@ function sanitizeQuestion(question: HitlQuestion): HitlQuestion {
  * update's state. A task may have any number open, each its own form, answered
  * on its own. Sanitizes the agent's prompt and options before they are stored
  * or shown, persists the request keyed by `requestId` (idempotent: a
- * redelivered push does not double-post), then asks the channel to show it and
+ * redelivered push does not double-post), then asks the adapter to show it and
  * records the id it returns for later updates.
  */
 export async function deliverHitlRequest(
@@ -114,7 +114,7 @@ export async function deliverHitlRequest(
       return;
     }
     // Nothing recorded has two causes: the delivery that created the form is
-    // asking the channel right now, or it died before it recorded the answer.
+    // asking the adapter right now, or it died before it recorded the answer.
     // Only the second may be taken over, and the claim tells them apart by its
     // age. A delivery that finds the claim held fails, so its sender tries
     // again: by then the prompt is recorded, or the claim has lapsed.
@@ -145,28 +145,28 @@ export async function deliverHitlRequest(
   let promptId: string | null;
   try {
     const author = await agentRenderIdentity(agent);
-    ({ promptId } = await channel().askHuman(
+    ({ promptId } = await adapter().askHuman(
       { channelId: row.channelId, replyThreadId: row.replyThreadId },
       {
         requestId: req.requestId,
         request,
         author,
-        // Whoever sent the message that woke the agent, so a channel can
+        // Whoever sent the message that woke the agent, so an adapter can
         // address the question to the person who started the task. A task no
         // person started carries a sentinel instead (a feed turn, or a row
-        // written before the column existed), which the channel addresses to
+        // written before the column existed), which the adapter addresses to
         // no one.
         startedBy: row.startedBy
       }
     ));
   } catch (err) {
-    // The channel was not asked, and this delivery knows it: the claim is
+    // The adapter was not asked, and this delivery knows it: the claim is
     // given up now, so the retry does not wait for it to lapse.
     await releaseHitlPromptDelivery(req.requestId);
     throw err;
   }
-  // Recorded even when the channel posted nothing to change: the empty id is
-  // what tells a redelivery the channel was already asked.
+  // Recorded even when the adapter posted nothing to change: the empty id is
+  // what tells a redelivery the adapter was already asked.
   await setHitlFormPromptMessageId(req.requestId, promptId ?? "");
   // A task that ended while this posted closed its prompts before this one had
   // a message to update, so it is closed here instead, controls and all (a

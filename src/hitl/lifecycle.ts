@@ -1,4 +1,4 @@
-import type { HitlPromptState, PostedHitlForm } from "../contract/channel.js";
+import type { HitlPromptState, PostedHitlForm } from "../contract/adapter.js";
 import {
   resumeAgentTask,
   timeoutAgentTask,
@@ -14,20 +14,20 @@ import {
   sweepStaleHitlForms,
   type HitlFormRow
 } from "../storage/hitl-forms.js";
-import { channel } from "../worker/install.js";
+import { adapter } from "../worker/install.js";
 
 /**
  * A human-in-the-loop prompt after it was shown: answered (first answer wins),
  * re-opened when the answer never reached the agent, closed when its task
  * ends, expired when nobody answers. Storage decides each transition; the
- * channel is told afterwards, through `updateHumanPrompt`, what the prompt
+ * adapter is told afterwards, through `updateHumanPrompt`, what the prompt
  * should now say.
  *
  * Showing a prompt is the delivery's, in `notifications/hitl.ts`, since it is
  * driven by the agent's push.
  */
 
-/** The prompt as the channel posted it, or `null` if it never posted one. */
+/** The prompt as the adapter posted it, or `null` if it never posted one. */
 function postedForm(row: HitlFormRow): PostedHitlForm | null {
   if (!row.promptMessageId) return null;
   return {
@@ -53,7 +53,7 @@ export async function markHitlPromptResolved(
   const form = postedForm(row);
   if (!form) return;
   try {
-    await channel().updateHumanPrompt(form, state);
+    await adapter().updateHumanPrompt(form, state);
   } catch (err) {
     console.error("[hitl] failed to update resolved prompt", {
       requestId: row.requestId,
@@ -91,7 +91,7 @@ export async function closeOpenHitlPrompts(
 /**
  * Undo a restore that lost a race with the task ending.
  *
- * Between re-opening a prompt and the channel showing it open again, a final
+ * Between re-opening a prompt and the adapter showing it open again, a final
  * status or a stop can close the task's open prompts, this one included, and
  * write the closed state first, which the restore would then paint over with
  * live controls. Call after the restore: read after writing, so whichever order
@@ -111,7 +111,7 @@ export async function closeIfEnded(requestId: string): Promise<void> {
  *   first (`form` says which), or no such prompt exists. Nothing was sent.
  * - `reopened`: every attempt to hand the answer over failed without a
  *   verdict, so the claim was undone and the prompt is open again. The
- *   channel should ask again, and then call {@link closeIfEnded}.
+ *   adapter should ask again, and then call {@link closeIfEnded}.
  * - `answered`: the answer stands. The agent took it, or refused it (the
  *   thread has been told), or it never arrived at a task that has since
  *   ended. The prompt has been updated to `answered`.
@@ -124,15 +124,15 @@ export type HumanAnswerOutcome =
 /**
  * Record a person's answer to a prompt and hand it to the task. First answer
  * wins through an atomic claim, so two people racing on one prompt, or a
- * channel redelivering one click, send exactly one answer.
+ * platform redelivering one click, send exactly one answer.
  *
  * `sending`, when given, runs once the claim is won, beside the send rather
- * than before it: a channel that shows the answer on its way does so without
+ * than before it: an adapter that shows the answer on its way does so without
  * spending the time the send has. It is awaited before the prompt's final
  * update, so it can never land on top of it, and its failure is logged and
  * ignored, since it is cosmetic.
  *
- * The channel resolves the answer's `<turn>`, but who it names is core's to
+ * The adapter resolves the answer's `<turn>`, but who it names is core's to
  * hold: a built-in reads the speaker off that wrapper, so a turn naming anyone
  * but `answeredBy` is refused before the form is claimed.
  */
@@ -186,17 +186,17 @@ export async function answerHumanPrompt(
  * happened, so a retry would skip the rest). Old resolved rows are then swept
  * to bound the table.
  *
- * Nothing is flipped while no channel is installed: an expired row is never
+ * Nothing is flipped while no adapter is installed: an expired row is never
  * expired again, so a sweep that could neither update its prompt nor reach
  * its agent would lose the timeout for good. The rows are left for the next
  * run instead, and the failure is logged at error level.
  */
 export async function expireHitlRequests(): Promise<void> {
   try {
-    channel();
+    adapter();
   } catch (err) {
     console.error(
-      "[maintenance] no channel installed; open prompts are left for the next run",
+      "[maintenance] no adapter installed; open prompts are left for the next run",
       { err: err instanceof Error ? err.message : String(err) }
     );
     return;

@@ -3,14 +3,14 @@ import tseslint from "typescript-eslint";
 const LINTED_FILES = ["src/**/*.ts", "test/**/*.ts"];
 
 /**
- * The boundary. Core calls the channel adapter; it never imports a channel, the
- * agent runtime, or a channel package. A channel type reaching core would make
- * every future channel carry Slack's shape, and `@dynamicagents/agents-core` here would
+ * The boundary. Core calls the installed adapter; it never imports one, the agent
+ * runtime, or an adapter package. A platform's type reaching core would make every
+ * future adapter carry Slack's shape, and `@dynamicagents/agents-core` here would
  * tie the gate to the agent runtime's release train.
  */
 const BOUNDARY_MESSAGE =
-  "gates-core is channel-agnostic: reach a channel through the ChannelAdapter " +
-  "contract (src/contract/channel.ts), never by importing it.";
+  "gates-core is platform-agnostic: reach a platform through the GateAdapter " +
+  "contract (src/contract/adapter.ts), never by importing it.";
 
 export default tseslint.config(
   {
@@ -41,7 +41,7 @@ export default tseslint.config(
             { name: "slackify-markdown", message: BOUNDARY_MESSAGE },
             { name: "@dynamicagents/agents-core", message: BOUNDARY_MESSAGE },
             { name: "@dynamicagents/core", message: BOUNDARY_MESSAGE },
-            { name: "@dynamicagents/gates-channels", message: BOUNDARY_MESSAGE }
+            { name: "@dynamicagents/gates-adapters", message: BOUNDARY_MESSAGE }
           ],
           patterns: [
             {
@@ -51,7 +51,7 @@ export default tseslint.config(
                 "slackify-markdown/*",
                 "@dynamicagents/agents-core/*",
                 "@dynamicagents/core/*",
-                "@dynamicagents/gates-channels/*"
+                "@dynamicagents/gates-adapters/*"
               ],
               message: BOUNDARY_MESSAGE
             }

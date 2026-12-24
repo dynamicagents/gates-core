@@ -6,7 +6,7 @@ import {
 import type { TurnContext } from "../../src/dispatch/turn.js";
 
 /**
- * The `<turn>` an answer by `id` is sent in, as the channel resolves it when it
+ * The `<turn>` an answer by `id` is sent in, as the adapter resolves it when it
  * takes the answers.
  */
 export function answerTurn(id: string): TurnContext {
