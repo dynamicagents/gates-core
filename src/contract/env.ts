@@ -24,9 +24,10 @@ export interface GateEnv {
    */
   GATE_JWT_PRIVATE_KEY: string;
   /**
-   * Core's nightly sweep: expires human-in-the-loop prompts past their TTL and
-   * drops old task rows. Bound to the `MaintenanceWorkflow` the gate returns,
-   * which the entry module re-exports under that class name.
+   * One instance per message and per stop. Bound to the `MessageWorkflow` and
+   * `CancelWorkflow` that `./worker` exports, which the entry module re-exports
+   * under those class names.
    */
-  MAINTENANCE_WORKFLOW: Workflow;
+  MESSAGE_WORKFLOW: Workflow;
+  CANCEL_WORKFLOW: Workflow;
 }

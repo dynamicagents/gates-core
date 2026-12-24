@@ -11,7 +11,7 @@ import { installGate } from "../worker/install.js";
  * An in-memory adapter: what a spec installs so core runs end to end without a
  * real one. It answers the questions core asks from its options, and records
  * every call core makes into it, in order, so a spec asserts on what core
- * delivered, asked or nudged rather than on a platform's wire format.
+ * delivered, asked or showed rather than on a platform's wire format.
  *
  * Its conventions are its own and deliberately plain: a channel id starting
  * with `D` is direct, and text is defanged of broadcast mentions the way a
@@ -40,7 +40,12 @@ export interface TestAdapterOptions {
 /** The calls a spec can make fail, the way a platform outage would. */
 export type TestAdapterFallible = Extract<
   TestAdapterCall["method"],
-  "deliver" | "askHuman" | "updateHumanPrompt" | "notify" | "taskLedgerChanged"
+  | "deliver"
+  | "askHuman"
+  | "updateHumanPrompt"
+  | "notify"
+  | "workStarted"
+  | "workEnded"
 >;
 
 export interface TestAdapter extends GateAdapter {
@@ -128,8 +133,11 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
     async notify(ref, text) {
       record("notify", [ref, text]);
     },
-    async taskLedgerChanged(eventId, change) {
-      record("taskLedgerChanged", [eventId, change]);
+    async workStarted(message) {
+      record("workStarted", [message]);
+    },
+    async workEnded(message) {
+      record("workEnded", [message]);
     },
     ...(options.scheduled
       ? {

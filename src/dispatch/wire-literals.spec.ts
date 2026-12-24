@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { env } from "../../test/helpers/legacy-gate.js";
 import {
   AgentCard,
   Message,
@@ -111,11 +110,6 @@ function stubRemote(sent: Sent[]): void {
 beforeEach(async () => {
   await setPublicUrl(ORIGIN);
   await setAllowedRemoteAgentDomains(["example.com"]);
-  // Resume and timeout wake the parked row through the event's
-  // ReactionWorkflow; the signal itself is not part of the wire.
-  vi.spyOn(env.REACTION_WORKFLOW, "get").mockResolvedValue({
-    sendEvent: async () => {}
-  } as unknown as WorkflowInstance);
 });
 
 describe("wire literals", () => {
@@ -155,8 +149,7 @@ describe("wire literals", () => {
       user: {
         slackUserId: "U0FIXED",
         displayName: null
-      },
-      metadata: { agentKind: "remote", tenant: "main" }
+      }
     });
 
     expect(sent).toHaveLength(1);

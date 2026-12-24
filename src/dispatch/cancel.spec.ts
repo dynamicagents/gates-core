@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Task, TaskState } from "@a2a-js/sdk";
-import { cancelAndReconcile, cancelTaskRow } from "./cancel.js";
+import { cancelTaskRow } from "./cancel.js";
 import {
+  completeAgentTask,
   createAgentTask,
   getAgentTaskByToken,
   suspendForInput,
-  updateAgentTaskTaskId,
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
@@ -131,7 +131,7 @@ describe("cancelTaskRow", () => {
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
 
-    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect(res).toEqual({ agentName: "alpha", honored: true });
     expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
   });
 
@@ -148,47 +148,25 @@ describe("cancelTaskRow", () => {
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
 
-    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect(res).toEqual({ agentName: "alpha", honored: true });
     expect(statusWhenAsked).toBe("canceled");
   });
 
-  it("records intent, asking the agent nothing, while the taskId isn't known", async () => {
+  it("ends a task its agent has yet to accept, asking the agent nothing", async () => {
     const fetchSpy = vi.fn(async () => new Response("nope", { status: 500 }));
     vi.stubGlobal("fetch", fetchSpy);
     const row = await seedTask("tok-1", null);
+    // It can still have asked a question by then.
+    await seedPrompt("tok-1", "req-1");
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
 
-    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
-    // The row stays pending, flagged for the dispatch's accept path to honor.
-    const after = await getAgentTaskByToken("tok-1");
-    expect(after?.status).toBe("pending");
-    expect(after?.cancelRequested).toBe(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it("stops a task that asked a question before its taskId was known", async () => {
-    let asked = 0;
-    stubAgent(() => {
-      asked += 1;
-      return CANCELED;
-    });
-    const row = await seedTask("tok-1", null);
-    await seedPrompt("tok-1", "req-1");
-
-    await cancelTaskRow(row, USER_ORIGIN);
-    // The accept returns now, and the dispatch is told to carry the stop out.
-    expect(await updateAgentTaskTaskId("tok-1", "task-9")).toBe(true);
-    await cancelAndReconcile(AGENT, "task-9", "tok-1", "C1");
-
-    expect(asked).toBe(1);
-    expect(await getAgentTaskByToken("tok-1")).toMatchObject({
-      status: "canceled",
-      taskId: "task-9"
-    });
-    // Its question goes with it, buttons and all.
+    // Nothing to ask with: the dispatch asks, once its accept names the task.
+    expect(res).toEqual({ agentName: "alpha", honored: true });
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
     expect((await getHitlForm("req-1"))?.status).toBe("canceled");
     expect(promptStates()).toEqual(["canceled"]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("asks the agent to stop even when its prompts could not be closed", async () => {
@@ -214,13 +192,40 @@ describe("cancelTaskRow", () => {
     expect(promptStates()).toEqual(["canceled"]);
   });
 
+  it("carries on with a task it has ended, when it is called again", async () => {
+    // What a retried step does, the first attempt having failed past the write.
+    let asked = 0;
+    stubAgent(() => {
+      asked += 1;
+      return CANCELED;
+    });
+    const row = await seedTask("tok-1", "task-9");
+
+    await cancelTaskRow(row, USER_ORIGIN);
+    const again = await cancelTaskRow(row, USER_ORIGIN);
+
+    expect(again).toEqual({ agentName: "alpha", honored: true });
+    expect(asked).toBe(2);
+  });
+
+  it("leaves a task that finished first as it is", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const row = await seedTask("tok-1", "task-9");
+    await completeAgentTask("tok-1");
+
+    expect(await cancelTaskRow(row, USER_ORIGIN)).toBeNull();
+    expect((await getAgentTaskByToken("tok-1"))?.status).toBe("completed");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("terminalizes even when the agent refuses to cancel (unsupported)", async () => {
     stubAgent(() => ({ error: { code: -32004, message: "unsupported" } }));
     const row = await seedTask("tok-1", "task-9");
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
 
-    expect(res).toEqual({ agentName: "alpha", kind: "unsupported" });
+    expect(res).toEqual({ agentName: "alpha", honored: false });
     // The agent may run on, but the stop stands: the row is terminal and the
     // reply it still produces is dropped at the notification boundary.
     expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
@@ -232,7 +237,7 @@ describe("cancelTaskRow", () => {
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
 
-    expect(res).toEqual({ agentName: "alpha", kind: "error" });
+    expect(res).toEqual({ agentName: "alpha", honored: false });
     // A failed attempt doesn't reprieve the task: the user asked for it to stop,
     // so the row goes terminal and any late callback is dropped.
     expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
@@ -244,7 +249,7 @@ describe("cancelTaskRow", () => {
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
 
-    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect(res).toEqual({ agentName: "alpha", honored: true });
     expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
   });
 
@@ -259,7 +264,7 @@ describe("cancelTaskRow", () => {
 
     // One terminal state for both triggers: which one fired lives in the log
     // line, since the actor is not a column.
-    expect(res).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect(res).toEqual({ agentName: "alpha", honored: true });
     expect((await getAgentTaskByToken("tok-1"))?.status).toBe("canceled");
   });
 });

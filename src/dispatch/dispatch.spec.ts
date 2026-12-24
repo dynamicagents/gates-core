@@ -43,6 +43,7 @@ import {
 } from "../storage/configs.js";
 import {
   installTestAdapter,
+  registrySql,
   type TestAdapter,
   useStorageReset
 } from "../testing/index.js";
@@ -62,7 +63,7 @@ const author = (id: string): TurnAuthor => ({ id, displayName: null });
 
 /**
  * The `contextId` a spec hands `dispatchToAgent`, where which one it is does
- * not matter: the adapter decides it before the dispatch (`contextIdFor`), and
+ * not matter: it is decided before the dispatch (`contextIdFor`), and
  * the dispatch sends what it is given.
  */
 const SENT_CONTEXT = "agent=test&channel=C1";
@@ -234,13 +235,6 @@ function notices(): unknown[] {
     .map((c) => c.args[1]);
 }
 
-/** The ledger nudges core sent the adapter, oldest first. */
-function ledgerSignals(): unknown[][] {
-  return adapter.calls
-    .filter((c) => c.method === "taskLedgerChanged")
-    .map((c) => c.args);
-}
-
 // A built-in is a core tenant on this Worker, called the way a remote agent is
 // — signed token, accept-first `SendMessage` — but handed to the mounted A2A
 // endpoint in-process. Core's edge still fetches the gate's JWKS to verify
@@ -315,8 +309,7 @@ describe("dispatchToAgent (remote)", () => {
         messageId: "171813.100"
       },
       channelName: "general",
-      author: author("U1"),
-      metadata: { agentKind: "remote", tenant: "main" }
+      author: author("U1")
     };
     const betaPayload: DispatchPayload = {
       eventId: "Ev-beta",
@@ -327,8 +320,7 @@ describe("dispatchToAgent (remote)", () => {
         messageId: "171813.200"
       },
       channelName: null,
-      author: { ...author("U2"), displayName: "Grace" },
-      metadata: { agentKind: "remote", tenant: "main" }
+      author: { ...author("U2"), displayName: "Grace" }
     };
     // Decided before the dispatch, as the adapter's workflow does.
     const alphaContext = await contextIdFor(alpha, "channel", alphaPayload.ref);
@@ -428,11 +420,7 @@ describe("dispatchToAgent (remote)", () => {
           messageId: "171813.100"
         },
         channelName: "general",
-        author: author("U1"),
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
+        author: author("U1")
       },
       SENT_CONTEXT
     );
@@ -461,11 +449,7 @@ describe("dispatchToAgent (remote)", () => {
           messageId: "171813.100"
         },
         channelName: "general",
-        author: author("U1"),
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
+        author: author("U1")
       },
       SENT_CONTEXT
     );
@@ -557,11 +541,7 @@ describe("dispatchToAgent (tenant)", () => {
         text: "hello",
         ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
         channelName: "general",
-        author: author("U1"),
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
+        author: author("U1")
       },
       SENT_CONTEXT
     );
@@ -631,11 +611,7 @@ describe("dispatchToAgent (tenant)", () => {
         text: "hello",
         ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
         channelName: "general",
-        author: author("U1"),
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
+        author: author("U1")
       },
       SENT_CONTEXT
     );
@@ -671,11 +647,7 @@ describe("dispatchToAgent (tenant)", () => {
         text: "hello",
         ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
         channelName: "general",
-        author: author("U1"),
-        metadata: {
-          agentKind: "remote",
-          tenant: "main"
-        }
+        author: author("U1")
       },
       SENT_CONTEXT
     );
@@ -718,7 +690,7 @@ describe("cancelAgentTask", () => {
       "task-9",
       "C1"
     );
-    expect(out.kind).toBe("canceled");
+    expect(out).toBe(true);
     expect(posts.at(-1)?.authorization).toMatch(/^Bearer /);
   });
 });
@@ -767,7 +739,8 @@ describe("timeoutAgentTask (remote continuation)", () => {
       channelId: "C1",
       replyThreadId: "1700.1",
       request: choiceForm(REQUEST_ID),
-      deadlineAt: Math.floor(Date.now() / 1000) - 1
+      // Not past: the registry's own alarm would time it out beside the case.
+      deadlineAt: Math.floor(Date.now() / 1000) + 3600
     });
     const row = await getHitlForm(REQUEST_ID);
     if (!row) throw new Error("failed to seed HITL request row");
@@ -856,8 +829,8 @@ describe("timeoutAgentTask (remote continuation)", () => {
     await timeoutAgentTask(row);
 
     expect(posts).toHaveLength(1);
-    // No Task ack → resumeFromInput is skipped, so the row stays suspended and a
-    // later sweep can retry rather than stranding it as un-parked-but-unresumed.
+    // No Task ack, so the row is parked again: nothing is running that a clock
+    // could be held to.
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
     // The user is told the agent couldn't be reached, so a silently-down agent
     // doesn't leave them staring at a prompt that never resolves.
@@ -886,8 +859,7 @@ describe("joinAgentTask (remote)", () => {
     text: "one more thing",
     ref: { channelId: "C1", threadKey: "1700.1", messageId: "1700.2" },
     channelName: "general",
-    author: author("U1"),
-    metadata: { agentKind: "remote" as const, tenant: "main" }
+    author: author("U1")
   };
 
   beforeEach(async () => {
@@ -932,9 +904,8 @@ describe("joinAgentTask (remote)", () => {
     expect(msg.messageId).toBe(await buildDispatchId("Ev-join", AGENT));
     expect(partsText(msg.parts)).toContain("one more thing");
     // Woken before the send and parked again after a refusal, by the workflow
-    // sending it (`wakeTask`, `parkTask`), so nothing changes here.
+    // sending it (`resumeFromInput`, `suspendForInput`), so nothing changes here.
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
-    expect(ledgerSignals()).toEqual([]);
   });
 
   it("is refused, without sending, for a task not accepted yet", async () => {
@@ -964,7 +935,6 @@ describe("joinAgentTask (remote)", () => {
       )
     ).toBe("refused");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
-    expect(ledgerSignals()).toEqual([]);
   });
 
   /** A form the task asked, answered: what `resumeAgentTask` sends. */
@@ -1000,6 +970,19 @@ describe("joinAgentTask (remote)", () => {
       /^<turn from="Bea" id="U1" channel="general" at="2026-01-01T00:00:00\.000Z">/
     );
   });
+
+  /** Leave the task a minute of its hour, for a fresh leg to show. */
+  async function almostOutOfTime(): Promise<void> {
+    await registrySql(
+      "UPDATE da_agent_tasks SET expires_at = unixepoch() + 60 WHERE token = ?",
+      TOKEN
+    );
+  }
+
+  async function secondsLeft(): Promise<number> {
+    const task = await getAgentTaskByToken(TOKEN);
+    return (task?.expiresAt ?? 0) - Math.floor(Date.now() / 1000);
+  }
 
   /** Record the row's status as each send reaches the agent. */
   function statusAtSend(): string[] {
@@ -1052,9 +1035,7 @@ describe("joinAgentTask (remote)", () => {
     });
 
     it("reports a stop it cannot pass on, rather than throwing", async () => {
-      expect(await cancelAgentTask(AGENT, TASK_ID, "C1")).toMatchObject({
-        kind: "error"
-      });
+      expect(await cancelAgentTask(AGENT, TASK_ID, "C1")).toBe(false);
     });
 
     it("refuses an answer for good, saying why once", async () => {
@@ -1079,6 +1060,7 @@ describe("joinAgentTask (remote)", () => {
     const posts: RemotePost[] = [];
     stubRemote(posts);
     const seen = statusAtSend();
+    await almostOutOfTime();
     await suspendForInput(TOKEN);
     const form = await answerable("req-wake");
 
@@ -1090,7 +1072,7 @@ describe("joinAgentTask (remote)", () => {
       })
     ).toBe("resumed");
     expect(seen).toEqual(["pending"]);
-    expect(ledgerSignals()).toEqual([["Ev-open", { fresh: TOKEN }]]);
+    expect(await secondsLeft()).toBeGreaterThan(3000);
   });
 
   it("parks it again when its answer is refused", async () => {
@@ -1112,6 +1094,7 @@ describe("joinAgentTask (remote)", () => {
   it("starts a fresh leg for an answer that lands while the task works", async () => {
     const posts: RemotePost[] = [];
     stubRemote(posts);
+    await almostOutOfTime();
     // Asked while working: the row was never parked.
     await createHitlForm({
       requestId: "req-working",
@@ -1134,6 +1117,6 @@ describe("joinAgentTask (remote)", () => {
       })
     ).toBe("resumed");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("pending");
-    expect(ledgerSignals()).toEqual([["Ev-open", { fresh: TOKEN }]]);
+    expect(await secondsLeft()).toBeGreaterThan(3000);
   });
 });

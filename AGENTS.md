@@ -39,7 +39,8 @@ the gate to the agent side's release train.
 
 **A change to `GateAdapter` bumps `ADAPTER_CONTRACT_VERSION` and the minor.**
 That covers the interface and every type it names (`AdapterBuiltins`,
-`AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs).
+`AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs), and what an
+adapter's ingress hands core (`InboundTurn`, `InboundStop`).
 
 - `createGate` asserts the version, so an adapter built against another contract
   fails at startup with a sentence naming both, instead of a missing method at
@@ -102,6 +103,27 @@ what, so each of these stays here even where the adapter supplies an input:
   names pass through the adapter's `sanitizeName` on every write. An adapter's
   `sanitize` must not cap length itself, or the cap applies twice.
 
+### The life of a turn is core's
+
+An adapter hands core a message or a stop
+([`src/turns/receive.ts`](src/turns/receive.ts)), and everything after that is the
+same on every platform, so it is here and no adapter repeats it:
+
+- **`MessageWorkflow` and `CancelWorkflow`** ([`src/turns/`](src/turns/)) carry out one
+  message and one stop: waking the agents, joining a task already open, recording
+  and dispatching, the notices. A deadline's stop is a `CancelWorkflow` too.
+- **The registry's alarm** settles what falls due
+  ([`src/turns/due.ts`](src/turns/due.ts)): a task past its deadline, a reply the
+  gate kept turning away, an expired prompt, a message whose agents are done. An
+  object has one alarm, so every write that adds something due sets it for whatever
+  is due first. There is no cron in core.
+- **A stop is final where it is recorded.** `markAgentTaskCanceled` ends the row
+  before any agent is asked, so a reply, an acceptance or a retry that lands later
+  finds the task over.
+- **`workStarted` and `workEnded` are repeatable.** The registry remembers which
+  messages show work (`src/storage/working-messages.ts`) and asks again until
+  taking it off has worked, so an adapter must read "already so" as done.
+
 ### Workflow step names and shapes are frozen
 
 A Workflow instance in flight across a deploy resumes on the new code and
@@ -109,13 +131,12 @@ replays its completed steps from their cached outputs. So a step's name, its
 return shape and the Workflow's params do not change: renaming a step or
 reshaping its output breaks every instance in flight at that deploy.
 
-That reaches past core's own `MaintenanceWorkflow`
-([`src/worker/maintenance.ts`](src/worker/maintenance.ts)). An adapter's
-Workflows cache values core returns as step outputs, such as routing's
-`ResolvedTarget` and the task rows storage reads, so those shapes are frozen
-too. No spec replays an old release's outputs on the current code, so nothing
-fails when one of them changes: check each edit to a step against the release
-before it.
+That reaches past the Workflows' own files. `MessageWorkflow` and
+`CancelWorkflow` cache what routing, dispatch and storage return, such as a
+`ResolvedTarget`, a `DispatchResult` and the task rows, so those shapes are frozen
+too, and so are the shapes an adapter's own Workflows cache. No spec replays an old
+release's outputs on the current code, so nothing fails when one of them changes:
+check each edit to a step against the release before it.
 
 ### Wire literals are pinned
 
@@ -232,16 +253,12 @@ checkable from this checkout, so name that module in prose instead.
 
 Each is a design of its own, recorded so it is not rediscovered:
 
-- **Task deadlines into core.** Each agent's processing deadline is enforced
-  today by the Slack adapter's `ReactionWorkflow`, so a second adapter would
-  have to rebuild it. A core-owned deadline would leave the adapter only the
-  reaction it shows.
 - **Human-in-the-loop forms scoped by `(token, requestId)`.** A form is keyed by
   the agent-chosen `requestId` alone, and an answer is not checked against the
   channel the prompt was shown in. Scoping the form to its task's token, and
   checking the answering channel, closes both.
 - **local-gatekeeper on gates-core.** Core runs only inside a Worker. Running
   it on Node needs `waitUntil` injected rather than taken from the runtime, a
-  home for the registry's ledgers other than a Durable Object, and a Node answer
-  for the SSRF policy outbound agent endpoints are checked against
-  ([`src/a2a/endpoint.ts`](src/a2a/endpoint.ts)).
+  home for the registry's ledgers and its alarm other than a Durable Object, durable
+  steps other than Workflows, and a Node answer for the SSRF policy outbound agent
+  endpoints are checked against ([`src/a2a/endpoint.ts`](src/a2a/endpoint.ts)).

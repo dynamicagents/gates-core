@@ -3,7 +3,7 @@ import { sanitizeAgentReply } from "../a2a/client.js";
 import { isTerminalTaskState, taskStateLabel } from "../a2a/parts.js";
 import { snapshotText, type TaskSnapshot } from "../a2a/snapshot.js";
 import type { AgentReply } from "../contract/adapter.js";
-import { collectIfEventDrained, parkTask } from "../dispatch/ledger.js";
+import { settleMessage } from "../dispatch/ledger.js";
 import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
 import { parseHitlRequest } from "../hitl/protocol.js";
 import {
@@ -11,6 +11,7 @@ import {
   getAgentTaskByToken,
   isTerminalTaskStatus,
   recordReceivedMessageId,
+  suspendForInput,
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { agentRenderIdentity, type AgentRow } from "../storage/agents.js";
@@ -77,7 +78,7 @@ export async function deliverTask(
     // post that fails and is retried still leaves the task parked.
     const isNew = await recordReceivedMessageId(token, updateId);
     if (isNew && state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-      await parkTask(token, row.eventId);
+      await suspendForInput(token);
     }
     const hitl = parseHitlRequest(snapshot.statusMessage);
     if (hitl) {
@@ -126,9 +127,9 @@ export async function deliverTask(
     await adapter().deliver(ref, answer);
   }
 
-  // Tell the adapter the event drained only when this was the last pending task
-  // of its fan-out; other agents woken by the same message may still be working.
+  // Other agents woken by the same message may still be working, so what it shows
+  // comes off only with the last of its tasks.
   if (await completeAgentTask(token)) {
-    await collectIfEventDrained(row.eventId);
+    await settleMessage(row);
   }
 }

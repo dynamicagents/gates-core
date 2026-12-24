@@ -9,11 +9,7 @@ import {
   registrySql,
   useStorageReset
 } from "../testing/index.js";
-import {
-  createAgentTask,
-  getAgentTaskByToken,
-  getPendingAgentTasksWithDeadlinesByEventId
-} from "./agent-tasks.js";
+import { createAgentTask, getAgentTaskByToken } from "./agent-tasks.js";
 import {
   attachAgentChannel,
   getAgent,
@@ -105,7 +101,8 @@ describe("the registry's table owners", () => {
       "da_agents",
       "da_channels",
       "da_configs",
-      "da_hitl_forms"
+      "da_hitl_forms",
+      "da_working_messages"
     ]);
   });
 });
@@ -163,8 +160,8 @@ function form(agentName: string, requestId: string) {
 }
 
 /**
- * An adapter reads these rows, and its Workflows cache agents and tasks as step
- * outputs, which a deploy replays under the new code: a renamed, missing or
+ * An adapter reads these rows, and core's Workflows take agents and tasks as
+ * params and cache them as step outputs, which a deploy replays under the new code: a renamed, missing or
  * retyped property breaks an instance in flight. Written out as literals, so a
  * change here is deliberate.
  */
@@ -192,35 +189,29 @@ describe("row shapes", () => {
     });
   });
 
-  it("a task's, with its deadline beside it", async () => {
+  it("a task's", async () => {
     await deploy();
     await registerAgent(REMOTE);
     await createAgentTask(task("alpha", "tok-alpha"));
-    expect(
-      await getPendingAgentTasksWithDeadlinesByEventId("Ev1")
-    ).toStrictEqual([
-      {
-        task: {
-          token: "tok-alpha",
-          taskId: "task-1",
-          agentName: "alpha",
-          channelId: "C1",
-          messageId: "1700.1",
-          replyThreadId: null,
-          threadKey: "1700.1",
-          eventId: "Ev1",
-          startedBy: "U1",
-          contextId: "ctx-1",
-          status: "pending",
-          cancelRequested: 0,
-          lastError: null,
-          receivedMessageIds: null,
-          createdAt: SECONDS,
-          completedAt: null
-        },
-        deadlineSeconds: 3600
-      }
-    ]);
+    expect(await getAgentTaskByToken("tok-alpha")).toStrictEqual({
+      token: "tok-alpha",
+      taskId: "task-1",
+      agentName: "alpha",
+      channelId: "C1",
+      messageId: "1700.1",
+      replyThreadId: null,
+      threadKey: "1700.1",
+      eventId: "Ev1",
+      startedBy: "U1",
+      contextId: "ctx-1",
+      status: "pending",
+      lastError: null,
+      deadlineSeconds: 3600,
+      expiresAt: SECONDS,
+      receivedMessageIds: null,
+      createdAt: SECONDS,
+      completedAt: null
+    });
   });
 
   it("a prompt's", async () => {

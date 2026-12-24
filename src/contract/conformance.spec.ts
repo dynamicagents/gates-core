@@ -1,8 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import {
-  createExecutionContext,
-  createScheduledController
-} from "cloudflare:test";
+import { createExecutionContext } from "cloudflare:test";
 import {
   Message,
   SendMessageResponse,
@@ -34,12 +31,12 @@ import type {
 } from "./index.js";
 import {
   BuiltinUnavailableError,
-  cancelTaskRow,
   contextIdFor,
   dispatchToAgent,
   type DispatchAgentRef,
   type DispatchPayload
 } from "../dispatch/index.js";
+import { cancelTaskRow } from "../dispatch/cancel.js";
 import { answerHumanPrompt, expireHitlRequests } from "../hitl/index.js";
 import { NOTIFICATIONS_PATH } from "../notifications/index.js";
 import {
@@ -181,8 +178,7 @@ function payload(
     text,
     ref: { channelId, threadKey: "1700.1", messageId: "1700.1" },
     channelName: null,
-    author: { id: "U1", displayName: "Ada" },
-    metadata: { agentKind: "remote", tenant: "main" }
+    author: { id: "U1", displayName: "Ada" }
   };
 }
 
@@ -328,7 +324,7 @@ describe("a remote agent's task, end to end", () => {
     return result.token;
   }
 
-  it("dispatches, then delivers the completed reply and drains the event", async () => {
+  it("dispatches, then delivers the completed reply and shows its message's work as ended", async () => {
     const token = await dispatched("Ev-done");
     expect(received).toHaveLength(1);
 
@@ -357,7 +353,9 @@ describe("a remote agent's task, end to end", () => {
       ]
     ]);
     expect((await getAgentTaskByToken(token))?.status).toBe("completed");
-    expect(callsOf(adapter, "taskLedgerChanged")).toEqual([["Ev-done", {}]]);
+    expect(callsOf(adapter, "workEnded")).toEqual([
+      [{ channelId: "C1", messageId: "1700.1" }]
+    ]);
   });
 
   it("asks a person, sends their answer back, and marks the prompt answered", async () => {
@@ -442,32 +440,6 @@ describe("a remote agent's task, end to end", () => {
     expect(received.at(-1)?.message.messageId).toBe(`${token}:t:req-ttl`);
   });
 
-  it("leaves open prompts alone while no adapter is installed", async () => {
-    const token = await dispatched("Ev-noch");
-    await gate.handle(
-      await callback(
-        agentKey,
-        AGENT_JKU,
-        token,
-        TaskState.TASK_STATE_INPUT_REQUIRED,
-        { parts: hitlParts("req-noch") }
-      ),
-      env,
-      createExecutionContext()
-    );
-    await registrySql(
-      "UPDATE da_hitl_forms SET deadline_at = 0 WHERE request_id = 'req-noch'"
-    );
-    // A Maintenance isolate whose entry module never ran `createGate`.
-    __resetGateForTests();
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await expireHitlRequests();
-
-    expect((await getHitlForm("req-noch"))?.status).toBe("awaiting");
-    expect(error).toHaveBeenCalled();
-  });
-
   it("cancels the task and closes its open prompt", async () => {
     const token = await dispatched("Ev-stop");
     await gate.handle(
@@ -488,7 +460,7 @@ describe("a remote agent's task, end to end", () => {
       actorUserId: "U1"
     });
 
-    expect(result).toEqual({ agentName: "alpha", kind: "stopped" });
+    expect(result).toEqual({ agentName: "alpha", honored: true });
     expect(received.at(-1)?.method).toBe("CancelTask");
     expect((await getAgentTaskByToken(token))?.status).toBe("canceled");
     expect((await getHitlForm("req-stop"))?.status).toBe("canceled");
@@ -504,10 +476,7 @@ describe("a built-in agent", () => {
   it("is dispatched through the adapter's transport, never the network", async () => {
     const result = await dispatchToAgent(
       ADMIN,
-      {
-        ...payload("Ev-admin", ADMIN_CHANNEL),
-        metadata: { agentKind: "local", tenant: "admin" }
-      },
+      payload("Ev-admin", ADMIN_CHANNEL),
       SENT_CONTEXT
     );
 
@@ -524,14 +493,7 @@ describe("a built-in agent", () => {
 
   it("is never called as the admin from a channel but the admin channel", async () => {
     await expect(
-      dispatchToAgent(
-        ADMIN,
-        {
-          ...payload("Ev-elsewhere", "C_OTHER"),
-          metadata: { agentKind: "local", tenant: "admin" }
-        },
-        SENT_CONTEXT
-      )
+      dispatchToAgent(ADMIN, payload("Ev-elsewhere", "C_OTHER"), SENT_CONTEXT)
     ).rejects.toThrow();
     expect(adapter.builtins?.identityFor).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
@@ -603,14 +565,7 @@ describe("an adapter with no built-ins", () => {
 
   it("refuses to dispatch a built-in row, saying why", async () => {
     await expect(
-      dispatchToAgent(
-        ADMIN,
-        {
-          ...payload("Ev-none", ADMIN_CHANNEL),
-          metadata: { agentKind: "local", tenant: "admin" }
-        },
-        SENT_CONTEXT
-      )
+      dispatchToAgent(ADMIN, payload("Ev-none", ADMIN_CHANNEL), SENT_CONTEXT)
     ).rejects.toThrow(BuiltinUnavailableError);
     await expect(
       dispatchToAgent(ADMIN, payload("Ev-none", ADMIN_CHANNEL), SENT_CONTEXT)
@@ -680,10 +635,7 @@ describe("privilege", () => {
 
     const result = await dispatchToAgent(
       mallory,
-      {
-        ...payload("Ev-escalate", ADMIN_CHANNEL),
-        metadata: { agentKind: "remote", tenant: "admin" }
-      },
+      payload("Ev-escalate", ADMIN_CHANNEL),
       SENT_CONTEXT
     );
 
@@ -780,20 +732,5 @@ describe("the gate's handlers", () => {
         createExecutionContext()
       )
     ).toBeNull();
-  });
-
-  it("starts the Maintenance Workflow on the cron", async () => {
-    await install();
-    const create = vi
-      .spyOn(env.MAINTENANCE_WORKFLOW, "create")
-      .mockResolvedValue({ id: "maintenance-1" } as WorkflowInstance);
-
-    await gate.scheduled(
-      createScheduledController(),
-      env,
-      createExecutionContext()
-    );
-
-    expect(create).toHaveBeenCalledWith({});
   });
 });

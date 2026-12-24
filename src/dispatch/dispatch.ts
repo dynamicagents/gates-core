@@ -9,8 +9,7 @@ import {
   cancelA2ARemote,
   sendA2ARemote,
   type A2AAccept,
-  type A2ARemoteTarget,
-  type CancelOutcome
+  type A2ARemoteTarget
 } from "../a2a/client.js";
 import {
   audienceFor,
@@ -26,7 +25,8 @@ import {
 } from "../hitl/protocol.js";
 import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import {
-  getAgentTaskByToken,
+  resumeFromInput,
+  suspendForInput,
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { getAgent, type AgentRow } from "../storage/agents.js";
@@ -39,7 +39,6 @@ import {
 import type { HitlFormRow } from "../storage/hitl-forms.js";
 import { gateEnv } from "../worker/env.js";
 import { adapter } from "../worker/install.js";
-import { parkTask, wakeTask } from "./ledger.js";
 import {
   renderTurn,
   turnContextFromPayload,
@@ -57,21 +56,9 @@ export interface DispatchAgentRef {
 }
 
 /**
- * The routing facts that ride on the A2A `message.metadata`. Who/where/when is
- * carried in the turn *text* (the gate-applied `<turn>` wrapper), and no
- * permission context ever crosses: the signed token is the only authority.
- *
- * Both facts travel, mirroring the registry: `agentKind` is *where* the agent
- * runs, `tenant` is *which* agent it is.
- */
-export type DispatchMetadata =
-  | { agentKind: "local"; tenant: string }
-  | { agentKind: "remote"; tenant: string };
-
-/**
- * One turn as dispatch sends it. Built by the adapter inside the step that
- * sends it and never cached as a step output, so its shape may change without
- * an in-flight Workflow replaying an old one.
+ * One turn as dispatch sends it. Built inside the step that sends it and never
+ * cached as a step output, so its shape may change without an in-flight Workflow
+ * replaying an old one.
  */
 export interface DispatchPayload {
   /**
@@ -87,15 +74,13 @@ export interface DispatchPayload {
   /**
    * Where the turn happened: `channelId` and `threadKey` make the A2A
    * `contextId`, `messageId` the turn's instant. Where replies go is the task
-   * row's, recorded by the adapter, so it is not needed here.
+   * row's, so it is not needed here.
    */
   ref: Pick<ConversationRef, "channelId" | "threadKey" | "messageId">;
   /** Resolved human channel name (`general`), or null when unresolved / direct. */
   channelName: string | null;
   /** The person who wrote the turn. Only their name and id cross, inside the wrapper. */
   author: TurnAuthor;
-  /** The wire metadata. */
-  metadata: DispatchMetadata;
 }
 
 /**
@@ -503,6 +488,54 @@ function dispatchResultFor(
   }
 }
 
+/** The turn's text in its `<turn>` wrapper, the same for every agent. */
+function turnParts(payload: DispatchPayload): Message["parts"] {
+  return [textPart(renderTurn(payload.text, turnContextFromPayload(payload)))];
+}
+
+/**
+ * Send one message to an agent, called as `identity`: the one way every turn,
+ * join, answer and timeout goes out. With a `taskId` it continues that task,
+ * without one the agent starts a task. The push config carries the task row's
+ * `token`, so whatever the agent calls back with lands on that row.
+ *
+ * The metadata says where the agent runs and which it is, mirroring its row.
+ * Nothing about the person crosses: the signed token is the only authority.
+ */
+async function send(
+  agent: DispatchAgentRef,
+  identity: RemoteIdentity,
+  message: {
+    messageId: string;
+    token: string;
+    contextId: string;
+    parts: Message["parts"];
+    taskId?: string;
+    /** An agent's accept timeout; see `A2ARemoteTarget.acceptTimeoutMs`. */
+    acceptTimeoutMs?: number;
+  }
+): Promise<A2AAccept> {
+  const { target, issuer } = await targetFor(
+    agent,
+    identity,
+    message.acceptTimeoutMs
+  );
+  return sendA2ARemote(
+    target,
+    buildMessage({
+      messageId: message.messageId,
+      role: Role.ROLE_USER,
+      parts: message.parts,
+      contextId: message.contextId,
+      ...(message.taskId
+        ? { taskId: message.taskId, referenceTaskIds: [message.taskId] }
+        : {}),
+      metadata: { agentKind: agent.kind, tenant: agent.tenantId }
+    }),
+    remotePushNotificationConfig(issuer, message.token)
+  );
+}
+
 /**
  * Dispatch a user message to an agent over A2A. Every agent, remote or one of
  * the adapter's built-ins on this Worker, is called the same way (see
@@ -520,42 +553,18 @@ export async function dispatchToAgent(
   payload: DispatchPayload,
   contextId: string
 ): Promise<DispatchResult> {
-  if (isBuiltin(agent) && !adapter().builtins) {
-    throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
-  }
-
-  // Deterministic per-dispatch id: the A2A `messageId` (dedupe key) and the
-  // push `token`. Stable across retries so re-delivery is idempotent.
+  // Deterministic, so a retried dispatch is the same message to the agent, which
+  // dedupes on it, and lands on the same row through the push `token`.
   const dispatchId = await buildDispatchId(payload.eventId, agent);
-
-  // The gate owns provenance: who/where/when is inlined into the turn
-  // text via the `<turn>` wrapper, once, identically for every agent.
-  const text = renderTurn(payload.text, turnContextFromPayload(payload));
-
-  const identity = await requireIdentityFor(agent, payload.ref.channelId);
-  const { target, issuer } = await targetFor(agent, identity);
-
-  const message = buildMessage({
-    // Deterministic id so a retried dispatch is dedupable by the agent rather
-    // than appended as a fresh turn (A2A `messageId` is the sender-set dedupe key).
-    messageId: dispatchId,
-    role: Role.ROLE_USER,
-    parts: [textPart(text)],
-    contextId,
-    // The signed token is the only authority: it names the calling
-    // gate-agent instance, not any platform user.
-    metadata: { ...payload.metadata }
-  });
-
-  // Push-notification validation token = the same deterministic dispatch id. The
-  // agent echoes it on the callback so the gate correlates it to the pending
-  // task (A2A §13.2); the webhook still verifies the agent's signature against
-  // its pinned card key (that JWT is the real authenticator, this token is the
-  // correlation/dedupe key, stable across retries so they collapse to one row).
-  const accept = await sendA2ARemote(
-    target,
-    message,
-    remotePushNotificationConfig(issuer, dispatchId)
+  const accept = await send(
+    agent,
+    await requireIdentityFor(agent, payload.ref.channelId),
+    {
+      messageId: dispatchId,
+      token: dispatchId,
+      contextId,
+      parts: turnParts(payload)
+    }
   );
   return dispatchResultFor(accept, agent, dispatchId);
 }
@@ -580,8 +589,8 @@ export type JoinOutcome = "joined" | "refused";
  * scope may have changed since the task started.
  *
  * The row is the caller's to wake before this and park again after a refusal
- * (`wakeTask`, `parkTask`): woken after the accept instead, the turn's first
- * callbacks could land on it still parked.
+ * (`resumeFromInput`, `suspendForInput`): woken after the accept instead, the
+ * turn's first callbacks could land on it still parked.
  */
 export async function joinAgentTask(
   agent: DispatchAgentRef,
@@ -591,23 +600,13 @@ export async function joinAgentTask(
   if (!row.taskId) return "refused";
   const identity = await identityFor(agent, payload.ref.channelId);
   if (!identity) return "refused";
-  const { target, issuer } = await targetFor(agent, identity);
-  const message = buildMessage({
+  const accept = await send(agent, identity, {
     messageId: await buildDispatchId(payload.eventId, agent),
-    role: Role.ROLE_USER,
-    taskId: row.taskId,
+    token: row.token,
     contextId: row.contextId,
-    referenceTaskIds: [row.taskId],
-    parts: [
-      textPart(renderTurn(payload.text, turnContextFromPayload(payload)))
-    ],
-    metadata: { ...payload.metadata }
+    taskId: row.taskId,
+    parts: turnParts(payload)
   });
-  const accept = await sendA2ARemote(
-    target,
-    message,
-    remotePushNotificationConfig(issuer, row.token)
-  );
   if (accept.kind !== "accepted") {
     console.log("[dispatch] a join was refused; starting a task instead", {
       agent: agent.name,
@@ -705,7 +704,7 @@ async function notifyHitlContinuationFailed(
  * `token` so continued callbacks land on the same task row. An accept
  * returns `"resumed"`; any failure returns `"failed"` so the caller can tell
  * the user the task did not continue. The row is the caller's to wake before
- * this and park again after a failure (`wakeTask`, `parkTask`).
+ * this and park again after a failure (`resumeFromInput`, `suspendForInput`).
  * Shared by the human-answer path ({@link resumeAgentTask}) and the TTL-timeout
  * path ({@link timeoutAgentTask}); the `messageId` is deterministic so a retried
  * continuation dedupes at the agent.
@@ -736,13 +735,7 @@ async function sendTaskContinuation(
     return { kind: "failed" };
   }
 
-  const ref: DispatchAgentRef = {
-    name: agent.name,
-    kind: agent.kind,
-    a2aEndpoint: agent.a2aEndpoint,
-    tenantId: agent.tenantId
-  };
-  const identity = await identityFor(ref, row.channelId);
+  const identity = await identityFor(agent, row.channelId);
   if (!identity) {
     console.error("[hitl] continuation: adapter names no instance", {
       agent: agent.name,
@@ -751,9 +744,15 @@ async function sendTaskContinuation(
     });
     return { kind: "failed" };
   }
-  let to: Awaited<ReturnType<typeof targetFor>>;
+  const { token, contextId, taskId } = row;
+  let accept: A2AAccept;
   try {
-    to = await targetFor(ref, identity, input.acceptTimeoutMs);
+    accept = await send(agent, identity, {
+      token,
+      contextId,
+      taskId,
+      ...input
+    });
   } catch (err) {
     // A verdict, as an agent's refusal is: the domain was unapproved since the
     // task started, and sending again meets the same policy.
@@ -768,28 +767,6 @@ async function sendTaskContinuation(
       detail: `The endpoint of *${agent.name}* was rejected by the security policy: ${err.message}`
     };
   }
-  const { target, issuer } = to;
-  const message = buildMessage({
-    messageId: input.messageId,
-    role: Role.ROLE_USER,
-    taskId: row.taskId,
-    contextId: row.contextId,
-    referenceTaskIds: [row.taskId],
-    parts: input.parts,
-    // Typed explicitly: `buildMessage` takes an open metadata bag, so nothing
-    // would have caught this drifting from `DispatchMetadata` otherwise.
-    metadata: (isBuiltin(agent)
-      ? { agentKind: "local", tenant: agent.tenantId }
-      : {
-          agentKind: "remote",
-          tenant: agent.tenantId
-        }) satisfies DispatchMetadata
-  });
-  const accept = await sendA2ARemote(
-    target,
-    message,
-    remotePushNotificationConfig(issuer, row.token)
-  );
   if (accept.kind === "accepted") return { kind: "resumed" };
   console.error("[hitl] continuation: agent did not accept", {
     agent: agent.name,
@@ -853,16 +830,10 @@ export async function resumeAgentTask(
   const messageId = `${row.token}:r:${row.requestId}`;
   // Woken before it goes, as a join is, so the answer's turn finds the row
   // working, and its own leg starts afresh. Parked again if it is not taken.
-  const woke = await wakeTask(row.token, true);
+  const woke = await resumeFromInput(row.token, true);
   const outcome = await continueTask(row, parts, messageId);
-  if (outcome !== "resumed" && woke) await parkAgain(row.token);
+  if (outcome !== "resumed" && woke) await suspendForInput(row.token);
   return outcome;
-}
-
-/** Park a row a send woke again, the send having not been taken. */
-async function parkAgain(token: string): Promise<void> {
-  const task = await getAgentTaskByToken(token);
-  if (task) await parkTask(token, task.eventId);
 }
 
 /**
@@ -911,48 +882,44 @@ async function continueTask(
  * a failure that could be transient is retried here, as an answer's is.
  */
 export async function timeoutAgentTask(row: HitlFormRow): Promise<void> {
-  const woke = await wakeTask(row.token);
+  const woke = await resumeFromInput(row.token);
   const outcome = await continueTask(
     row,
     buildHitlTimeoutParts(row.requestId),
     `${row.token}:t:${row.requestId}`
   );
   if (outcome === "resumed") return;
-  if (woke) await parkAgain(row.token);
+  if (woke) await suspendForInput(row.token);
   // A refusal has told the thread already.
   if (outcome === "undelivered") await notifyHitlContinuationFailed(row);
 }
 
 /**
- * Ask an agent to cancel an in-flight task via the standard A2A `tasks/cancel`,
- * called the way {@link dispatchToAgent} calls it (see {@link targetFor}). The
- * response is authoritative: the gate reconciles from it and expects no
- * push callback afterwards.
+ * Ask an agent to stop working on a task, via the standard A2A `tasks/cancel`,
+ * called the way {@link dispatchToAgent} calls it (see {@link targetFor}).
+ * Returns whether it has stopped, or was already done: false means it does not
+ * take a stop, or could not be asked, and may run on.
  *
  * `channelId` is the channel the task was dispatched in, which is what names a
  * built-in's instance.
  *
- * An endpoint the policy now rejects is an `error`, not a throw: the agent can't
+ * An endpoint the policy now rejects is a false, not a throw: the agent can't
  * be asked, now or on a retry, and whoever stopped the task has to hear so.
  */
 export async function cancelAgentTask(
   agent: DispatchAgentRef,
   taskId: string,
   channelId: string
-): Promise<CancelOutcome> {
+): Promise<boolean> {
   const identity = await identityFor(agent, channelId);
-  if (!identity) {
-    return {
-      kind: "error",
-      message: `no ${agent.tenantId} instance for channel ${channelId}`
-    };
-  }
+  if (!identity) return false;
   let target: A2ARemoteTarget;
   try {
     ({ target } = await targetFor(agent, identity));
   } catch (err) {
     if (!(err instanceof InvalidEndpointError)) throw err;
-    return { kind: "error", message: err.message };
+    return false;
   }
-  return cancelA2ARemote(target, taskId);
+  const outcome = await cancelA2ARemote(target, taskId);
+  return outcome.kind !== "unsupported" && outcome.kind !== "error";
 }

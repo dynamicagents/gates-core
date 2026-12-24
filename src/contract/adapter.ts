@@ -4,7 +4,12 @@ import type {
   RemoteIdentity
 } from "@dynamicagents/g2a-protocol";
 import type { JWK } from "jose";
-import type { ChannelRef, ConversationRef, ReplyRef } from "./conversation.js";
+import type {
+  ChannelRef,
+  ConversationRef,
+  MessageRef,
+  ReplyRef
+} from "./conversation.js";
 import type { GateEnv } from "./env.js";
 
 /**
@@ -91,17 +96,6 @@ export interface PostedHitlForm {
  * - `expired`: nobody answered within `hitlTtlSeconds`.
  */
 export type HitlPromptState = "answered" | "closed" | "canceled" | "expired";
-
-/** The ledger nudge core sends when a task of an event changes state. */
-export interface TaskLedgerChange {
-  /** The task a person answered: its own budget starts again, and no other's. */
-  fresh?: string;
-  /**
-   * Every task the event will start has been recorded. Until then an event
-   * with nothing open may still be routing, not drained.
-   */
-  routed?: boolean;
-}
 
 /** One of the adapter's own agents, as its row in the agent registry is written. */
 export interface BuiltinAgent {
@@ -194,16 +188,21 @@ export interface GateAdapter<Env extends GateEnv = GateEnv> {
   /** Post a notice in the gate's own voice, not an agent's. */
   notify(ref: ReplyRef, text: string): Promise<void>;
   /**
-   * A task of `eventId` changed state; whatever the adapter shows for the
-   * event's progress should re-read the ledger now. Best-effort: the adapter
-   * re-derives from storage on its own schedule, so a lost nudge costs
-   * lateness, never correctness.
+   * Show on a message that agents are working on it, with whatever a person can
+   * stop them by. May be called again for a message that shows it already.
    */
-  taskLedgerChanged(eventId: string, change?: TaskLedgerChange): Promise<void>;
+  workStarted(message: MessageRef): Promise<void>;
+  /**
+   * Every task a message started has ended: take off what `workStarted` showed.
+   * It may be called for a message that shows nothing, and for one that is gone,
+   * and resolves for both. A throw means it may still show: core calls again
+   * later, ever more rarely.
+   */
+  workEnded(message: MessageRef): Promise<void>;
   /**
    * The adapter's own share of the deployment's cron, such as listing the
-   * platform's channels for `saveChannelNames`. Called by the gate's `scheduled` before it
-   * starts core's maintenance; a throw is logged and does not stop it.
+   * platform's channels for `saveChannelNames`. All the gate's `scheduled` runs,
+   * core having nothing on a cron, so a throw is what fails the run.
    */
   scheduled?(controller: ScheduledController, env: Env): Promise<void>;
   builtins?: AdapterBuiltins<Env>;

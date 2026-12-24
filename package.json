@@ -49,6 +49,10 @@
       "types": "./dist/dispatch/index.d.ts",
       "import": "./dist/dispatch/index.js"
     },
+    "./turns": {
+      "types": "./dist/turns/index.d.ts",
+      "import": "./dist/turns/index.js"
+    },
     "./notifications": {
       "types": "./dist/notifications/index.d.ts",
       "import": "./dist/notifications/index.js"

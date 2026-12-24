@@ -1,98 +1,72 @@
-import type { TaskLedgerChange } from "../contract/adapter.js";
+import type { MessageRef } from "../contract/conversation.js";
+import { getPendingAgentTasksByMessage } from "../storage/agent-tasks.js";
 import {
-  getAgentTaskByToken,
-  getPendingAgentTasksByEventId,
-  resumeFromInput,
-  suspendForInput
-} from "../storage/agent-tasks.js";
+  deleteWorkingMessage,
+  saveWorkingMessage
+} from "../storage/working-messages.js";
 import { adapter } from "../worker/install.js";
 
 /**
- * The task ledger's state changes that an adapter's progress display cares
- * about: a task parking on a person, waking, or the last task of an event
- * finishing. Each writes the row first and then nudges the adapter through
- * `taskLedgerChanged`, so whatever it shows (a working indicator, a deadline
- * clock) re-reads the ledger now rather than at its next scheduled look.
+ * What a message shows while its agents work, through the adapter's
+ * `workStarted` and `workEnded`. Best-effort both ways: the work goes on, and can
+ * be stopped, whether it shows or not, so the adapter's failure is logged and not
+ * thrown.
  */
 
-/**
- * Nudge the adapter. Best-effort: the adapter re-derives everything from
- * storage when it next looks, so a lost nudge costs lateness, never
- * correctness, and a failure is logged rather than thrown into the caller,
- * whose own write already landed. Logged at error level all the same: a
- * nudge that keeps failing is an adapter that has stopped tracking its tasks.
- */
-async function ledgerChanged(
-  eventId: string,
-  change: TaskLedgerChange
-): Promise<void> {
+const only = ({ channelId, messageId }: MessageRef): MessageRef => ({
+  channelId,
+  messageId
+});
+
+/** Whether `call` went through; one that failed is logged as `what`. */
+async function attempt(
+  what: string,
+  message: MessageRef,
+  call: () => Promise<void>
+): Promise<boolean> {
   try {
-    await adapter().taskLedgerChanged(eventId, change);
+    await call();
+    return true;
   } catch (err) {
-    console.error("[ledger] task ledger signal failed", {
-      eventId,
+    console.error(`[ledger] could not ${what}`, {
+      ...message,
       err: err instanceof Error ? err.message : String(err)
     });
+    return false;
   }
 }
 
-/**
- * Park a task's row on the person (`awaiting-input`), and end the budget's leg
- * there. Without the signal the wait in progress would charge the task for the
- * whole leg once it woke, the time it spent parked included. Returns whether
- * the row parked.
- */
-export async function parkTask(
-  token: string,
-  eventId: string
-): Promise<boolean> {
-  const parked = await suspendForInput(token);
-  if (parked) await ledgerChanged(eventId, {});
-  return parked;
+/** Show a message as being worked on, and keep that it does. */
+export async function showWorking(ref: MessageRef): Promise<void> {
+  const message = only(ref);
+  await attempt("show a message as being worked on", message, () =>
+    adapter().workStarted(message)
+  );
+  // Kept afterwards, and after a failure too, which may still have shown it:
+  // work that ended meanwhile took nothing off, and is looked at again.
+  await attempt("keep that a message shows its work", message, () =>
+    saveWorkingMessage(message)
+  );
 }
 
 /**
- * Wake a task's row before something is sent onto it, so the turn's first
- * callbacks find it working: a joined message, on the budget it had, or a
- * person's answer (`answered`), which starts the task's own leg afresh, parked
- * or not. Returns whether the row was parked, so a send the task does not take
- * can park it again.
- */
-export async function wakeTask(
-  token: string,
-  answered = false
-): Promise<boolean> {
-  const woke = await resumeFromInput(token);
-  const eventId =
-    woke ?? (answered ? (await getAgentTaskByToken(token))?.eventId : null);
-  if (eventId) {
-    await ledgerChanged(eventId, answered ? { fresh: token } : {});
-  }
-  return woke !== null;
-}
-
-/**
- * Tell the adapter an event's tasks have drained, once none of them is still
- * pending. A single message can wake several agents; each finishes
- * independently, so the event drains only when the last one is terminal.
- * Called at every point a task leaves the pending set: a terminal delivery, a
- * cancel, and the end of the adapter's own fan-out.
+ * Take what shows the work off a message once none of its tasks is still open.
+ * One can wake several agents, each finishing on its own, so call it wherever a
+ * task ends. Every task of a message is recorded before any is sent, so a fast
+ * answer never finds a sibling missing.
  *
- * Every fan-out row is recorded before any dispatch, so a fast terminal
- * callback never observes an incomplete sibling set. The rows are recorded
- * after the message's joins, which can take minutes against an agent slow to
- * answer, so the fan-out says when it is done (`routed`), and until then the
- * adapter does not read nothing open as drained.
- *
- * The drain check keeps the signal to the one the adapter needs: one per
- * completion would end a budget leg each time a fast sibling finished.
+ * A message it could not be taken off stays among the working ones, and the
+ * registry's alarm calls this again.
  */
-export async function collectIfEventDrained(
-  eventId: string,
-  { routed = false }: { routed?: boolean } = {}
-): Promise<void> {
-  const pending = await getPendingAgentTasksByEventId(eventId);
-  if (pending.length === 0) {
-    await ledgerChanged(eventId, routed ? { routed } : {});
-  }
+export async function settleMessage(ref: MessageRef): Promise<void> {
+  const message = only(ref);
+  const open = await getPendingAgentTasksByMessage(
+    message.channelId,
+    message.messageId
+  );
+  if (open.length > 0) return;
+  const ended = await attempt("show a message's work as ended", message, () =>
+    adapter().workEnded(message)
+  );
+  if (ended) await deleteWorkingMessage(message);
 }

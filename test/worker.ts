@@ -7,7 +7,8 @@
  * No gate is installed here: each spec installs its own adapter.
  */
 export { GateRegistry } from "../src/storage/registry.js";
-export { MaintenanceWorkflow } from "../src/worker/maintenance.js";
+export { CancelWorkflow } from "../src/turns/cancel.js";
+export { MessageWorkflow } from "../src/turns/message.js";
 
 export default {
   async fetch(): Promise<Response> {

@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CHANNEL,
+  noticesOf,
+  refused,
+  registerWoken,
+  shownOn,
+  stubAgents,
+  taskOf,
+  turnOf,
+  watchWorkflows,
+  type StubbedAgents
+} from "../../test/helpers/turns.js";
+import { completeAgentTask, suspendForInput } from "../storage/agent-tasks.js";
+import {
+  installTestAdapter,
+  type TestAdapter,
+  useStorageReset
+} from "../testing/index.js";
+import { deadlineLabel } from "./cancel.js";
+import { receiveStop, receiveTurn } from "./receive.js";
+import type { InboundStop } from "./types.js";
+
+/**
+ * A person's stop, from the adapter handing it over to every task of the
+ * message having ended. A deadline's is `due.spec.ts`.
+ */
+
+useStorageReset();
+
+let adapter: TestAdapter;
+let agents: StubbedAgents;
+
+const turn = turnOf("1.1");
+const STOP: InboundStop = {
+  eventId: "Ev-stop",
+  message: { channelId: CHANNEL, messageId: "1.1" },
+  userId: "U2"
+};
+
+const methods = () => agents.calls.map(({ method }) => method);
+
+beforeEach(async () => {
+  adapter = installTestAdapter();
+  agents = stubAgents();
+  await registerWoken(["alpha"]);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a stop", () => {
+  it("ends every task of the message, asks each agent, and says so once", async () => {
+    await registerWoken(["beta"]);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    // Parked on a person is still stopped.
+    await suspendForInput((await taskOf(turn, "beta"))!.token);
+
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+
+    for (const name of ["alpha", "beta"]) {
+      expect((await taskOf(turn, name))?.status).toBe("canceled");
+    }
+    expect(
+      agents.calls
+        .filter(({ method }) => method === "CancelTask")
+        .map(({ agent }) => agent)
+        .sort()
+    ).toEqual(["alpha", "beta"]);
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
+  });
+
+  it("says which agents would not stop, beside those that did", async () => {
+    await registerWoken(["beta"]);
+    const stop = agents.onCancel;
+    agents.onCancel = (call) =>
+      call.agent === "beta" ? refused(-32004) : stop(call);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+
+    // It may run on, but the stop stands: its reply will be dropped.
+    expect((await taskOf(turn, "beta"))?.status).toBe("canceled");
+    expect(noticesOf(adapter)).toEqual([
+      "🛑 Stopped.",
+      expect.stringMatching(/\*Agent beta\* couldn't be stopped mid-run/)
+    ]);
+  });
+
+  it("does nothing to a message with no work left", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    await completeAgentTask((await taskOf(turn, "alpha"))!.token);
+
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+
+    expect(methods()).toEqual(["SendMessage"]);
+    expect(noticesOf(adapter)).toEqual([]);
+  });
+
+  it("is carried out once, however often the platform delivers it", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+
+    await receiveStop(STOP);
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+
+    expect(await flows.stops.get()).toHaveLength(1);
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+  });
+
+  it("tells the conversation again, and no agent, when a notice failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    await flows.stops.modifyAll(async (m) => {
+      await m.disableRetryDelays([{ name: "notice:0" }]);
+      await m.mockStepError({ name: "notice:0" }, new Error("busy"), 1);
+    });
+
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+
+    expect(methods()).toEqual(["SendMessage", "CancelTask"]);
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+  });
+});
+
+describe("a stop that lands before the agent has accepted the task", () => {
+  /** Put the stop through while the agent still holds the message. */
+  async function stopWhileSending(): Promise<string | undefined> {
+    await using flows = await watchWorkflows();
+    let during: string | undefined;
+    const accept = agents.onSend;
+    agents.onSend = async (call) => {
+      await receiveStop(STOP);
+      await flows.stopsDone(1);
+      during = (await taskOf(turn, "alpha"))?.status;
+      return accept(call);
+    };
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    return during;
+  }
+
+  it("ends the task there and then, and asks the agent once it has its id", async () => {
+    expect(await stopWhileSending()).toBe("canceled");
+
+    expect(methods()).toEqual(["SendMessage", "CancelTask"]);
+    expect(await taskOf(turn, "alpha")).toMatchObject({
+      status: "canceled",
+      taskId: "task-alpha"
+    });
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+  });
+
+  it("says so when the agent, asked at last, would not stop", async () => {
+    agents.onCancel = () => refused(-32004);
+
+    await stopWhileSending();
+
+    expect(noticesOf(adapter)).toEqual([
+      "🛑 Stopped.",
+      expect.stringContaining("couldn't be stopped mid-run")
+    ]);
+  });
+
+  it("says nothing of an agent that refused a task already stopped", async () => {
+    const accept = agents.onSend;
+    agents.onSend = async (call) => {
+      await accept(call);
+      return refused(-32009);
+    };
+
+    await stopWhileSending();
+
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+  });
+
+  it("keeps the message from being sent again, when the first send failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await using flows = await watchWorkflows();
+    await flows.messages.modifyAll((m) =>
+      m.disableRetryDelays([{ name: "dispatch:alpha" }])
+    );
+    agents.onSend = async () => {
+      await receiveStop(STOP);
+      await flows.stopsDone(1);
+      throw new Error("connection reset");
+    };
+
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+
+    expect(methods()).toEqual(["SendMessage"]);
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+  });
+});
+
+describe("deadlineLabel", () => {
+  it.each([
+    [3600, "1 hour"],
+    [7200, "2 hours"],
+    [60, "1 minute"],
+    [5400, "90 minutes"],
+    [1, "1 second"],
+    // Never rounded: this is the limit the admin chose.
+    [90, "90 seconds"],
+    [3601, "3601 seconds"]
+  ])("reads %i seconds as %s", (seconds, label) => {
+    expect(deadlineLabel(seconds)).toBe(label);
+  });
+});

@@ -6,7 +6,6 @@ import type { GateOptions } from "../contract/options.js";
 import { handleRemoteAgentNotification } from "../notifications/remote.js";
 import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import { installGate } from "./install.js";
-import { MaintenanceWorkflow } from "./maintenance.js";
 
 /** What a deploying gate hands core: its adapter and its options. */
 export interface GateConfig<Env extends GateEnv = GateEnv> {
@@ -28,21 +27,14 @@ export interface Gate<Env extends GateEnv = GateEnv> {
     ctx: ExecutionContext
   ): Promise<Response | null>;
   /**
-   * The cron handler: runs the adapter's own scheduled work, then starts core's
-   * Maintenance Workflow. Each is logged and contained on failure, so one never
-   * stops the other, and a failed run is retried by the next tick.
+   * The cron handler: the adapter's own scheduled work, if it has any. Core has
+   * none, since the registry's alarm settles what falls due.
    */
   scheduled(
     controller: ScheduledController,
     env: Env,
     ctx: ExecutionContext
   ): Promise<void>;
-  /**
-   * Core's Maintenance Workflow class, for the entry module to re-export under
-   * this exact name: the runtime resolves a Workflow's `class_name` from the
-   * entry module's exports.
-   */
-  MaintenanceWorkflow: typeof MaintenanceWorkflow;
 }
 
 /**
@@ -89,21 +81,7 @@ export function createGate<Env extends GateEnv>(
     },
 
     async scheduled(controller, env) {
-      if (adapter.scheduled) {
-        try {
-          await adapter.scheduled(controller, env);
-        } catch (err) {
-          console.error(`Adapter "${adapter.name}" scheduled work failed`, err);
-        }
-      }
-      try {
-        const instance = await env.MAINTENANCE_WORKFLOW.create({});
-        console.log("Maintenance workflow triggered", { id: instance.id });
-      } catch (err) {
-        console.error("Maintenance failed", err);
-      }
-    },
-
-    MaintenanceWorkflow
+      await adapter.scheduled?.(controller, env);
+    }
   };
 }

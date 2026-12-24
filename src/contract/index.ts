@@ -14,11 +14,15 @@ export {
   type AdapterBuiltins,
   type HitlFormView,
   type HitlPromptState,
-  type PostedHitlForm,
-  type TaskLedgerChange
+  type PostedHitlForm
 } from "./adapter.js";
 
-export type { ChannelRef, ConversationRef, ReplyRef } from "./conversation.js";
+export type {
+  ChannelRef,
+  ConversationRef,
+  MessageRef,
+  ReplyRef
+} from "./conversation.js";
 
 export type { GateEnv } from "./env.js";
 

@@ -460,12 +460,10 @@ describe("agent_tasks suspend/resume for input", () => {
     // Idempotent: a second suspend is a no-op.
     expect(await suspendForInput("tok-s")).toBe(false);
 
-    // Returns the event id so the caller can wake the ReactionWorkflow: a resume
-    // starts a fresh processing leg, and the workflow times legs itself.
-    expect(await resumeFromInput("tok-s")).toBe("Ev1");
+    // Whether it was parked, so a send that is not taken can park it again.
+    expect(await resumeFromInput("tok-s")).toBe(true);
     expect((await getAgentTaskByToken("tok-s"))?.status).toBe("pending");
-    // Idempotent: nothing left parked, so nothing to signal.
-    expect(await resumeFromInput("tok-s")).toBeNull();
+    expect(await resumeFromInput("tok-s")).toBe(false);
   });
 
   it("keeps a parked task cancelable via the fan-out lookup", async () => {

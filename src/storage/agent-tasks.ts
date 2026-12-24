@@ -23,21 +23,21 @@ export const STARTED_BY_PROCESS = "process";
 export const STARTED_BY_UNKNOWN = "unknown";
 
 /**
- * A pending agent task: the correlation store for async A2A push notifications.
+ * One task an agent has: the correlation store for async A2A push notifications.
  * A dispatch does not block for the reply. It sends a per-dispatch validation
  * `token` in the A2A `pushNotificationConfig`, the agent returns a Task
  * immediately, and later POSTs Tasks back to `/a2a/notifications`: one or more
  * intermediate progress updates (non-terminal `state`) followed by a terminal
- * Task. This row is how the callback recovers where to post (channel/thread) and
- * which 🛑 to clear (`eventId`). How the agent is rendered is resolved at
- * delivery time via `agentRenderIdentity`, never carried over from dispatch.
+ * Task. This row is how the callback recovers where to post (channel/thread).
+ * How the agent is rendered is resolved at delivery time via
+ * `agentRenderIdentity`, never carried over from dispatch.
  *
  * The row stays `pending` across intermediate updates and is marked `completed`
- * only by the terminal callback (which then clears the 🛑); rows are swept in the
- * maintenance workflow.
+ * only by the terminal callback. The registry's alarm stops one that runs past
+ * its deadline, and sweeps old ones.
  *
- * Its shape is frozen: an adapter's Workflows cache these rows as step outputs
- * and replay them under later code.
+ * Its shape is frozen: the CancelWorkflow takes these rows as params and caches
+ * them as step outputs, and replays both under later code.
  */
 export interface AgentTaskRow {
   /** Gate-generated per-dispatch validation token, which the agent echoes back. */
@@ -63,7 +63,7 @@ export interface AgentTaskRow {
    * adapter's.
    */
   threadKey: string;
-  /** The platform's event id of the trigger message, which its 🛑 is keyed by. */
+  /** The platform's event id of the trigger message, for the logs. */
   eventId: string;
   /**
    * The platform's user who started this task: the sender of the message that woke
@@ -106,16 +106,23 @@ export interface AgentTaskRow {
    */
   status: "pending" | "awaiting-input" | "completed" | "canceled";
   /**
-   * A stop was requested (via the 🛑 reaction) before this task's accept
-   * returned its taskId. The dispatch honors it the moment the taskId is known
-   * (or skips the send entirely if seen first). 0/1.
-   */
-  cancelRequested: number;
-  /**
-   * Last gate-controlled reason a callback was rejected (auth/malformed),
-   * captured for the reaction backstop to surface. Never holds remote payload.
+   * Last gate-controlled reason a callback was rejected (auth/malformed), which
+   * the thread is told once its sender has had time to retry. Never holds
+   * remote payload.
    */
   lastError: string | null;
+  /**
+   * How long one leg of the task may run, in seconds: its agent's
+   * `taskDeadlineSeconds` as that read when the task was recorded. Changing an
+   * agent's deadline times its next tasks.
+   */
+  deadlineSeconds: number;
+  /**
+   * Unix seconds at which the gate stops the task; null while it is parked, and
+   * once it is over. A task the deadline itself ended keeps it until its stop has
+   * been handed to a CancelWorkflow.
+   */
+  expiresAt: number | null;
   /**
    * Comma-delimited list of intermediate-update `messageId`s already received
    * from the agent, so an at-least-once push retry doesn't double-post it.
@@ -139,20 +146,24 @@ const STEPS: readonly TableStep[] = [
       started_by TEXT NOT NULL,
       context_id TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
-      cancel_requested INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
+      error_due_at INTEGER,
+      deadline_seconds INTEGER NOT NULL,
+      expires_at INTEGER,
+      budget_left INTEGER,
       received_message_ids TEXT,
       created_at INTEGER NOT NULL DEFAULT (unixepoch()),
       completed_at INTEGER
     )`;
     sql`CREATE INDEX da_agent_tasks_created_at ON da_agent_tasks (created_at)`;
-    // Reverse lookup for a stop: (channel, trigger message) to its open tasks.
+    // A message's open tasks: what a stop on it ends, and whether any is left.
     sql`CREATE INDEX da_agent_tasks_message
       ON da_agent_tasks (channel_id, message_id)`;
-    // Drain check: every task leaving the pending set asks "any sibling left for
-    // this event?", so this runs once more than there are tasks in a fan-out,
-    // which makes it the table's hottest read.
-    sql`CREATE INDEX da_agent_tasks_event ON da_agent_tasks (event_id)`;
+    // What the registry's alarm is set for: the earliest of each.
+    sql`CREATE INDEX da_agent_tasks_expires_at ON da_agent_tasks (expires_at)
+      WHERE expires_at IS NOT NULL`;
+    sql`CREATE INDEX da_agent_tasks_error_due_at ON da_agent_tasks (error_due_at)
+      WHERE error_due_at IS NOT NULL`;
     // Join lookup: the task an agent still has open in a thread.
     sql`CREATE INDEX da_agent_tasks_thread
       ON da_agent_tasks (agent_name, channel_id, thread_key)`;
@@ -175,6 +186,13 @@ const TERMINAL_TASK_STATUSES: AgentTaskRow["status"][] = [
 
 /** {@link TERMINAL_TASK_STATUSES} as a statement binds it, for `json_each`. */
 const TERMINAL = JSON.stringify(TERMINAL_TASK_STATUSES);
+
+/**
+ * How long after a task's first rejected callback its thread is told. An agent
+ * that retries its push on Cloudflare's default Workflow policy has sent its
+ * last by 10+20+40+80+160 = 310 seconds.
+ */
+const DELIVERY_RETRY_GRACE_SECONDS = 6 * 60;
 
 /**
  * Whether a task is over. The notification boundaries ask this before routing a
@@ -228,8 +246,9 @@ interface StoredAgentTask {
   started_by: string;
   context_id: string;
   status: AgentTaskRow["status"];
-  cancel_requested: number;
   last_error: string | null;
+  deadline_seconds: number;
+  expires_at: number | null;
   received_message_ids: string | null;
   created_at: number;
   completed_at: number | null;
@@ -248,8 +267,9 @@ function toAgentTaskRow(row: StoredAgentTask): AgentTaskRow {
     startedBy: row.started_by,
     contextId: row.context_id,
     status: row.status,
-    cancelRequested: row.cancel_requested,
     lastError: row.last_error,
+    deadlineSeconds: row.deadline_seconds,
+    expiresAt: row.expires_at,
     receivedMessageIds: row.received_message_ids,
     createdAt: row.created_at,
     completedAt: row.completed_at
@@ -275,12 +295,14 @@ export class AgentTasks {
     this.#sql`
       INSERT INTO da_agent_tasks (
         token, task_id, agent_name, channel_id, message_id, reply_thread_id,
-        thread_key, event_id, started_by, context_id
-      ) VALUES (
-        ${task.token}, ${task.taskId}, ${task.agentName}, ${task.channelId},
+        thread_key, event_id, started_by, context_id, deadline_seconds,
+        expires_at
+      ) SELECT
+        ${task.token}, ${task.taskId}, name, ${task.channelId},
         ${task.messageId}, ${task.replyThreadId}, ${task.threadKey},
-        ${task.eventId}, ${task.startedBy}, ${task.contextId}
-      )
+        ${task.eventId}, ${task.startedBy}, ${task.contextId},
+        task_deadline_seconds, unixepoch() + task_deadline_seconds
+      FROM da_agents WHERE name = ${task.agentName}
       ON CONFLICT DO NOTHING`;
   }
 
@@ -314,54 +336,65 @@ export class AgentTasks {
     return row ? toAgentTaskRow(row) : null;
   }
 
-  pendingByEventId(eventId: string): AgentTaskRow[] {
+  /**
+   * End the tasks past their deadline. Returns every one whose stop is yet to be
+   * handed over, those of an earlier call included.
+   */
+  expire(): AgentTaskRow[] {
+    this.#sql`
+      UPDATE da_agent_tasks SET
+        status = 'canceled', completed_at = unixepoch(), error_due_at = NULL
+      WHERE status = 'pending' AND expires_at <= unixepoch()`;
     return this.#sql<StoredAgentTask>`
       SELECT * FROM da_agent_tasks
-      WHERE event_id = ${eventId}
-        AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))`.map(
-      toAgentTaskRow
-    );
+      WHERE status = 'canceled' AND expires_at IS NOT NULL`.map(toAgentTaskRow);
   }
 
-  pendingWithDeadlinesByEventId(
-    eventId: string
-  ): PendingAgentTaskWithDeadline[] {
-    return this.#sql<StoredAgentTask & { task_deadline_seconds: number }>`
-      SELECT t.*, a.task_deadline_seconds FROM da_agent_tasks t
-      JOIN da_agents a ON a.name = t.agent_name
-      WHERE t.event_id = ${eventId}
-        AND t.status NOT IN (SELECT value FROM json_each(${TERMINAL}))`.map(
-      (row) => ({
-        task: toAgentTaskRow(row),
-        deadlineSeconds: row.task_deadline_seconds
-      })
-    );
+  expiryHandled(token: string): void {
+    this.#sql`
+      UPDATE da_agent_tasks SET expires_at = NULL
+      WHERE token = ${token} AND status = 'canceled'`;
+  }
+
+  /** When the alarm next has a task to look at, in unix seconds. */
+  nextDue(): number | null {
+    const [row] = this.#sql<{ due: number | null }>`
+      SELECT min(due) AS due FROM (
+        SELECT min(expires_at) AS due FROM da_agent_tasks
+          WHERE expires_at IS NOT NULL
+        UNION ALL
+        SELECT min(error_due_at) FROM da_agent_tasks
+          WHERE error_due_at IS NOT NULL
+      )`;
+    return row?.due ?? null;
   }
 
   setTaskId(token: string, taskId: string): boolean {
-    const [row] = this.#sql<{ cancel_requested: number }>`
+    const [row] = this.#sql<{ status: AgentTaskRow["status"] }>`
       UPDATE da_agent_tasks SET task_id = ${taskId}
-      WHERE token = ${token}
-        AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))
-      RETURNING cancel_requested`;
-    return row?.cancel_requested === 1;
-  }
-
-  markCancelRequested(token: string): MarkCancelResult {
-    const [row] = this.#sql<{ task_id: string | null }>`
-      UPDATE da_agent_tasks SET cancel_requested = 1
-      WHERE token = ${token}
-        AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))
-      RETURNING task_id`;
-    return row
-      ? { matched: true, taskId: row.task_id }
-      : { matched: false, taskId: null };
+      WHERE token = ${token} AND status <> 'completed'
+      RETURNING status`;
+    return row?.status === "canceled";
   }
 
   recordError(token: string, message: string): void {
     this.#sql`
-      UPDATE da_agent_tasks SET last_error = ${message}
+      UPDATE da_agent_tasks SET
+        error_due_at = CASE WHEN last_error IS NULL
+          THEN unixepoch() + ${DELIVERY_RETRY_GRACE_SECONDS}
+          ELSE error_due_at END,
+        last_error = ${message}
       WHERE token = ${token} AND status = 'pending'`;
+  }
+
+  /** Tasks whose rejected callback was never made good, each returned once. */
+  takeRejected(): AgentTaskRow[] {
+    return this.#sql<StoredAgentTask>`
+      UPDATE da_agent_tasks SET error_due_at = NULL
+      WHERE error_due_at <= unixepoch()
+      RETURNING *`
+      .map(toAgentTaskRow)
+      .filter((task) => task.status === "pending");
   }
 
   recordReceivedMessageId(token: string, messageId: string): boolean {
@@ -384,38 +417,47 @@ export class AgentTasks {
   suspendForInput(token: string): boolean {
     return (
       this.#sql`
-        UPDATE da_agent_tasks SET status = 'awaiting-input'
+        UPDATE da_agent_tasks SET
+          status = 'awaiting-input',
+          budget_left = max(0, expires_at - unixepoch()),
+          expires_at = NULL
         WHERE token = ${token} AND status = 'pending'
         RETURNING token`.length > 0
     );
   }
 
-  resumeFromInput(token: string): string | null {
-    const [row] = this.#sql<{ event_id: string }>`
-      UPDATE da_agent_tasks SET status = 'pending'
-      WHERE token = ${token} AND status = 'awaiting-input'
-      RETURNING event_id`;
-    return row?.event_id ?? null;
-  }
-
-  /** End the task, unless it has already ended. */
-  finish(token: string, status: "completed" | "canceled"): boolean {
-    return (
+  resumeFromInput(token: string, answered: boolean): boolean {
+    const task = this.byToken(token);
+    if (!task || isTerminalTaskStatus(task.status)) return false;
+    const parked = task.status === "awaiting-input";
+    if (parked || answered) {
       this.#sql`
-        UPDATE da_agent_tasks
-        SET status = ${status}, completed_at = unixepoch()
-        WHERE token = ${token}
-          AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))
-        RETURNING token`.length > 0
-    );
+        UPDATE da_agent_tasks SET
+          status = 'pending',
+          expires_at = unixepoch() +
+            CASE WHEN ${answered ? 1 : 0} THEN deadline_seconds ELSE budget_left END,
+          budget_left = NULL
+        WHERE token = ${token}`;
+    }
+    return parked;
   }
 
-  delete(token: string): void {
-    this.#sql`DELETE FROM da_agent_tasks WHERE token = ${token}`;
+  finish(token: string, status: "completed" | "canceled"): AgentTaskRow | null {
+    const [row] = this.#sql<StoredAgentTask>`
+      UPDATE da_agent_tasks SET
+        status = ${status}, completed_at = unixepoch(),
+        expires_at = NULL, error_due_at = NULL
+      WHERE token = ${token}
+        AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))
+      RETURNING *`;
+    return row ? toAgentTaskRow(row) : null;
   }
 
-  deleteForAgent(agentName: string): void {
-    this.#sql`DELETE FROM da_agent_tasks WHERE agent_name = ${agentName}`;
+  /** Returns what it deleted. */
+  deleteForAgent(agentName: string): AgentTaskRow[] {
+    return this.#sql<StoredAgentTask>`
+      DELETE FROM da_agent_tasks WHERE agent_name = ${agentName}
+      RETURNING *`.map(toAgentTaskRow);
   }
 
   sweep(olderThanSeconds: number): number {
@@ -435,8 +477,9 @@ export class AgentTasks {
 
 /**
  * Record a pending agent task at dispatch time. Idempotent on the `token` PK so
- * the workflow's `record-task` step can retry (or a duplicate dispatch land)
- * without erroring or clobbering an already-recorded row.
+ * the workflow's `record-tasks` step can retry (or a duplicate dispatch land)
+ * without erroring or clobbering an already-recorded row. An agent unregistered
+ * since the message was routed gets no row.
  */
 export async function createAgentTask(
   input: CreateAgentTaskInput
@@ -485,66 +528,27 @@ export async function getAgentTaskByToken(
 }
 
 /**
- * Whether a 🛑 stop has been recorded for this task.
- *
- * Two readers, both needing the same answer at different moments: the dispatch's
- * pre-send guard (never wake an agent that was already stopped), and a *running*
- * local turn, which re-reads this between steps. The cancel workflow runs on its
- * own request and can't reach into a Durable Object mid-turn, so this row is the
- * only path it has to the agent — see the stop condition in `shared/loop`.
+ * End every working task past its deadline: it is `canceled` from this statement
+ * on, so no answer races it. Returns those whose stop is still to be carried out
+ * (the agent asked, the thread told), each until {@link expiryHandled}.
  */
-export async function isCancelRequested(token: string): Promise<boolean> {
-  const row = await getAgentTaskByToken(token);
-  return Boolean(row?.cancelRequested);
+export async function expireAgentTasks(): Promise<AgentTaskRow[]> {
+  return registry().expireAgentTasks();
+}
+
+/** The stop of a task its deadline ended has been handed over. */
+export async function expiryHandled(token: string): Promise<void> {
+  await registry().expiryHandled(token);
 }
 
 /**
- * Not-yet-completed tasks for a Slack trigger event — the drain check and the
- * reaction backstop read these. Includes `awaiting-input` so a task parked on a
- * human prompt keeps the fan-out from draining early (the 🛑 lingers while any
- * sibling is still working or awaiting an answer).
- */
-export async function getPendingAgentTasksByEventId(
-  eventId: string
-): Promise<AgentTaskRow[]> {
-  return registry().getPendingAgentTasksByEventId(eventId);
-}
-
-/** A non-terminal task of one event, paired with its agent's leg budget. */
-export interface PendingAgentTaskWithDeadline {
-  task: AgentTaskRow;
-  /** `AgentRow.taskDeadlineSeconds`: always a concrete number, never null. */
-  deadlineSeconds: number;
-}
-
-/**
- * The same set as {@link getPendingAgentTasksByEventId}, joined to each task's
- * agent so the ReactionWorkflow can enforce one budget per task rather than one
- * budget per event.
+ * Fill in the A2A Task id once the accept response is known, and report whether
+ * the task was stopped before it had one. The row is written before dispatch
+ * (with `taskId` null), so a callback never outruns it.
  *
- * The join cannot drop a row: a task's agent is a required foreign key, SQLite
- * enforces it in a Durable Object, and `unregisterAgent` deletes the task rows
- * before the agent, so every non-terminal task has an agent row to join to.
- */
-export async function getPendingAgentTasksWithDeadlinesByEventId(
-  eventId: string
-): Promise<PendingAgentTaskWithDeadline[]> {
-  return registry().getPendingAgentTasksWithDeadlinesByEventId(eventId);
-}
-
-/**
- * Fill in the A2A Task id once the accept response is known, and atomically
- * report whether a stop was requested in the meantime. The row is written before
- * dispatch (with `taskId` null) to close the accept→record race, so this
- * backfills the id afterwards. A task the callback already completed is
- * untouched; one it parked on a question is not over, and without its id no
- * stop and no later message could reach it.
- *
- * Returns `true` iff the task was still open **and** `cancel_requested` was
- * already set — i.e. a 🛑 landed during the send and the caller must now honor it
- * by issuing `tasks/cancel`. This single atomic `UPDATE … RETURNING` pairs with
- * {@link markCancelRequested}: SQLite serializes the two, so whichever commits
- * second observes both the taskId and the intent, and exactly one path cancels.
+ * Pairs with {@link markAgentTaskCanceled}, which returns the row's `taskId`: the
+ * two statements are serialized, so whichever comes second sees what the first
+ * wrote, and it is the one that asks the agent to stop.
  */
 export async function updateAgentTaskTaskId(
   token: string,
@@ -553,34 +557,11 @@ export async function updateAgentTaskTaskId(
   return registry().updateAgentTaskTaskId(token, taskId);
 }
 
-/** Outcome of flagging a stop on a task row. */
-export interface MarkCancelResult {
-  /** An open row was matched (false = already completed/purged — nothing to do). */
-  matched: boolean;
-  /** The task's A2A id if the accept already returned it (else null → intent recorded). */
-  taskId: string | null;
-}
-
 /**
- * Flag that a stop was requested for a task, and atomically report the current
- * `taskId`. A completed/purged task is a no-op (`matched: false`); one parked
- * on a question is still open, and is stopped like any other. Pairs with
- * {@link updateAgentTaskTaskId} as the race handshake (§ the two atomic
- * statements): if this returns a non-null `taskId`, the accept already committed
- * and the caller cancels directly; if null, the intent is now recorded and the
- * dispatch's accept path honors it.
- */
-export async function markCancelRequested(
-  token: string
-): Promise<MarkCancelResult> {
-  return registry().markCancelRequested(token);
-}
-
-/**
- * Record why a callback was rejected, so the reaction backstop can surface the
- * reason instead of silence. Conditional on `pending` so a completed task is
- * never reopened. `message` must be a gate-controlled string — never remote
- * payload — since it can be posted to Slack verbatim.
+ * Record why a callback was rejected, so the thread can be told the reason
+ * instead of nothing ({@link takeRejectedAgentTasks}). Conditional on `pending`
+ * so a completed task is never reopened. `message` must be a gate-controlled
+ * string — never remote payload — since it is posted verbatim.
  */
 export async function recordAgentTaskError(
   token: string,
@@ -629,18 +610,25 @@ export async function suspendForInput(token: string): Promise<boolean> {
 }
 
 /**
- * Un-park a task after its human answer is sent back onto it: `awaiting-input`
- * → `pending`, so the resumed turn's callbacks (progress + terminal) are honored
- * again. Conditional on `awaiting-input` so an already-resumed/cancelled row is a
- * no-op.
- *
- * Returns the row's `eventId` when it un-parked, so the caller can wake the
- * ReactionWorkflow: this is the start of a fresh processing leg, and the workflow
- * measures legs with its own timer rather than a stored timestamp, so it has to
- * be told. Null means nothing was un-parked and there is nothing to signal.
+ * Wake a task before something is sent onto it, so the turn's first callbacks
+ * find it working: a joined message, on the budget it had left, or a person's
+ * answer (`answered`), which starts a fresh leg, parked or not. Returns whether
+ * it was parked, so a send the task does not take can park it again.
  */
-export async function resumeFromInput(token: string): Promise<string | null> {
-  return registry().resumeFromInput(token);
+export async function resumeFromInput(
+  token: string,
+  answered = false
+): Promise<boolean> {
+  return registry().resumeFromInput(token, answered);
+}
+
+/**
+ * Take the tasks whose rejected callback has had its retries, to say so in
+ * their threads. Each is returned once, however many callbacks it goes on to
+ * have rejected.
+ */
+export async function takeRejectedAgentTasks(): Promise<AgentTaskRow[]> {
+  return registry().takeRejectedAgentTasks();
 }
 
 /**
@@ -654,44 +642,31 @@ export async function resumeFromInput(token: string): Promise<string | null> {
  * gate already gave up on: a `canceled` row stays canceled.
  */
 export async function completeAgentTask(token: string): Promise<boolean> {
-  return registry().finishAgentTask(token, "completed");
+  return (await registry().finishAgentTask(token, "completed")) !== null;
 }
 
 /**
- * Mark a task canceled — the terminal state for a stop, whoever issued it: a
- * human tapping 🛑, or the gate hitting the agent's own task deadline on a
- * leg that never delivered. The two are indistinguishable to the ledger; the actor is
- * captured in the `[cancel] canceling task` log line instead.
+ * Mark a task canceled: the terminal state for a stop, whoever issued it. A
+ * person's stop writes it here, a deadline in {@link expireAgentTasks}. The two
+ * are indistinguishable to the ledger; the actor is captured in the
+ * `[cancel] canceling task` log line instead.
  *
- * Unlike the old behaviour, this is applied on *every* cancel outcome — including
- * an agent that answered `unsupported` and is still running — and before the
- * agent is asked, so it never waits on the party being stopped. Its eventual
- * callback is dropped at the notification boundary rather than posted, since
- * delivery reads the row again just before it posts, so a stopped run stays
- * stopped from the user's point of view.
+ * Written before the agent is asked, so a stop never waits on the party being
+ * stopped, and whatever it answers. A task with no `taskId` yet ends the same
+ * way: its dispatch finds it over, and asks the agent once the accept names it.
  *
- * Same conditional and same idempotency contract as {@link completeAgentTask}:
- * cancels from `pending` or from `awaiting-input` (a 🛑 on a parked task), and is
- * a no-op against an already-terminal row.
+ * Returns the row it ended, or `null` when the task was already over.
  */
-export async function markAgentTaskCanceled(token: string): Promise<boolean> {
+export async function markAgentTaskCanceled(
+  token: string
+): Promise<AgentTaskRow | null> {
   return registry().finishAgentTask(token, "canceled");
 }
 
 /**
- * Delete a task row by its token PK. Used to clean up a row written *before*
- * dispatch when the dispatch does not end in `accepted` (policy rejection or
- * exhausted retries) — no remote callback will ever arrive for it, so it must
- * not linger as a stale `pending` row for the reaction backstop to scan.
- */
-export async function deleteAgentTask(token: string): Promise<void> {
-  await registry().deleteAgentTask(token);
-}
-
-/**
  * Delete rows older than `olderThanSeconds` (default: the gate's
- * `taskRetentionSeconds`, see `GateOptions`). Called by the nightly maintenance workflow to
- * keep the table from growing unbounded. The local-agent equivalent is
+ * `taskRetentionSeconds`, see `GateOptions`), and the working messages as old, so
+ * neither table grows unbounded. The local-agent equivalent is
  * `DurableTaskStore.sweep`, on the same retention.
  *
  * A row's age is counted from when the task started, and a prompt's deadline

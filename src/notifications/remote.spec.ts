@@ -267,7 +267,7 @@ describe("handleRemoteAgentNotification", () => {
       let stoppedMidFlight = false;
       stubFetch(key, {
         onJwks: async () => {
-          stoppedMidFlight = await markAgentTaskCanceled(NTOK);
+          stoppedMidFlight = (await markAgentTaskCanceled(NTOK)) !== null;
         }
       });
       const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });

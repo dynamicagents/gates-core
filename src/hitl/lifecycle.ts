@@ -71,7 +71,7 @@ export async function markHitlPromptResolved(
  *
  * A prompt left `awaiting` on a finished task is not merely stale. Its controls
  * stay live, and an answer would claim it and send it to an agent that must
- * refuse a continuation on a terminal task. So would the expiry sweep, a week
+ * refuse a continuation on a terminal task. So would its own expiry, a week
  * later. Both would then warn that the task couldn't be continued, pinning it
  * on an agent that did nothing wrong.
  *
@@ -184,23 +184,9 @@ export async function answerHumanPrompt(
  * prompt, and send a timeout onto its task so the agent can finalize. Per-row
  * failures are caught so one bad row never aborts the batch (the flip already
  * happened, so a retry would skip the rest). Old resolved rows are then swept
- * to bound the table.
- *
- * Nothing is flipped while no adapter is installed: an expired row is never
- * expired again, so a sweep that could neither update its prompt nor reach
- * its agent would lose the timeout for good. The rows are left for the next
- * run instead, and the failure is logged at error level.
+ * to bound the table. Called by the registry's alarm, set for the next deadline.
  */
 export async function expireHitlRequests(): Promise<void> {
-  try {
-    adapter();
-  } catch (err) {
-    console.error(
-      "[maintenance] no adapter installed; open prompts are left for the next run",
-      { err: err instanceof Error ? err.message : String(err) }
-    );
-    return;
-  }
   const now = Math.floor(Date.now() / 1000);
   const expired = await expireStaleHitlForms(now);
   for (const row of expired) {
@@ -208,7 +194,7 @@ export async function expireHitlRequests(): Promise<void> {
       await markHitlPromptResolved(row, "expired");
       await timeoutAgentTask(row);
     } catch (err) {
-      console.error("[maintenance] failed to finalize expired HITL prompt", {
+      console.error("[hitl] failed to finalize an expired prompt", {
         requestId: row.requestId,
         error: err instanceof Error ? err.message : String(err)
       });

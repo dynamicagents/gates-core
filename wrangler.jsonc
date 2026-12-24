@@ -19,14 +19,16 @@
     "bindings": [{ "name": "GATE_REGISTRY", "class_name": "GateRegistry" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateRegistry"] }],
-
-  // Core's Maintenance Workflow, under the binding a deploying gate
-  // declares, served by the host Worker's re-export of the class.
   "workflows": [
     {
-      "name": "maintenance-workflow",
-      "binding": "MAINTENANCE_WORKFLOW",
-      "class_name": "MaintenanceWorkflow"
+      "name": "message-workflow",
+      "binding": "MESSAGE_WORKFLOW",
+      "class_name": "MessageWorkflow"
+    },
+    {
+      "name": "cancel-workflow",
+      "binding": "CANCEL_WORKFLOW",
+      "class_name": "CancelWorkflow"
     }
   ]
 }

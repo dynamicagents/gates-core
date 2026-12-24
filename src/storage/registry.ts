@@ -1,12 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import type { MessageRef } from "../contract/conversation.js";
 import type { GateEnv } from "../contract/env.js";
+import { settleDue } from "../turns/due.js";
 import { installedGate } from "../worker/install.js";
 import {
   AgentTasks,
   type AgentTaskRow,
-  type CreateAgentTaskInput,
-  type MarkCancelResult,
-  type PendingAgentTaskWithDeadline
+  type CreateAgentTaskInput
 } from "./agent-tasks.js";
 import {
   Agents,
@@ -23,12 +23,17 @@ import {
   type HitlDraft,
   type HitlFormRow
 } from "./hitl-forms.js";
+import { WorkingMessages } from "./working-messages.js";
+
+/** How long the alarm leaves what it could not settle before trying again. */
+const SETTLE_AGAIN_MS = 60_000;
 
 /**
  * The gate's registry: its channels' names, its agents, their tasks and prompts,
- * and its configuration, on one Durable Object's SQLite. One object per gate
- * (`src/storage/stub.ts` names it), because the tables are joined and one gate
- * serves one workspace, a few indexed statements per message.
+ * the messages that show them working, and its configuration, on one Durable
+ * Object's SQLite. One object per gate (`src/storage/stub.ts` names it), because
+ * the tables are joined and one gate serves one workspace, a few indexed
+ * statements per message.
  *
  * Each table belongs to a ledger class in the module beside this one, which
  * owns its SQL; the methods here only forward, one line each, and what each
@@ -46,6 +51,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
   readonly #agents: Agents;
   readonly #tasks: AgentTasks;
   readonly #forms: HitlForms;
+  readonly #working: WorkingMessages;
   readonly #configs: Configs;
 
   constructor(ctx: DurableObjectState, env: GateEnv) {
@@ -54,6 +60,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
     this.#agents = new Agents(ctx.storage);
     this.#tasks = new AgentTasks(ctx.storage);
     this.#forms = new HitlForms(ctx.storage);
+    this.#working = new WorkingMessages(ctx.storage);
     this.#configs = new Configs(ctx.storage);
     this.#declareBuiltins();
   }
@@ -76,6 +83,41 @@ export class GateRegistry extends DurableObject<GateEnv> {
         contextScope: options.defaultContextScope
       }
     );
+  }
+
+  /**
+   * Whatever is due (`src/turns/due.ts`): a task past its deadline, a rejected
+   * callback nobody made good, a prompt past its TTL, a message still showing
+   * work. Never cleared by what settles one early: an alarm that finds nothing
+   * due sets the next.
+   */
+  override async alarm(): Promise<void> {
+    await settleDue();
+    const due = this.#nextDue();
+    if (due === null) return;
+    // What is due still could not be settled, and would fire again at once.
+    const now = Date.now();
+    await this.ctx.storage.setAlarm(due > now ? due : now + SETTLE_AGAIN_MS);
+  }
+
+  /** When something is next due, in unix milliseconds. */
+  #nextDue(): number | null {
+    const due = [
+      this.#tasks.nextDue(),
+      this.#forms.nextDue(),
+      this.#working.nextDue()
+    ].filter((at) => at !== null);
+    return due.length > 0 ? Math.min(...due) * 1000 : null;
+  }
+
+  /**
+   * Set the alarm for what is due first, after a write that can bring it forward.
+   * At the time itself even when that has passed, never later: a busy gate writes
+   * more often than any delay given here, and would put its alarm off for good.
+   */
+  #setAlarm(): void {
+    const due = this.#nextDue();
+    if (due !== null) void this.ctx.storage.setAlarm(due);
   }
 
   // Channels: src/storage/channels.ts
@@ -126,14 +168,16 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   /**
    * Children first: SQLite enforces foreign keys in a Durable Object, so an
-   * agent anything still references cannot be deleted.
+   * agent anything still references cannot be deleted. Its open tasks go with it,
+   * so their messages are looked at for having no work left to show.
    */
   unregisterAgent(name: string): void {
     this.ctx.storage.transactionSync(() => {
       this.#forms.deleteForAgent(name);
-      this.#tasks.deleteForAgent(name);
+      this.#working.checkNow(this.#tasks.deleteForAgent(name));
       this.#agents.delete(name);
     });
+    this.#setAlarm();
   }
 
   detachAgentChannel(agentName: string, channelId: string): void {
@@ -144,6 +188,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   createAgentTask(task: CreateAgentTaskInput): void {
     this.#tasks.create(task);
+    this.#setAlarm();
   }
 
   getPendingAgentTasksByMessage(
@@ -165,26 +210,25 @@ export class GateRegistry extends DurableObject<GateEnv> {
     return this.#tasks.byToken(token);
   }
 
-  getPendingAgentTasksByEventId(eventId: string): AgentTaskRow[] {
-    return this.#tasks.pendingByEventId(eventId);
+  expireAgentTasks(): AgentTaskRow[] {
+    return this.#tasks.expire();
   }
 
-  getPendingAgentTasksWithDeadlinesByEventId(
-    eventId: string
-  ): PendingAgentTaskWithDeadline[] {
-    return this.#tasks.pendingWithDeadlinesByEventId(eventId);
+  expiryHandled(token: string): void {
+    this.#tasks.expiryHandled(token);
   }
 
   updateAgentTaskTaskId(token: string, taskId: string): boolean {
     return this.#tasks.setTaskId(token, taskId);
   }
 
-  markCancelRequested(token: string): MarkCancelResult {
-    return this.#tasks.markCancelRequested(token);
-  }
-
   recordAgentTaskError(token: string, message: string): void {
     this.#tasks.recordError(token, message);
+    this.#setAlarm();
+  }
+
+  takeRejectedAgentTasks(): AgentTaskRow[] {
+    return this.#tasks.takeRejected();
   }
 
   recordReceivedMessageId(token: string, messageId: string): boolean {
@@ -195,26 +239,45 @@ export class GateRegistry extends DurableObject<GateEnv> {
     return this.#tasks.suspendForInput(token);
   }
 
-  resumeFromInput(token: string): string | null {
-    return this.#tasks.resumeFromInput(token);
+  resumeFromInput(token: string, answered: boolean): boolean {
+    const parked = this.#tasks.resumeFromInput(token, answered);
+    this.#setAlarm();
+    return parked;
   }
 
-  finishAgentTask(token: string, status: "completed" | "canceled"): boolean {
+  finishAgentTask(
+    token: string,
+    status: "completed" | "canceled"
+  ): AgentTaskRow | null {
     return this.#tasks.finish(token, status);
   }
 
-  deleteAgentTask(token: string): void {
-    this.#tasks.delete(token);
+  sweepAgentTasks(olderThanSeconds: number): number {
+    this.#working.sweep(olderThanSeconds);
+    return this.#tasks.sweep(olderThanSeconds);
   }
 
-  sweepAgentTasks(olderThanSeconds: number): number {
-    return this.#tasks.sweep(olderThanSeconds);
+  // Working messages: src/storage/working-messages.ts
+
+  saveWorkingMessage(message: MessageRef): void {
+    this.#working.save(message);
+    this.#setAlarm();
+  }
+
+  takeDueWorkingMessages(): MessageRef[] {
+    return this.#working.takeDue();
+  }
+
+  deleteWorkingMessage(message: MessageRef): void {
+    this.#working.delete(message);
   }
 
   // Prompts: src/storage/hitl-forms.ts
 
   createHitlForm(form: CreateHitlFormInput): boolean {
-    return this.#forms.create(form);
+    const created = this.#forms.create(form);
+    this.#setAlarm();
+    return created;
   }
 
   getHitlForm(requestId: string): HitlFormRow | null {

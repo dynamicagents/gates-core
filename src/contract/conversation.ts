@@ -40,3 +40,6 @@ export type ChannelRef = Pick<ConversationRef, "channelId">;
 
 /** Where to post into an existing conversation: a reply, a prompt, a notice. */
 export type ReplyRef = Pick<ConversationRef, "channelId" | "replyThreadId">;
+
+/** One message, as what a stop is put on or a sign of work is shown on. */
+export type MessageRef = Pick<ConversationRef, "channelId" | "messageId">;

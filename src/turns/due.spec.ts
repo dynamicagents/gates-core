@@ -1,0 +1,332 @@
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { choiceForm } from "../../test/helpers/hitl.js";
+import {
+  CHANNEL,
+  noticesOf,
+  refused,
+  registerWoken,
+  shownOn,
+  stubAgents,
+  taskOf,
+  turnOf,
+  watchWorkflows,
+  type StubbedAgents
+} from "../../test/helpers/turns.js";
+import {
+  completeAgentTask,
+  getAgentTaskByToken,
+  recordAgentTaskError,
+  suspendForInput
+} from "../storage/agent-tasks.js";
+import { unregisterAgent, updateAgent } from "../storage/agents.js";
+import { createHitlForm, getHitlForm } from "../storage/hitl-forms.js";
+import { registry } from "../storage/stub.js";
+import {
+  __resetGateForTests,
+  installTestAdapter,
+  registrySql,
+  type TestAdapter,
+  useStorageReset
+} from "../testing/index.js";
+import { receiveTurn } from "./receive.js";
+
+/** What the registry's alarm settles, and when it is set to. */
+
+useStorageReset();
+
+let adapter: TestAdapter;
+let agents: StubbedAgents;
+
+const turn = turnOf("1.1");
+const HOUR = 60 * 60;
+
+beforeEach(() => {
+  adapter = installTestAdapter();
+  agents = stubAgents();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Let time pass for the registry, by moving what it recorded into the past. */
+async function pass(seconds: number): Promise<void> {
+  await registrySql(
+    `UPDATE da_agent_tasks SET created_at = created_at - ${seconds},
+       expires_at = expires_at - ${seconds}, error_due_at = error_due_at - ${seconds}`
+  );
+  await registrySql(
+    `UPDATE da_working_messages SET shown_at = shown_at - ${seconds},
+       check_at = check_at - ${seconds}`
+  );
+}
+
+/** Seconds until the alarm, or null for none. */
+const alarmIn = () =>
+  runInDurableObject(registry(), async (_registry, state) => {
+    const at = await state.storage.getAlarm();
+    return at === null ? null : Math.round((at - Date.now()) / 1000);
+  });
+
+const ring = () => runDurableObjectAlarm(registry());
+
+describe("a task past its deadline", () => {
+  it("is stopped by the alarm itself, its agent asked and its thread told", async () => {
+    await registerWoken(["alpha"], 1);
+    await using flows = await watchWorkflows();
+
+    await receiveTurn(turn);
+    await flows.stopsDone(1);
+
+    expect((await taskOf(turn, "alpha"))?.status).toBe("canceled");
+    expect(agents.calls.map(({ method }) => method)).toEqual([
+      "SendMessage",
+      "CancelTask"
+    ]);
+    expect(noticesOf(adapter)).toEqual([
+      "⏱️ *Agent alpha* didn't reply within the 1 second limit, so the gate stopped it. Any later reply will be discarded."
+    ]);
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
+  });
+
+  it("is told of once, whether or not its agent takes the stop", async () => {
+    await registerWoken(["alpha"], HOUR);
+    agents.onCancel = () => refused(-32004);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    // The limit it was held to, whatever the agent's has become since.
+    await updateAgent("alpha", { taskDeadlineSeconds: 2 * HOUR });
+
+    await pass(HOUR + 1);
+    await ring();
+    await ring();
+    await flows.stopsDone(1);
+
+    expect(await flows.stops.get()).toHaveLength(1);
+    expect(noticesOf(adapter)).toEqual([
+      expect.stringContaining("the 1 hour limit")
+    ]);
+  });
+
+  it("leaves a sibling with time left to run, and the message showing it", async () => {
+    await registerWoken(["short"], 600);
+    await registerWoken(["long"], 2 * HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+
+    await pass(601);
+    await ring();
+    await flows.stopsDone(1);
+    expect((await taskOf(turn, "short"))?.status).toBe("canceled");
+    expect((await taskOf(turn, "long"))?.status).toBe("pending");
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
+
+    await pass(2 * HOUR);
+    await ring();
+    await flows.stopsDone(2);
+    expect((await taskOf(turn, "long"))?.status).toBe("canceled");
+    // Maybe twice: the alarm looked at the message as well.
+    expect(shownOn(adapter)).toContain("workEnded 1.1");
+    expect(noticesOf(adapter)).toHaveLength(2);
+  });
+
+  it("never ends while it is parked on a person", async () => {
+    await registerWoken(["alpha"], 600);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    await suspendForInput((await taskOf(turn, "alpha"))!.token);
+
+    await pass(24 * HOUR);
+    await ring();
+
+    expect((await taskOf(turn, "alpha"))?.status).toBe("awaiting-input");
+    expect(noticesOf(adapter)).toEqual([]);
+  });
+
+  it("stays due until a Workflow has its stop", async () => {
+    await registerWoken(["alpha"], HOUR);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    await pass(HOUR + 1);
+    const create = vi
+      .spyOn(env.CANCEL_WORKFLOW, "create")
+      .mockRejectedValue(new Error("workflows unavailable"));
+
+    await ring();
+    // Over at its deadline all the same: a reply after it is not let through.
+    expect((await taskOf(turn, "alpha"))?.status).toBe("canceled");
+    expect(noticesOf(adapter)).toEqual([]);
+    expect(await alarmIn()).toBeGreaterThan(50);
+    expect(await alarmIn()).toBeLessThanOrEqual(60);
+
+    create.mockRestore();
+    await ring();
+    await flows.stopsDone(1);
+    expect(noticesOf(adapter)).toHaveLength(1);
+  });
+});
+
+describe("a reply the gate turned away", () => {
+  beforeEach(async () => {
+    await registerWoken(["alpha"], 2 * HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+  });
+
+  it("is told of once its sender's retries are over, and stops nothing", async () => {
+    const { token } = (await taskOf(turn, "alpha"))!;
+    // However far into the task it happens.
+    await pass(HOUR);
+    await recordAgentTaskError(token, "bad signature");
+    await ring();
+    expect(noticesOf(adapter)).toEqual([]);
+
+    await pass(6 * 60);
+    await ring();
+    await ring();
+    expect(noticesOf(adapter)).toEqual([
+      "*Agent alpha* failed to deliver a reply: bad signature. If you don't hear back, please contact the agent developer."
+    ]);
+    expect((await getAgentTaskByToken(token))?.status).toBe("pending");
+  });
+});
+
+describe("a prompt past its time", () => {
+  it("expires at it, and its agent is told", async () => {
+    await registerWoken(["alpha"], HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const { token } = (await taskOf(turn, "alpha"))!;
+    await suspendForInput(token);
+
+    await createHitlForm({
+      requestId: "req-1",
+      token,
+      taskId: "task-alpha",
+      contextId: "ctx-1",
+      agentName: "alpha",
+      channelId: CHANNEL,
+      replyThreadId: null,
+      request: choiceForm("req-1"),
+      deadlineAt: Math.floor(Date.now() / 1000) + 1
+    });
+    await vi.waitFor(
+      async () =>
+        expect((await getAgentTaskByToken(token))?.status).toBe("pending"),
+      5_000
+    );
+
+    expect((await getHitlForm("req-1"))?.status).toBe("expired");
+    expect(agents.calls.at(-1)?.message).toMatchObject({
+      messageId: `${token}:t:req-1`,
+      taskId: "task-alpha"
+    });
+  });
+});
+
+describe("a message still showing its work", () => {
+  beforeEach(async () => {
+    await registerWoken(["alpha"], 24 * HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+  });
+
+  it("has it taken off once its agent is unregistered, its task with it", async () => {
+    await unregisterAgent("alpha");
+
+    await vi.waitFor(
+      () =>
+        expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]),
+      5_000
+    );
+    await vi.waitFor(async () => expect(await alarmIn()).toBeNull(), 5_000);
+  });
+
+  it("is looked at again when nothing took it off, ever more rarely", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The task ended, and whatever was to take the work off never got to it.
+    await completeAgentTask((await taskOf(turn, "alpha"))!.token);
+    adapter.failing.add("workEnded");
+
+    await pass(15 * 60);
+    await ring();
+    expect(shownOn(adapter)).toHaveLength(2);
+    expect(await alarmIn()).toBeGreaterThan(14 * 60);
+
+    await pass(HOUR);
+    await ring();
+    expect(shownOn(adapter)).toHaveLength(3);
+    expect(await alarmIn()).toBeGreaterThan(HOUR);
+
+    adapter.failing.delete("workEnded");
+    await pass(2 * HOUR);
+    await ring();
+    expect(shownOn(adapter)).toHaveLength(4);
+    expect(await alarmIn()).toBeNull();
+  });
+
+  it("is left alone while a task of it is open", async () => {
+    await pass(15 * 60);
+    await ring();
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
+  });
+});
+
+describe("the alarm", () => {
+  it("is set for what is due first, and never put off by more work", async () => {
+    await registerWoken(["alpha"], 600);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    expect(await alarmIn()).toBeLessThanOrEqual(600);
+    expect(await alarmIn()).toBeGreaterThan(590);
+
+    // Overdue, on a gate whose every message sets the alarm once more.
+    await pass(601);
+    await receiveTurn(turnOf("2.1"));
+    await flows.stopsDone(1);
+    expect((await taskOf(turn, "alpha"))?.status).toBe("canceled");
+  });
+
+  it("drops the rows nothing is owed to any more", async () => {
+    await registerWoken(["alpha"], 600);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const { token } = (await taskOf(turn, "alpha"))!;
+    await completeAgentTask(token);
+
+    await pass(31 * 24 * HOUR);
+    await ring();
+
+    expect(await getAgentTaskByToken(token)).toBeNull();
+  });
+
+  it("ends and tells nothing while no adapter is installed", async () => {
+    await registerWoken(["alpha"], 600);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    __resetGateForTests();
+
+    await pass(601);
+    await ring();
+
+    expect((await taskOf(turn, "alpha"))?.status).toBe("pending");
+    expect(error).toHaveBeenCalled();
+    expect(await alarmIn()).toBeGreaterThan(50);
+  });
+});

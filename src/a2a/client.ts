@@ -346,7 +346,7 @@ export async function cancelA2ARemote(
     // Every other code falls through to `error` on purpose: only the three
     // outcomes above say the agent has stopped or never will, and anything else
     // leaves it possibly still running. That changes what the user is told, not
-    // the ledger — `cancelAndReconcile` has made the row terminal before this
+    // the ledger — `cancelTaskRow` has made the row terminal before this
     // call, so a callback the agent still sends is dropped either way.
     return { kind: "error", message: info.message };
   }

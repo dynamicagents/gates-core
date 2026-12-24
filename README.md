@@ -2,8 +2,9 @@
 
 The platform-agnostic core of a Dynamic Agents gate on Cloudflare Workers.
 It holds what every gate does whatever platform people talk on: agent auth, the
-A2A crossing, dispatch, push notifications, human-in-the-loop prompts and
-routing. An adapter plugs in through one contract, `GateAdapter`.
+A2A crossing, routing, the life of a turn from a message to its last task's end,
+push notifications and human-in-the-loop prompts. An adapter plugs in through one
+contract, `GateAdapter`.
 
 ```text
 @dynamicagents/g2a-protocol  ->  gates-core  ->  gates-adapters (/slack)  ->  a deploying gate
@@ -41,6 +42,21 @@ core, so the check could never fail for an adapter published on its own. The
 contract and what each member must do are in
 [`src/contract/adapter.ts`](src/contract/adapter.ts).
 
+The adapter's ingress verifies what the platform sent, puts it in core's terms and
+hands it over, off the platform's ack:
+
+```ts
+import { receiveStop, receiveTurn } from "@dynamicagents/gates-core/turns";
+
+ctx.waitUntil(receiveTurn(turn)); // someone posted a message
+ctx.waitUntil(receiveStop(stop)); // someone stopped what a message started
+```
+
+Core does the rest and calls the adapter to show it: which agents the message
+wakes, whether it joins a task already open, their deadlines, what the thread is
+told when one can't be reached. `workStarted` and `workEnded` say when a message
+has agents working on it, and when it no longer does.
+
 The deploying gate installs it once, at the top level of its Worker entry
 module, so Workflow and Durable Object isolates that load the same module have
 it too:
@@ -64,8 +80,9 @@ const gate = createGate({
 // entry module's exports. Re-exporting each class by name, rather than
 // destructuring one off `gate`, also lets `wrangler types` name it in `Env`.
 export {
+  CancelWorkflow,
   GateRegistry,
-  MaintenanceWorkflow
+  MessageWorkflow
 } from "@dynamicagents/gates-core/worker";
 
 export default {
@@ -82,8 +99,7 @@ export default {
 `gate.handle` serves the public JWKS, the agents' push callback
 (`/a2a/notifications`) and the adapter's built-in routes, and returns `null`
 for anything else, which is the adapter's ingress to route. `gate.scheduled`
-runs the adapter's own cron hook, then starts the Maintenance Workflow, which
-the deployment binds as `MAINTENANCE_WORKFLOW` to class `MaintenanceWorkflow`.
+runs the adapter's own cron hook, for an adapter that has one: core needs no cron.
 The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.ts)),
 and what the deployment decides is `GateOptions`
 ([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
@@ -110,7 +126,18 @@ one Durable Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY
 "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateRegistry"] }]
 ```
 
-It creates and changes its own tables as it starts, and writes a row for each
+Each message and each stop is carried out by a Workflow of core's, which the
+deployment binds too:
+
+```jsonc
+// wrangler.jsonc
+"workflows": [
+  { "name": "message-workflow", "binding": "MESSAGE_WORKFLOW", "class_name": "MessageWorkflow" },
+  { "name": "cancel-workflow", "binding": "CANCEL_WORKFLOW", "class_name": "CancelWorkflow" }
+]
+```
+
+The registry creates and changes its own tables as it starts, and writes a row for each
 built-in agent the adapter declares, so a gate has no database to create, no
 schema to migrate and nothing to seed.
 
@@ -120,18 +147,19 @@ isolate.
 
 ## Subpaths
 
-| subpath           | what it is                                                                             |
-| ----------------- | -------------------------------------------------------------------------------------- |
-| `.`               | the adapter contract: `defineAdapter`, `GateAdapter`, the types                        |
-| `./worker`        | `createGate`, `GateRegistry`, `MaintenanceWorkflow`, `adapter()` / `gateOptions()`     |
-| `./auth`          | the gate's tokens and public JWKS, and the push-callback check                         |
-| `./a2a`           | agent cards, endpoint and card verification, the A2A client, task views                |
-| `./dispatch`      | sending a turn to an agent, joining, answering, timing out and cancelling its task     |
-| `./notifications` | the push callback and the delivery of a task's updates to the channel                  |
-| `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire) |
-| `./storage`       | reading and writing the registry, `recordVerifiedOrigin`, and `applySteps`             |
-| `./routing`       | which agents a channel message wakes                                                   |
-| `./testing`       | spec isolation only, see [Testing](#testing)                                           |
+| subpath           | what it is                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| `.`               | the adapter contract: `defineAdapter`, `GateAdapter`, the types                                  |
+| `./worker`        | `createGate`, `GateRegistry`, `MessageWorkflow`, `CancelWorkflow`, `adapter()` / `gateOptions()` |
+| `./turns`         | `receiveTurn` and `receiveStop`: what an adapter's ingress hands a message or a stop to          |
+| `./auth`          | the gate's tokens and public JWKS, and the push-callback check                                   |
+| `./a2a`           | agent cards, endpoint and card verification, the A2A client, task views                          |
+| `./dispatch`      | what core sends an agent about a task: a turn, an answer, a stop, a prompt's expiry              |
+| `./notifications` | the push callback and the delivery of a task's updates to the channel                            |
+| `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire)           |
+| `./storage`       | reading and writing the registry, `recordVerifiedOrigin`, and `applySteps`                       |
+| `./routing`       | which agents a channel message wakes                                                             |
+| `./testing`       | spec isolation only, see [Testing](#testing)                                                     |
 
 `recordVerifiedOrigin` pins the gate's public origin, the issuer of every token
 core mints; call it only from a request the adapter has already authenticated.

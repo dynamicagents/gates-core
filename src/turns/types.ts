@@ -1,0 +1,45 @@
+import type { ConversationRef, MessageRef } from "../contract/conversation.js";
+import type { TurnAuthor } from "../dispatch/turn.js";
+import type { ResolvedTarget } from "../routing/resolve.js";
+import type { AgentTaskRow } from "../storage/agent-tasks.js";
+
+/** A message as the adapter hands it to core: what was said, where, by whom. */
+export interface InboundTurn {
+  /** The platform's id for this delivery: a redelivery of it is dropped. */
+  eventId: string;
+  ref: ConversationRef;
+  /** The text the agents read, before the `<turn>` wrapper. */
+  text: string;
+  /** The text agents' names are looked for in, when it is not `text`. */
+  routingText?: string;
+  author: TurnAuthor;
+  /**
+   * Whom a question the turn's task asks should mention: its author, or
+   * `STARTED_BY_PROCESS` for a turn no person asked for, an edit say.
+   */
+  startedBy: string;
+}
+
+/** What a MessageWorkflow is started with. Frozen, as its steps are. */
+export interface MessageWorkflowParams {
+  turn: InboundTurn;
+  /** The agents the message wakes, resolved once. Never empty. */
+  targets: ResolvedTarget[];
+  /** Whether the message already shows agents working on it. */
+  shown: boolean;
+}
+
+/** A person's stop, put on the message that started the work. */
+export interface InboundStop {
+  /** The platform's id for this delivery: a redelivery of it is dropped. */
+  eventId: string;
+  message: MessageRef;
+  /** The platform's user who stopped it, for the logs. */
+  userId: string;
+}
+
+/**
+ * What a CancelWorkflow is started with: a person's stop, or a task its deadline
+ * has ended. Frozen, as its steps are.
+ */
+export type CancelWorkflowParams = InboundStop | { expired: AgentTaskRow };

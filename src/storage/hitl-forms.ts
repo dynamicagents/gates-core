@@ -77,7 +77,7 @@ export interface HitlFormRow {
    */
   draftsJson: Record<string, HitlDraft> | null;
   createdAt: number;
-  /** Unix-seconds expiry. The maintenance sweep expires an `awaiting` row past it. */
+  /** Unix-seconds expiry. The registry's alarm expires an `awaiting` row at it. */
   deadlineAt: number;
   answeredAt: number | null;
 }
@@ -283,8 +283,16 @@ export class HitlForms {
   expire(now: number): HitlFormRow[] {
     return this.#sql<StoredHitlForm>`
       UPDATE da_hitl_forms SET status = 'expired'
-      WHERE status = 'awaiting' AND deadline_at < ${now}
+      WHERE status = 'awaiting' AND deadline_at <= ${now}
       RETURNING *`.map(toHitlFormRow);
+  }
+
+  /** When the next open prompt passes its TTL, in unix seconds. */
+  nextDue(): number | null {
+    const [row] = this.#sql<{ due: number | null }>`
+      SELECT min(deadline_at) AS due FROM da_hitl_forms
+      WHERE status = 'awaiting'`;
+    return row?.due ?? null;
   }
 
   deleteForAgent(agentName: string): void {
@@ -474,8 +482,8 @@ export async function cancelHitlFormsByToken(
 
 /**
  * Expire every `awaiting` prompt whose deadline has passed. Returns the expired
- * rows so the maintenance sweep can update each Slack prompt and signal a
- * timeout back onto its A2A task.
+ * rows so the caller can update each prompt and signal a timeout back onto its
+ * A2A task.
  */
 export async function expireStaleHitlForms(
   now: number

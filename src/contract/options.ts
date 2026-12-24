@@ -35,8 +35,8 @@ export interface GateOptions {
    */
   adminChannelId: string;
   /**
-   * How long a human-in-the-loop prompt stays open before the maintenance sweep
-   * expires it and sends the agent a timeout.
+   * How long a human-in-the-loop prompt stays open before the gate expires it
+   * and sends the agent a timeout.
    */
   hitlTtlSeconds: number;
   /**

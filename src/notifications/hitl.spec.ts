@@ -348,7 +348,7 @@ describe("deliverTask: HITL input-required branch", () => {
     });
     await deliver(idle);
     // An answer or a joined message resumed it.
-    expect(await resumeFromInput("tok-del")).toBe("Ev1");
+    expect(await resumeFromInput("tok-del")).toBe(true);
 
     await deliver(idle);
 
@@ -374,14 +374,13 @@ describe("deliverTask: HITL input-required branch", () => {
     expect(updates[0].state).toBe("closed");
   });
 
-  it("ends the budget's leg where it parks", async () => {
+  it("stops the task's clock where it parks", async () => {
     await deliver(hitlTask("req-leg"));
 
-    expect(
-      adapter.calls
-        .filter((c) => c.method === "taskLedgerChanged")
-        .map((c) => c.args)
-    ).toEqual([["Ev1", {}]]);
+    expect(await getAgentTaskByToken("tok-del")).toMatchObject({
+      status: "awaiting-input",
+      expiresAt: null
+    });
   });
 
   it("keeps a parked row parked through a late progress line", async () => {
@@ -452,8 +451,8 @@ describe("deliverTask: a prompt names whoever started the task", () => {
     // the column: the sentinel it backfilled with, written here as raw SQL
     // because the types make it unrepresentable through `createAgentTask`.
     await registrySql(
-      `INSERT INTO da_agent_tasks (token, task_id, agent_name, channel_id, message_id, reply_thread_id, thread_key, event_id, started_by, context_id)
-       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1')`,
+      `INSERT INTO da_agent_tasks (token, task_id, agent_name, channel_id, message_id, reply_thread_id, thread_key, event_id, started_by, context_id, deadline_seconds)
+       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1', 3600)`,
       STARTED_BY_UNKNOWN
     );
 
@@ -493,7 +492,7 @@ describe("deliverTask: a prompt names whoever started the task", () => {
       answeredBy: OTHER,
       answers: { q1: { optionIds: [HITL_APPROVE_OPTION_ID] } }
     });
-    expect(await resumeFromInput("tok-del")).toBe("Ev1");
+    expect(await resumeFromInput("tok-del")).toBe(true);
 
     await deliver(approvalTask("req-ap-second"));
 

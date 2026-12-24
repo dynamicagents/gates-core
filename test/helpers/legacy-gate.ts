@@ -3,7 +3,6 @@ import {
   contextIdFor,
   dispatchToAgent as dispatch,
   type DispatchAgentRef,
-  type DispatchMetadata,
   type DispatchResult
 } from "../../src/dispatch/dispatch.js";
 import { recordVerifiedOrigin } from "../../src/storage/configs.js";
@@ -45,7 +44,6 @@ export interface LegacyDispatchPayload {
     slackUserId: string;
     displayName: string | null;
   };
-  metadata: DispatchMetadata;
 }
 
 /**
@@ -69,25 +67,11 @@ export async function dispatchToAgent(
       text: p.text,
       ref,
       channelName: p.channelName,
-      author: { id: p.user.slackUserId, displayName: p.user.displayName },
-      metadata: p.metadata
+      author: { id: p.user.slackUserId, displayName: p.user.displayName }
     },
     await contextIdFor(agent, "thread", ref)
   );
 }
-
-/**
- * Stands in for the Slack gate's ReactionWorkflow binding, which the
- * spec stubs so a park or wake does not reach a real instance. Core nudges the
- * adapter instead (`taskLedgerChanged`), so nothing ever calls this.
- */
-export const env = {
-  REACTION_WORKFLOW: {
-    async get(_id: string): Promise<WorkflowInstance> {
-      throw new Error("core never signals a ReactionWorkflow");
-    }
-  }
-};
 
 // Every core path needs an installed adapter; the spec predates there being one.
 beforeEach(() => {

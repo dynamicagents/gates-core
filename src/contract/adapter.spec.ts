@@ -38,7 +38,8 @@ function inertAdapter(contractVersion?: number): GateAdapter {
     askHuman: unused,
     updateHumanPrompt: unused,
     notify: unused,
-    taskLedgerChanged: async () => {}
+    workStarted: unused,
+    workEnded: unused
   });
 }
 

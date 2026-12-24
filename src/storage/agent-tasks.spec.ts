@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { registerAgent } from "./agents.js";
+import { registerAgent, updateAgent } from "./agents.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
@@ -8,13 +8,14 @@ import {
   completeAgentTask,
   recordReceivedMessageId,
   updateAgentTaskTaskId,
-  markCancelRequested,
+  expireAgentTasks,
+  expiryHandled,
+  recordAgentTaskError,
+  resumeFromInput,
+  takeRejectedAgentTasks,
   markAgentTaskCanceled,
   suspendForInput,
   isTerminalTaskStatus,
-  getPendingAgentTasksByEventId,
-  getPendingAgentTasksWithDeadlinesByEventId,
-  deleteAgentTask,
   sweepStaleAgentTasks,
   type CreateAgentTaskInput
 } from "./agent-tasks.js";
@@ -156,15 +157,6 @@ describe("agent-tasks model", () => {
     expect((await getAgentTaskByToken("tok-upd"))?.taskId).toBe(
       "task-remote-9"
     );
-  });
-
-  it("deletes a row by token, and is a no-op on an unknown token", async () => {
-    await createAgentTask(input("tok-del"));
-    expect(await getAgentTaskByToken("tok-del")).not.toBeNull();
-    await deleteAgentTask("tok-del");
-    expect(await getAgentTaskByToken("tok-del")).toBeNull();
-    // Deleting a token that was never written (or already gone) must not throw.
-    await expect(deleteAgentTask("tok-nope")).resolves.toBeUndefined();
   });
 
   it("sweeps only rows older than the cutoff", async () => {
@@ -352,108 +344,180 @@ describe("agent-tasks model", () => {
     });
   });
 
-  describe("getPendingAgentTasksWithDeadlinesByEventId", () => {
-    it("pairs each non-terminal task with its own agent's leg budget", async () => {
-      // One agent on the gate default, one that was registered with its own.
-      await registerAgent({
-        name: "slowagent",
-        kind: "remote",
-        a2aEndpoint: "https://slow.example.com/a2a",
-        tenantId: "main",
-        notifyOn: "mention",
-        taskDeadlineSeconds: 7200
+  describe("a stop and the accept that names the task", () => {
+    // Two statements the table serializes: whichever comes second sees what the
+    // first wrote, and it is the one that asks the agent to stop.
+    it("gives the stop the task's id, when the accept came first", async () => {
+      await createAgentTask(input("acc-first", { taskId: null }));
+      expect(await updateAgentTaskTaskId("acc-first", "task-1")).toBe(false);
+      expect(await markAgentTaskCanceled("acc-first")).toMatchObject({
+        taskId: "task-1"
       });
-      await createAgentTask(input("dl-live", { eventId: "EvDl" }));
-      await createAgentTask(input("dl-parked", { eventId: "EvDl" }));
-      await suspendForInput("dl-parked");
-      await createAgentTask(input("dl-done", { eventId: "EvDl" }));
-      await completeAgentTask("dl-done");
-      await createAgentTask(
-        input("dl-slow", { eventId: "EvDl", agentName: "slowagent" })
-      );
-
-      const rows = await getPendingAgentTasksWithDeadlinesByEventId("EvDl");
-      // Exactly the set the un-joined read returns — a parked task is still in
-      // flight, a completed one is not, and the join drops neither nor invents one.
-      const plain = await getPendingAgentTasksByEventId("EvDl");
-      expect(rows.map((r) => r.task.token).sort()).toEqual(
-        plain.map((r) => r.token).sort()
-      );
-      expect(rows.map((r) => r.task.token).sort()).toEqual([
-        "dl-live",
-        "dl-parked",
-        "dl-slow"
-      ]);
-
-      const budgets = new Map(
-        rows.map((r) => [r.task.token, r.deadlineSeconds])
-      );
-      expect(budgets.get("dl-live")).toBe(DEFAULT_TASK_DEADLINE_SECONDS);
-      expect(budgets.get("dl-parked")).toBe(DEFAULT_TASK_DEADLINE_SECONDS);
-      expect(budgets.get("dl-slow")).toBe(7200);
-    });
-  });
-
-  describe("cancel handshake (markCancelRequested / updateAgentTaskTaskId)", () => {
-    it("markCancelRequested returns the taskId when the accept already committed", async () => {
-      await createAgentTask(input("mc-a", { taskId: "task-x" }));
-      const res = await markCancelRequested("mc-a");
-      expect(res).toEqual({ matched: true, taskId: "task-x" });
-      expect((await getAgentTaskByToken("mc-a"))?.cancelRequested).toBe(1);
     });
 
-    it("markCancelRequested records intent (null taskId) before the accept", async () => {
-      await createAgentTask(input("mc-b", { taskId: null }));
-      const res = await markCancelRequested("mc-b");
-      expect(res).toEqual({ matched: true, taskId: null });
-      expect((await getAgentTaskByToken("mc-b"))?.cancelRequested).toBe(1);
-    });
-
-    it("markCancelRequested is a no-op (matched:false) on a completed/unknown row", async () => {
-      await createAgentTask(input("mc-c"));
-      await completeAgentTask("mc-c");
-      expect(await markCancelRequested("mc-c")).toEqual({
-        matched: false,
+    it("tells the accept of the stop, when the stop came first", async () => {
+      await createAgentTask(input("stop-first", { taskId: null }));
+      expect(await markAgentTaskCanceled("stop-first")).toMatchObject({
         taskId: null
       });
-      expect(await markCancelRequested("mc-nope")).toEqual({
-        matched: false,
-        taskId: null
+      expect(await updateAgentTaskTaskId("stop-first", "task-2")).toBe(true);
+      expect(await getAgentTaskByToken("stop-first")).toMatchObject({
+        status: "canceled",
+        taskId: "task-2"
       });
     });
 
-    it("both reach a task its agent parked before the accept returned", async () => {
+    it("names a task its agent parked before the accept returned", async () => {
       // Parked is not over: without its id, no stop could reach the agent, and
       // the next message would start a second task beside this one.
       await createAgentTask(input("parked", { taskId: null }));
       await suspendForInput("parked");
       expect(await updateAgentTaskTaskId("parked", "task-p")).toBe(false);
-      expect(await markCancelRequested("parked")).toEqual({
-        matched: true,
+      expect(await markAgentTaskCanceled("parked")).toMatchObject({
         taskId: "task-p"
       });
     });
 
-    it("updateAgentTaskTaskId reports a stop that landed during the send", async () => {
-      // No stop yet → backfills and reports false.
-      await createAgentTask(input("upd-clean", { taskId: null }));
-      expect(await updateAgentTaskTaskId("upd-clean", "task-1")).toBe(false);
-
-      // Stop recorded first (accept-then-tap handshake) → reports true.
-      await createAgentTask(input("upd-stop", { taskId: null }));
-      await markCancelRequested("upd-stop");
-      expect(await updateAgentTaskTaskId("upd-stop", "task-2")).toBe(true);
+    it("tells the accept nothing of a task that was answered already", async () => {
+      await createAgentTask(input("fast", { taskId: null }));
+      await completeAgentTask("fast");
+      expect(await updateAgentTaskTaskId("fast", "task-f")).toBe(false);
     });
   });
+
+  describe("a task's deadline", () => {
+    /** Let time pass for the ledger, by moving what it recorded into the past. */
+    const pass = (seconds: number) =>
+      registrySql(
+        "UPDATE da_agent_tasks SET expires_at = expires_at - ?, error_due_at = error_due_at - ?",
+        seconds,
+        seconds
+      );
+    const left = async (token: string) => {
+      const { expiresAt } = (await getAgentTaskByToken(token))!;
+      return expiresAt === null
+        ? null
+        : expiresAt - Math.floor(Date.now() / 1000);
+    };
+    /** What a clock ticking over between a write and a read can cost. */
+    const about = (seconds: number) =>
+      expect.toSatisfy(
+        (value: number) => value <= seconds && value >= seconds - 5
+      ) as number;
+
+    it("is its agent's, as that read when the task was recorded", async () => {
+      await createAgentTask(input("dl-default"));
+      await updateAgent("remoteagent", { taskDeadlineSeconds: 7200 });
+      await createAgentTask(input("dl-own"));
+
+      expect(await getAgentTaskByToken("dl-default")).toMatchObject({
+        deadlineSeconds: DEFAULT_TASK_DEADLINE_SECONDS
+      });
+      expect(await left("dl-default")).toEqual(
+        about(DEFAULT_TASK_DEADLINE_SECONDS)
+      );
+      expect(await left("dl-own")).toEqual(about(7200));
+    });
+
+    it("ends the task, and returns it until its stop is handed over", async () => {
+      await createAgentTask(input("late"));
+      expect(await expireAgentTasks()).toEqual([]);
+
+      await pass(DEFAULT_TASK_DEADLINE_SECONDS + 1);
+      const tokens = async () =>
+        (await expireAgentTasks()).map(({ token }) => token);
+      expect(await tokens()).toEqual(["late"]);
+      expect((await getAgentTaskByToken("late"))?.status).toBe("canceled");
+      expect(await completeAgentTask("late")).toBe(false);
+      expect(await tokens()).toEqual(["late"]);
+
+      await expiryHandled("late");
+      expect(await tokens()).toEqual([]);
+    });
+
+    it("never ends a task that finished, or that a person stopped", async () => {
+      await createAgentTask(input("done"));
+      await createAgentTask(input("stopped"));
+      await completeAgentTask("done");
+      await markAgentTaskCanceled("stopped");
+
+      await pass(DEFAULT_TASK_DEADLINE_SECONDS + 1);
+      expect(await expireAgentTasks()).toEqual([]);
+    });
+
+    it("stands still while the task is parked, and resumes on what was left", async () => {
+      await createAgentTask(input("park"));
+      await pass(1000);
+      await suspendForInput("park");
+      expect(await left("park")).toBeNull();
+      expect(await expireAgentTasks()).toEqual([]);
+
+      expect(await resumeFromInput("park")).toBe(true);
+      expect(await left("park")).toEqual(
+        about(DEFAULT_TASK_DEADLINE_SECONDS - 1000)
+      );
+      // A message that joins it while it works changes nothing.
+      expect(await resumeFromInput("park")).toBe(false);
+      expect(await left("park")).toEqual(
+        about(DEFAULT_TASK_DEADLINE_SECONDS - 1000)
+      );
+    });
+
+    it("starts over on a person's answer, parked or not", async () => {
+      await createAgentTask(input("ans"));
+      await pass(1000);
+      await suspendForInput("ans");
+      expect(await resumeFromInput("ans", true)).toBe(true);
+      expect(await left("ans")).toEqual(about(DEFAULT_TASK_DEADLINE_SECONDS));
+
+      await pass(1000);
+      expect(await resumeFromInput("ans", true)).toBe(false);
+      expect(await left("ans")).toEqual(about(DEFAULT_TASK_DEADLINE_SECONDS));
+    });
+
+    it("never brings back a task that is over", async () => {
+      await createAgentTask(input("over"));
+      await markAgentTaskCanceled("over");
+      expect(await resumeFromInput("over", true)).toBe(false);
+      expect((await getAgentTaskByToken("over"))?.status).toBe("canceled");
+    });
+
+    it("returns a rejected callback once, after its sender's retries", async () => {
+      await createAgentTask(input("rej"));
+      await recordAgentTaskError("rej", "bad signature");
+      await recordAgentTaskError("rej", "bad signature again");
+      expect(await takeRejectedAgentTasks()).toEqual([]);
+
+      await pass(6 * 60);
+      expect(await takeRejectedAgentTasks()).toEqual([
+        expect.objectContaining({
+          token: "rej",
+          lastError: "bad signature again"
+        })
+      ]);
+      await recordAgentTaskError("rej", "bad signature, a third time");
+      await pass(6 * 60);
+      expect(await takeRejectedAgentTasks()).toEqual([]);
+    });
+
+    it("returns no rejected callback of a task that then finished", async () => {
+      await createAgentTask(input("rej-ok"));
+      await recordAgentTaskError("rej-ok", "bad signature");
+      await completeAgentTask("rej-ok");
+      await pass(6 * 60);
+      expect(await takeRejectedAgentTasks()).toEqual([]);
+    });
+  });
+
   describe("terminal states", () => {
     it("markAgentTaskCanceled terminalizes a pending row, once", async () => {
       await createAgentTask(input("cx-a"));
-      expect(await markAgentTaskCanceled("cx-a")).toBe(true);
+      expect(await markAgentTaskCanceled("cx-a")).not.toBeNull();
       const row = await getAgentTaskByToken("cx-a");
       expect(row?.status).toBe("canceled");
       expect(row?.completedAt).toBeTruthy();
       // Idempotent: a replayed cancel flips nothing and reports it.
-      expect(await markAgentTaskCanceled("cx-a")).toBe(false);
+      expect(await markAgentTaskCanceled("cx-a")).toBeNull();
     });
 
     it("cancels a task parked on a human prompt", async () => {
@@ -461,7 +525,7 @@ describe("agent-tasks model", () => {
       // not terminal and stays cancelable.
       await createAgentTask(input("cx-park"));
       await suspendForInput("cx-park");
-      expect(await markAgentTaskCanceled("cx-park")).toBe(true);
+      expect(await markAgentTaskCanceled("cx-park")).not.toBeNull();
       expect((await getAgentTaskByToken("cx-park"))?.status).toBe("canceled");
     });
 
@@ -475,7 +539,7 @@ describe("agent-tasks model", () => {
 
       await createAgentTask(input("cx-c"));
       await completeAgentTask("cx-c");
-      expect(await markAgentTaskCanceled("cx-c")).toBe(false);
+      expect(await markAgentTaskCanceled("cx-c")).toBeNull();
       expect((await getAgentTaskByToken("cx-c"))?.status).toBe("completed");
     });
 
@@ -485,9 +549,6 @@ describe("agent-tasks model", () => {
       await createAgentTask(input("cx-live", { eventId: "EvTerm" }));
       await completeAgentTask("cx-done");
       await markAgentTaskCanceled("cx-stop");
-
-      const byEvent = await getPendingAgentTasksByEventId("EvTerm");
-      expect(byEvent.map((r) => r.token)).toEqual(["cx-live"]);
 
       const byMessage = await getPendingAgentTasksByMessage("C1", "1700.1");
       expect(byMessage.map((r) => r.token)).toContain("cx-live");

@@ -4,9 +4,7 @@
  */
 
 export { createGate, type Gate, type GateConfig } from "./create-gate.js";
-export {
-  MaintenanceWorkflow,
-  type MaintenanceWorkflowPayload
-} from "./maintenance.js";
 export { GateRegistry } from "../storage/registry.js";
+export { CancelWorkflow } from "../turns/cancel.js";
+export { MessageWorkflow } from "../turns/message.js";
 export { GateSetupError, adapter, gateOptions } from "./install.js";
