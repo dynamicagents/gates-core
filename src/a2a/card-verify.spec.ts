@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { canonicalizeAgentCard, type AgentCard } from "@a2a-js/sdk";
-import { buildAgentCard } from "./card.js";
+import { buildAgentCard } from "../../test/helpers/card.js";
 import { AgentCardVerificationError, fetchJson } from "./fetch-json.js";
 import {
   verifyAgentCardSignature,

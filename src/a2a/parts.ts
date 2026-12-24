@@ -77,7 +77,7 @@ export function dataOf(part: Part): unknown {
 }
 
 /** The fields a gate-authored A2A message needs; the rest get proto defaults. */
-export interface MessageInput {
+interface MessageInput {
   messageId: string;
   role: Role;
   parts: Part[];

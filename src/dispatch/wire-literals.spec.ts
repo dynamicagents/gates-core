@@ -5,7 +5,7 @@ import {
   dispatchToAgent,
   resumeAgentTask,
   timeoutAgentTask
-} from "./index.js";
+} from "./dispatch.js";
 import { registerAgent } from "../storage/agents.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import {

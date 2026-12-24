@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentCard } from "@a2a-js/sdk";
 import { decodeJwt } from "jose";
-import { buildAgentCard } from "../a2a/card.js";
-import { validateRemoteEndpoint } from "../a2a/endpoint.js";
+import { buildAgentCard } from "../../test/helpers/card.js";
+import {
+  InvalidEndpointError,
+  validateRemoteEndpoint
+} from "../a2a/endpoint.js";
+import { AgentCardVerificationError } from "../a2a/fetch-json.js";
 import { IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
 import {
   getAllowedRemoteAgentDomains,
@@ -12,12 +16,10 @@ import { TEST_GATE_OPTIONS, useStorageReset } from "../testing/index.js";
 import { installTestAdapter } from "../../test/helpers/adapter.js";
 import { makeKey, signCard, type TestKey } from "../../test/helpers/auth.js";
 import {
-  AgentCardVerificationError,
   approveAgentDomain,
-  InvalidEndpointError,
   verifyAgent,
   withdrawAgentDomain
-} from "./index.js";
+} from "./register.js";
 
 useStorageReset();
 beforeEach(() => {

@@ -12,11 +12,10 @@ import {
   timeoutAgentTask,
   type DispatchAgentRef,
   type DispatchPayload
-} from "./index.js";
+} from "./dispatch.js";
 import type { TurnAuthor } from "./turn.js";
-import { IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
+import { HITL_TIMEOUT_TYPE, IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
 import { InvalidEndpointError } from "../a2a/endpoint.js";
-import { HITL_TIMEOUT_TYPE } from "../hitl/protocol.js";
 import { dataPart, partsText, textPart } from "../a2a/parts.js";
 import { registerAgent } from "../storage/agents.js";
 import {

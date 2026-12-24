@@ -11,7 +11,7 @@ import {
 import { claimHitlAnswer, getHitlForm } from "../storage/hitl-forms.js";
 import { deliverTask } from "./deliver.js";
 import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
-import { HITL_APPROVE_OPTION_ID } from "../hitl/protocol.js";
+import { HITL_APPROVE_OPTION_ID } from "@dynamicagents/g2a-protocol";
 import { dataPart, textPart } from "../a2a/parts.js";
 import type { TaskSnapshot } from "../a2a/snapshot.js";
 import type {

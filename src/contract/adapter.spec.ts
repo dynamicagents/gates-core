@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { __resetGateForTests } from "../testing/index.js";
-import {
-  GateSetupError,
-  adapter,
-  createGate,
-  gateOptions
-} from "../worker/index.js";
+import { createGate } from "../worker/create-gate.js";
+import { GateSetupError, adapter, gateOptions } from "../worker/install.js";
 import {
   ADAPTER_CONTRACT_VERSION,
   defineAdapter,

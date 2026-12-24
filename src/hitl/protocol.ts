@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { Message, Part } from "@a2a-js/sdk";
 import {
   HITL_APPROVE_OPTION_ID,
-  HITL_REJECT_OPTION_ID,
   HITL_REQUEST_TYPE,
   HITL_RESPONSE_TYPE,
   HITL_TIMEOUT_TYPE,
@@ -52,14 +51,6 @@ import { renderTurn, type TurnContext } from "../dispatch/turn.js";
  * - On TTL expiry the gate sends a {@link HITL_TIMEOUT_TYPE} data part instead.
  */
 
-export {
-  HITL_APPROVE_OPTION_ID,
-  HITL_REJECT_OPTION_ID,
-  HITL_REQUEST_TYPE,
-  HITL_RESPONSE_TYPE,
-  HITL_TIMEOUT_TYPE
-};
-
 const nonEmpty = z.string().min(1);
 
 const optionSchema = z.object({
@@ -95,7 +86,7 @@ function distinct(ids: string[]): boolean {
 }
 
 /** An agent → gate form: why it asks, and the questions to answer together. */
-export const hitlRequestSchema = z
+const hitlRequestSchema = z
   .object({
     type: z.literal(HITL_REQUEST_TYPE),
     /** Agent-chosen, unique per request — the gate's correlation key. */

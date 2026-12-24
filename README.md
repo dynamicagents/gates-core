@@ -154,20 +154,18 @@ install in one isolate.
 
 ## Subpaths
 
-| subpath           | what it is                                                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
-| `.`               | the adapter contract: `defineAdapter`, `GateAdapter`, the types                                  |
-| `./worker`        | `createGate`, `GateRegistry`, `MessageWorkflow`, `CancelWorkflow`, `adapter()` / `gateOptions()` |
-| `./turns`         | `receiveTurn` and `receiveStop`: what an adapter's ingress hands a message or a stop to          |
-| `./auth`          | the gate's tokens and public JWKS, and the push-callback check                                   |
-| `./a2a`           | agent cards, endpoint and card verification, the A2A client, task views                          |
-| `./agents`        | registering a remote agent: `verifyAgent`, and the domains one may live on                       |
-| `./dispatch`      | what core sends an agent about a task: a turn, an answer, a stop, a prompt's expiry              |
-| `./notifications` | the push callback and the delivery of a task's updates to the channel                            |
-| `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire)           |
-| `./storage`       | reading and writing the registry                                                                 |
-| `./routing`       | which agents a channel message wakes                                                             |
-| `./testing`       | spec isolation only, see [Testing](#testing)                                                     |
+| subpath     | who calls it         | what it is                                                                                    |
+| ----------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| `.`         | an adapter package   | the adapter contract: `defineAdapter`, `GateAdapter`, its types, and `GateOptions`            |
+| `./worker`  | the entry module     | `createGate`, and the classes it exports: `GateRegistry`, `MessageWorkflow`, `CancelWorkflow` |
+| `./turns`   | an adapter's ingress | `receiveTurn` and `receiveStop`: what it hands a message or a stop to                         |
+| `./hitl`    | an adapter's prompts | an agent's question to show, a draft to keep, and `answerHumanPrompt` for a person's answer   |
+| `./storage` | an adapter's sync    | the names of the platform's channels, and values of the adapter's own                         |
+| `./agents`  | an admin's tools     | registering a remote agent, its channels, and the domains one may live on                     |
+| `./testing` | specs only           | see [Testing](#testing)                                                                       |
+
+Everything else is core's own, and no subpath reaches it. Each barrel names what it
+exports, so a new export is a line someone wrote.
 
 Core keeps the name of each channel, which only the adapter package can list: it
 passes them to `saveChannelNames`, usually from its `scheduled` hook. A channel
@@ -191,6 +189,8 @@ subpath imports it.
 | `accepts`, `cancels`, `refuses`, `repliesInline`                                            | what that agent answers a call with                                              |
 | `makeTask`, `makeSnapshot`, `taskEnvelope`, `notificationBody`, `agentMessage` and the like | A2A values, encoded as a real agent encodes them                                 |
 | `choiceForm`, `approvalForm`                                                                | a question an agent asks a person                                                |
+| `createAgentTask`, `suspendForInput`, `createHitlForm`, `deliverHitlRequest` and the like   | what core does as a task goes along, to put one where a case starts              |
+| `adapter`, `gateOptions`                                                                    | what is installed                                                                |
 
 The registry declares the installed adapter's built-ins as it starts, so a case
 that needs them installs its adapter before its first read or write.

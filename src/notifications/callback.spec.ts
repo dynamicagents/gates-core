@@ -11,7 +11,8 @@ import {
 import { NOTIFICATION_TOKEN_HEADER } from "@dynamicagents/g2a-protocol";
 import { handleAgentCallback } from "./callback.js";
 import { NOTIFICATIONS_PATH } from "./path.js";
-import type { AgentReply, ReplyRef } from "../contract/index.js";
+import type { AgentReply } from "../contract/adapter.js";
+import type { ReplyRef } from "../contract/conversation.js";
 import {
   makeStatusUpdate,
   makeTask as buildTask,

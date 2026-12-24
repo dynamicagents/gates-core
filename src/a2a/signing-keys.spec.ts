@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { exportJWK, type CryptoKey, type JWK } from "jose";
 import type { AgentCard } from "@a2a-js/sdk";
-import { buildAgentCard } from "./card.js";
+import { buildAgentCard } from "../../test/helpers/card.js";
 import { verifyRemoteAgentEndpoint } from "./card-verify.js";
 import { resolveSigningKey } from "./signing-keys.js";
 import { InvalidEndpointError } from "./endpoint.js";

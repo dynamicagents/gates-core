@@ -6,3 +6,8 @@
 
 export { receiveStop, receiveTurn } from "./receive.js";
 export type { InboundStop, InboundTurn } from "./types.js";
+export type { TurnAuthor } from "../dispatch/turn.js";
+export { STARTED_BY_PROCESS } from "../storage/agent-tasks.js";
+
+/** Who is speaking, for a built-in agent that reads it off the turn it was sent. */
+export { turnAuthorId } from "../dispatch/turn.js";

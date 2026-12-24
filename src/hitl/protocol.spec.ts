@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { Role, type Message } from "@a2a-js/sdk";
-import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
+import {
+  HITL_REQUEST_TYPE,
+  HITL_RESPONSE_TYPE,
+  HITL_TIMEOUT_TYPE,
+  type HitlAnswer
+} from "@dynamicagents/g2a-protocol";
 import {
   buildMessage,
   dataOf,
@@ -14,10 +19,7 @@ import {
   buildHitlResponseParts,
   buildHitlTimeoutParts,
   parseHitlRequest,
-  type HitlRequest,
-  HITL_REQUEST_TYPE,
-  HITL_RESPONSE_TYPE,
-  HITL_TIMEOUT_TYPE
+  type HitlRequest
 } from "./protocol.js";
 import { turnAuthorId } from "../dispatch/turn.js";
 import { choiceForm } from "../testing/index.js";

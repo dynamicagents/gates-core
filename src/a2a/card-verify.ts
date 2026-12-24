@@ -153,7 +153,7 @@ export async function verifyAgentCardSignature(
   return pin!;
 }
 
-export interface VerifyRemoteAgentArgs {
+interface VerifyRemoteAgentArgs {
   /**
    * Any URL on the agent's host. Only its **origin** is used: the card lives at
    * a well-known URI, which RFC 8615 defines per-authority, and the card is what

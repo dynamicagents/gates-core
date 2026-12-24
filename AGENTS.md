@@ -225,6 +225,12 @@ ships it: on the first green Test run for a commit carrying that version,
 train's release protocol, devkit's `.github/workflows/npm-release.yml`,
 which publishes over OIDC and only then cuts the tag.
 
+**An export is a promise, so each is written by name and has a caller outside.** A
+subpath is for one caller: an adapter's ingress, an admin's tools, the entry module.
+Nothing is exported because it might be useful, and what only a spec calls is exported
+from `./testing`. Core's own modules and specs import each other's files, never a
+subpath's `index.ts`.
+
 `prepare` builds, which is what lets a consumer depend on this package by git
 ref while a change is unreleased; `husky || true` because husky exits non-zero
 outside a git checkout. The order the gate packages release in is the

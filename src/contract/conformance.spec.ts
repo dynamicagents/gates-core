@@ -33,25 +33,25 @@ import type {
   HitlFormView,
   HitlPromptState,
   PostedHitlForm
-} from "./index.js";
+} from "./adapter.js";
 import {
   BuiltinUnavailableError,
   contextIdFor,
   dispatchToAgent,
   type DispatchAgentRef,
   type DispatchPayload
-} from "../dispatch/index.js";
+} from "../dispatch/dispatch.js";
 import { cancelTaskRow } from "../dispatch/cancel.js";
-import { answerHumanPrompt, expireHitlRequests } from "../hitl/index.js";
-import { NOTIFICATIONS_PATH } from "../notifications/index.js";
+import { answerHumanPrompt, expireHitlRequests } from "../hitl/lifecycle.js";
+import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import {
   createAgentTask,
-  getAgentTaskByToken,
-  getHitlForm,
-  registerAgent,
-  setAllowedRemoteAgentDomains
-} from "../storage/index.js";
-import { createGate, type Gate } from "../worker/index.js";
+  getAgentTaskByToken
+} from "../storage/agent-tasks.js";
+import { registerAgent } from "../storage/agents.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
+import { getHitlForm } from "../storage/hitl-forms.js";
+import { createGate, type Gate } from "../worker/create-gate.js";
 
 /**
  * Core end to end against the in-memory test adapter: what the contract

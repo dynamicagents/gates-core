@@ -45,3 +45,27 @@ export {
 } from "./agent.js";
 
 export { approvalForm, choiceForm } from "./forms.js";
+
+/** What is installed, and what was sent: for asserting on, never for a gate to read. */
+export { adapter, gateOptions } from "../worker/install.js";
+export { dataOf, partsText } from "../a2a/parts.js";
+export { renderTurn } from "../dispatch/turn.js";
+
+/**
+ * What core does as a task goes along. A spec calls these to put a task or a prompt
+ * where its case starts; a gate leaves them to core.
+ */
+export { deliverHitlRequest } from "../notifications/hitl.js";
+export {
+  completeAgentTask,
+  createAgentTask,
+  getAgentTaskByToken,
+  getOpenAgentTaskInThread,
+  suspendForInput
+} from "../storage/agent-tasks.js";
+export { setAllowedRemoteAgentDomains } from "../storage/configs.js";
+export {
+  cancelHitlFormsByToken,
+  createHitlForm,
+  setHitlFormPromptMessageId
+} from "../storage/hitl-forms.js";

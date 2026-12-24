@@ -9,7 +9,7 @@ import {
   testAdapter,
   type TestAdapterOptions
 } from "../../test/helpers/adapter.js";
-import { createGate, type Gate } from "./index.js";
+import { createGate, type Gate } from "./create-gate.js";
 
 /** The gate's cron, which is its adapter's: core has nothing on one. */
 
