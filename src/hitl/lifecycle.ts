@@ -88,29 +88,13 @@ export async function closeOpenHitlPrompts(
 }
 
 /**
- * Undo a restore that lost a race with the task ending.
- *
- * Between re-opening a prompt and the adapter showing it open again, a final
- * status or a stop can close the task's open prompts, this one included, and
- * write the closed state first, which the restore would then paint over with
- * live controls. Call after the restore: read after writing, so whichever order
- * the two landed in, the closed state is last.
- */
-export async function closeIfEnded(requestId: string): Promise<void> {
-  const row = await getHitlForm(requestId);
-  if (row?.status === "canceled") {
-    await markHitlPromptResolved(row, "closed");
-  }
-}
-
-/**
  * How a person's answer to a prompt ended.
  *
  * - `not-open`: someone else's answer won, or the prompt expired or closed
  *   first (`form` says which), or no such prompt exists. Nothing was sent.
  * - `reopened`: every attempt to hand the answer over failed without a
  *   verdict, so the claim was undone and the prompt is open again. The
- *   adapter should ask again, and then call {@link closeIfEnded}.
+ *   adapter should ask again.
  * - `answered`: the answer stands. The agent took it, or refused it (the
  *   thread has been told), or it never arrived at a task that has since
  *   ended. The prompt has been updated to `answered`.
@@ -125,20 +109,13 @@ export type HumanAnswerOutcome =
  * wins through an atomic claim, so two people racing on one prompt, or a
  * platform redelivering one click, send exactly one answer.
  *
- * `sending`, when given, runs once the claim is won, beside the send rather
- * than before it: an adapter that shows the answer on its way does so without
- * spending the time the send has. It is awaited before the prompt's final
- * update, so it can never land on top of it, and its failure is logged and
- * ignored, since it is cosmetic.
- *
  * The adapter resolves the answer's `<turn>`, but who it names is core's to
  * hold: a built-in reads the speaker off that wrapper, so a turn naming anyone
  * but `answeredBy` is refused before the form is claimed.
  */
 export async function answerHumanPrompt(
   requestId: string,
-  submission: HitlSubmission,
-  sending?: (claimed: HitlFormRow) => Promise<void>
+  submission: HitlSubmission
 ): Promise<HumanAnswerOutcome> {
   if (submission.turn.author.id !== submission.answeredBy) {
     throw new Error(
@@ -150,13 +127,6 @@ export async function answerHumanPrompt(
   if (!claimed) {
     return { kind: "not-open", form: await getHitlForm(requestId) };
   }
-
-  const shown = sending?.(claimed).catch((err: unknown) => {
-    console.error("[hitl] failed to show the answer as sending", {
-      requestId,
-      err: err instanceof Error ? err.message : String(err)
-    });
-  });
 
   const resume: ResumeOutcome = await resumeAgentTask(
     claimed,
@@ -170,10 +140,8 @@ export async function answerHumanPrompt(
   });
 
   if (resume === "undelivered" && (await reopenHitlForm(requestId))) {
-    await shown;
     return { kind: "reopened", form: claimed };
   }
-  await shown;
   await markHitlPromptResolved(claimed, "answered");
   return { kind: "answered", form: claimed, resume };
 }

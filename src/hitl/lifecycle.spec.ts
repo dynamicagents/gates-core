@@ -1,10 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
-import {
-  answerHumanPrompt,
-  closeIfEnded,
-  closeOpenHitlPrompts
-} from "./lifecycle.js";
+import { answerHumanPrompt, closeOpenHitlPrompts } from "./lifecycle.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
 import {
@@ -89,18 +85,14 @@ describe("answerHumanPrompt", () => {
     );
     vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const order: string[] = [];
 
-    const outcome = await answerHumanPrompt(
-      "req-1",
-      { answeredBy: "U2", answers: ANSWERS, turn: answerTurn("U2") },
-      async () => {
-        order.push("sending");
-      }
-    );
+    const outcome = await answerHumanPrompt("req-1", {
+      answeredBy: "U2",
+      answers: ANSWERS,
+      turn: answerTurn("U2")
+    });
 
     expect(outcome.kind).toBe("reopened");
-    expect(order).toEqual(["sending"]);
     expect((await getHitlForm("req-1"))?.status).toBe("awaiting");
     // Not marked answered: the adapter asks again instead.
     expect(updates()).toEqual([]);
@@ -148,15 +140,6 @@ describe("closing prompts", () => {
 
     expect((await getHitlForm("req-1"))?.status).toBe("canceled");
     expect(updates()).toEqual(["canceled"]);
-  });
-
-  it("closes a restored prompt whose task ended meanwhile", async () => {
-    await closeIfEnded("req-1");
-    expect(updates()).toEqual([]);
-
-    await closeOpenHitlPrompts("tok-1", "canceled");
-    await closeIfEnded("req-1");
-    expect(updates()).toEqual(["canceled", "closed"]);
   });
 
   it("logs, rather than throws, a prompt update the adapter fails", async () => {
