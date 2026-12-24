@@ -3,7 +3,7 @@ import type { ContextScope } from "../contract/options.js";
 import { adapter, gateOptions } from "../worker/install.js";
 import { getAdminDisplayName, getAdminIconUrl } from "./configs.js";
 import { registry } from "./stub.js";
-import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /** An agent in the registry: a built-in the adapter declares, or a remote one. */
 export interface AgentRow {
@@ -81,68 +81,25 @@ export interface AgentRow {
 export type AgentKind = AgentRow["kind"];
 export type NotifyOn = AgentRow["notifyOn"];
 
-export interface RegisterAgentInput {
-  name: string;
-  kind: AgentKind;
-  displayName?: string | null;
-  /** Required: custom agents are remote and addressed by this HTTP endpoint. */
-  a2aEndpoint: string;
-  /**
-   * Required (no default): which agent to address at that endpoint.
-   *
-   * One origin serves several agents over a single A2A endpoint, so the
-   * endpoint alone does not identify one. Non-empty for every kind — built-ins
-   * carry their own (`admin`, `onboarding`) rather than a placeholder.
-   */
-  tenantId: string;
-  /** Required (no default): when the agent is woken — mention vs every message. */
-  notifyOn: NotifyOn;
-  /**
-   * This agent's processing-leg budget in seconds. Optional *here* only so the
-   * fallback lives in exactly one place: omitted, the row is written with the
-   * gate's `defaultTaskDeadlineSeconds` (see `GateOptions`). The column itself has no database
-   * default, and the stored value is never null — an agent always has a limit —
-   * so no reader has to coalesce.
-   */
-  taskDeadlineSeconds?: number;
-  /**
-   * How far this agent's `contextId` reaches. Optional *here* only, as
-   * `taskDeadlineSeconds` is: omitted, the row is written with the gate's
-   * `defaultContextScope` (see `GateOptions`).
-   */
-  contextScope?: ContextScope;
-  /** Pinned AgentCard signing identity (custom agents; verified at registration). */
-  cardSigningJku?: string | null;
-  cardSigningKid?: string | null;
-  /** Gate-hosted, admin-generated avatar URL (never sourced from the AgentCard). */
-  iconUrl?: string | null;
-}
+/** What a new row is written with, every default already decided. */
+export type NewAgent = Omit<AgentRow, "enabled" | "createdAt" | "updatedAt">;
 
-/** Patch for `updateAgent` — only provided fields are written. */
-export interface UpdateAgentPatch {
-  displayName?: string | null;
-  iconUrl?: string | null;
-  a2aEndpoint?: string;
-  tenantId?: string;
-  enabled?: boolean;
-  notifyOn?: NotifyOn;
-  /**
-   * New leg budget in seconds. Absent leaves the stored value alone, like every
-   * other field here; there is no way to clear it, because "no deadline" is not a
-   * state an agent can be in. Resetting means passing the default explicitly.
-   *
-   * The new value applies to tasks started after the change: an open task keeps
-   * the deadline it was recorded with (`AgentTaskRow.deadlineSeconds`).
-   */
-  taskDeadlineSeconds?: number;
-  /**
-   * New context scope. It applies to tasks started after the change: an open
-   * task keeps the `contextId` it was started with (`AgentTaskRow.contextId`).
-   */
-  contextScope?: ContextScope;
-  cardSigningJku?: string | null;
-  cardSigningKid?: string | null;
-}
+/**
+ * A new agent. Every field that says which agent it is and when it is woken is
+ * given. A deadline or a context scope left out is the gate's default
+ * (`GateOptions`), decided here and nowhere else.
+ */
+export type RegisterAgentInput = Partial<NewAgent> &
+  Pick<NewAgent, "name" | "kind" | "a2aEndpoint" | "tenantId" | "notifyOn">;
+
+/**
+ * Patch for `updateAgent`: a field left out is left alone. A new deadline or
+ * context scope applies to tasks started after the change; an open one keeps
+ * what it was recorded with.
+ */
+export type UpdateAgentPatch = Partial<
+  Omit<AgentRow, "name" | "kind" | "createdAt" | "updatedAt">
+>;
 
 const STEPS: readonly TableStep[] = [
   (sql) => {
@@ -176,44 +133,11 @@ const STEPS: readonly TableStep[] = [
   }
 ];
 
-interface StoredAgent {
-  name: string;
-  kind: AgentKind;
-  display_name: string | null;
-  icon_url: string | null;
-  a2a_endpoint: string;
-  tenant_id: string;
-  card_signing_jku: string | null;
-  card_signing_kid: string | null;
-  enabled: number;
-  notify_on: NotifyOn;
-  task_deadline_seconds: number;
-  context_scope: ContextScope;
-  created_at: number;
-  updated_at: number;
-}
+type StoredAgent = Omit<AgentRow, "enabled"> & { enabled: number };
 
 function toAgentRow(row: StoredAgent): AgentRow {
-  return {
-    name: row.name,
-    kind: row.kind,
-    displayName: row.display_name,
-    iconUrl: row.icon_url,
-    a2aEndpoint: row.a2a_endpoint,
-    tenantId: row.tenant_id,
-    cardSigningJku: row.card_signing_jku,
-    cardSigningKid: row.card_signing_kid,
-    enabled: row.enabled !== 0,
-    notifyOn: row.notify_on,
-    taskDeadlineSeconds: row.task_deadline_seconds,
-    contextScope: row.context_scope,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
-  };
+  return { ...row, enabled: row.enabled !== 0 };
 }
-
-/** What a new row is written with, every default already decided. */
-export type NewAgent = Omit<AgentRow, "enabled" | "createdAt" | "updatedAt">;
 
 /** The agent tables, inside the registry. */
 export class Agents {
@@ -221,7 +145,7 @@ export class Agents {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_agents", STEPS);
-    this.#sql = sqlOf(storage);
+    this.#sql = camelSqlOf(storage);
   }
 
   register(agent: NewAgent): AgentRow {
@@ -307,11 +231,9 @@ export class Agents {
   }
 
   channelsOf(agentNames: string[]): { agentName: string; channelId: string }[] {
-    return this.#sql<{ agent_name: string; channel_id: string }>`
+    return this.#sql<{ agentName: string; channelId: string }>`
       SELECT agent_name, channel_id FROM da_agent_channels
-      WHERE agent_name IN (SELECT value FROM json_each(${JSON.stringify(agentNames)}))`.map(
-      (row) => ({ agentName: row.agent_name, channelId: row.channel_id })
-    );
+      WHERE agent_name IN (SELECT value FROM json_each(${JSON.stringify(agentNames)}))`;
   }
 
   /** `patch` as {@link UpdateAgentPatch} means it: absent leaves alone. */

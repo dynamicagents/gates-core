@@ -1,6 +1,6 @@
 import type { HitlAnswer, HitlRequestData } from "@dynamicagents/g2a-protocol";
 import { registry } from "./stub.js";
-import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 const ONE_MONTH_SECONDS = 30 * 24 * 60 * 60;
 
@@ -113,45 +113,20 @@ const STEPS: readonly TableStep[] = [
   }
 ];
 
-interface StoredHitlForm {
-  request_id: string;
-  token: string;
-  task_id: string | null;
-  context_id: string;
-  agent_name: string;
-  channel_id: string;
-  reply_thread_id: string | null;
-  prompt_message_id: string | null;
-  prompt_claimed_at: number | null;
-  request_json: string;
-  status: HitlFormRow["status"];
-  answered_by: string | null;
-  answers_json: string | null;
-  drafts_json: string | null;
-  created_at: number;
-  deadline_at: number;
-  answered_at: number | null;
-}
+type JsonColumn = "requestJson" | "answersJson" | "draftsJson";
+
+type StoredHitlForm = Omit<HitlFormRow, JsonColumn> & {
+  requestJson: string;
+  answersJson: string | null;
+  draftsJson: string | null;
+};
 
 function toHitlFormRow(row: StoredHitlForm): HitlFormRow {
   return {
-    requestId: row.request_id,
-    token: row.token,
-    taskId: row.task_id,
-    contextId: row.context_id,
-    agentName: row.agent_name,
-    channelId: row.channel_id,
-    replyThreadId: row.reply_thread_id,
-    promptMessageId: row.prompt_message_id,
-    promptClaimedAt: row.prompt_claimed_at,
-    requestJson: JSON.parse(row.request_json) as HitlRequestData,
-    status: row.status,
-    answeredBy: row.answered_by,
-    answersJson: parseOrNull<Record<string, HitlAnswer>>(row.answers_json),
-    draftsJson: parseOrNull<Record<string, HitlDraft>>(row.drafts_json),
-    createdAt: row.created_at,
-    deadlineAt: row.deadline_at,
-    answeredAt: row.answered_at
+    ...row,
+    requestJson: JSON.parse(row.requestJson) as HitlRequestData,
+    answersJson: parseOrNull(row.answersJson),
+    draftsJson: parseOrNull(row.draftsJson)
   };
 }
 
@@ -168,7 +143,7 @@ export class HitlForms {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_hitl_forms", STEPS);
-    this.#sql = sqlOf(storage);
+    this.#sql = camelSqlOf(storage);
   }
 
   create(form: CreateHitlFormInput): boolean {
@@ -307,20 +282,21 @@ export class HitlForms {
   }
 }
 
-/** Everything captured when a HITL prompt is first shown in the channel. */
-export interface CreateHitlFormInput {
-  requestId: string;
-  token: string;
-  taskId: string | null;
-  contextId: string;
-  agentName: string;
-  channelId: string;
-  replyThreadId: string | null;
+/** What a prompt is recorded with, before it is shown in the channel. */
+export type CreateHitlFormInput = Pick<
+  HitlFormRow,
+  | "requestId"
+  | "token"
+  | "taskId"
+  | "contextId"
+  | "agentName"
+  | "channelId"
+  | "replyThreadId"
+  | "deadlineAt"
+> & {
   /** The form as received, sanitized. */
   request: HitlRequestData;
-  /** Unix-seconds expiry (createdAt + HITL_REQUEST_TTL_SECONDS). */
-  deadlineAt: number;
-}
+};
 
 /**
  * Record a HITL prompt at render time. Idempotent on the `requestId` PK: an

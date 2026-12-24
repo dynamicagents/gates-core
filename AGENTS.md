@@ -178,8 +178,9 @@ migration a deployment runs.
   overlap during a deploy, and a rollback runs the old code on the new tables.
 - **An RPC method is not removed or renamed in the release that stops calling
   it**, for the same overlap: the old Worker still calls it.
-- **A row's shape is frozen**, as the section above says. A column can be renamed
-  behind it; the property a caller reads cannot.
+- **A row's shape is frozen**, as the section above says, and its properties are its
+  columns' names in camelCase (`camelSqlOf`). So a column that is renamed is still
+  selected `AS` its old name.
 - **A storage call is not retried here.** Many answer whether this caller was the
   one to make the write, and a retry of one that had committed answers no.
   [`src/storage/stub.ts`](src/storage/stub.ts) has the rest.

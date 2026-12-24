@@ -1,5 +1,5 @@
 import type { MessageRef } from "../contract/conversation.js";
-import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * When a person last stopped each message, in unix milliseconds.
@@ -27,7 +27,7 @@ export class Stops {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_stops", STEPS);
-    this.#sql = sqlOf(storage);
+    this.#sql = camelSqlOf(storage);
   }
 
   save({ channelId, messageId }: MessageRef): void {

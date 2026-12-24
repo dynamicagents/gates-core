@@ -1,7 +1,7 @@
 import { hostOf } from "../a2a/endpoint.js";
 import { adapter, gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
-import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The deployment's key/value configuration store, in one scope because there is
@@ -32,7 +32,7 @@ export class Configs {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_configs", STEPS);
-    this.#sql = sqlOf(storage);
+    this.#sql = camelSqlOf(storage);
   }
 
   set(key: string, value: string): void {

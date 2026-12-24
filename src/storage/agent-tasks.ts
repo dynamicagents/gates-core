@@ -1,7 +1,7 @@
 import type { MessageRef } from "../contract/conversation.js";
 import { gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
-import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * What {@link AgentTaskRow.startedBy} holds when no person started the task.
@@ -204,77 +204,30 @@ export function isTerminalTaskStatus(status: AgentTaskRow["status"]): boolean {
   return TERMINAL_TASK_STATUSES.includes(status);
 }
 
-/** Everything captured at dispatch so the async callback can correlate, route, and collect. */
-export interface CreateAgentTaskInput {
-  /** Gate-generated push-notification validation token (PK, echoed by the remote). */
-  token: string;
-  /** Agent-assigned A2A Task id from the accept response (null if omitted). */
-  taskId: string | null;
-  agentName: string;
-  channelId: string;
-  /** The platform's id of the trigger message: the correlation key for a stop. */
-  messageId: string;
-  /** Thread to reply into; null = post at channel top-level. */
-  replyThreadId: string | null;
-  /**
-   * The thread the task belongs to, as the adapter keyed it
-   * (`ConversationRef.threadKey`): what {@link getOpenAgentTaskInThread} matches.
-   */
-  threadKey: string;
-  eventId: string;
-  /**
-   * Who started this task: see {@link AgentTaskRow.startedBy}. Required, like
-   * the column: naming nobody is a decision the caller makes, with a sentinel.
-   */
-  startedBy: string;
-  /**
-   * The A2A `contextId` the task is started with, which its dispatch and every
-   * join then send: see {@link AgentTaskRow.contextId}. Required, like the column:
-   * `contextIdFor` in `src/dispatch/dispatch.ts` decides it.
-   */
-  contextId: string;
-}
+/** What a task is recorded with. The rest of its row is the gate's to fill in. */
+export type CreateAgentTaskInput = Omit<
+  AgentTaskRow,
+  | "status"
+  | "lastError"
+  | "deadlineSeconds"
+  | "expiresAt"
+  | "receivedMessageIds"
+  | "createdAt"
+  | "completedAt"
+>;
 
-interface StoredAgentTask {
-  token: string;
-  task_id: string | null;
-  agent_name: string;
-  channel_id: string;
-  message_id: string;
-  reply_thread_id: string | null;
-  thread_key: string;
-  event_id: string;
-  started_by: string;
-  context_id: string;
-  status: AgentTaskRow["status"];
-  last_error: string | null;
-  deadline_seconds: number;
-  expires_at: number | null;
-  received_message_ids: string | null;
-  created_at: number;
-  completed_at: number | null;
-}
+/** A row as `SELECT *` reads it, with the columns only this table's statements use. */
+type StoredAgentTask = AgentTaskRow & {
+  errorDueAt: number | null;
+  budgetLeft: number | null;
+};
 
-function toAgentTaskRow(row: StoredAgentTask): AgentTaskRow {
-  return {
-    token: row.token,
-    taskId: row.task_id,
-    agentName: row.agent_name,
-    channelId: row.channel_id,
-    messageId: row.message_id,
-    replyThreadId: row.reply_thread_id,
-    threadKey: row.thread_key,
-    eventId: row.event_id,
-    startedBy: row.started_by,
-    contextId: row.context_id,
-    status: row.status,
-    lastError: row.last_error,
-    deadlineSeconds: row.deadline_seconds,
-    expiresAt: row.expires_at,
-    receivedMessageIds: row.received_message_ids,
-    createdAt: row.created_at,
-    completedAt: row.completed_at
-  };
+function toAgentTaskRow({
+  errorDueAt: _errorDueAt,
+  budgetLeft: _budgetLeft,
+  ...row
+}: StoredAgentTask): AgentTaskRow {
+  return row;
 }
 
 /**
@@ -289,7 +242,7 @@ export class AgentTasks {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_agent_tasks", STEPS);
-    this.#sql = sqlOf(storage);
+    this.#sql = camelSqlOf(storage);
   }
 
   create(task: CreateAgentTaskInput): void {

@@ -12,4 +12,10 @@ export * from "./agents.js";
 export * from "./agent-tasks.js";
 export * from "./hitl-forms.js";
 export * from "./configs.js";
-export * from "./tables.js";
+export {
+  applySteps,
+  sqlOf,
+  type Sql,
+  type SqlValue,
+  type TableStep
+} from "./tables.js";

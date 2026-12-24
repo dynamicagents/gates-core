@@ -23,6 +23,26 @@ export function sqlOf(storage: DurableObjectStorage): Sql {
     storage.sql.exec(strings.join("?"), ...values).toArray() as T[];
 }
 
+/**
+ * The {@link Sql} of core's own ledgers: a row comes back under the names its
+ * reader uses, `task_id` in a table as `taskId`, so a column is named in its
+ * table and in its row's type and nowhere between.
+ */
+export function camelSqlOf(storage: DurableObjectStorage): Sql {
+  const sql = sqlOf(storage);
+  return <T>(strings: TemplateStringsArray, ...values: SqlValue[]) =>
+    sql(strings, ...values).map(camelKeys) as T[];
+}
+
+function camelKeys(row: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+      value
+    ])
+  );
+}
+
 /** One change to an owner's tables. */
 export type TableStep = (sql: Sql) => void;
 

@@ -1,6 +1,6 @@
 import type { MessageRef } from "../contract/conversation.js";
 import { registry } from "./stub.js";
-import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The messages that show agents working on them (`GateAdapter.workStarted`).
@@ -38,7 +38,7 @@ export class WorkingMessages {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_working_messages", STEPS);
-    this.#sql = sqlOf(storage);
+    this.#sql = camelSqlOf(storage);
   }
 
   save({ channelId, messageId }: MessageRef): void {
@@ -61,14 +61,11 @@ export class WorkingMessages {
    * more rarely.
    */
   takeDue(): MessageRef[] {
-    return this.#sql<{ channel_id: string; message_id: string }>`
+    return this.#sql<{ channelId: string; messageId: string }>`
       UPDATE da_working_messages SET check_at =
         unixepoch() + max(${FIRST_CHECK_SECONDS}, unixepoch() - shown_at)
       WHERE check_at <= unixepoch()
-      RETURNING channel_id, message_id`.map((row) => ({
-      channelId: row.channel_id,
-      messageId: row.message_id
-    }));
+      RETURNING channel_id, message_id`;
   }
 
   /** Look at these at the next alarm. */
