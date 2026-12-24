@@ -122,10 +122,6 @@ describe("the approved domains", () => {
   });
 
   it.each([
-    "workers.dev",
-    "workers.dev.",
-    "onrender.com",
-    "up.railway.app",
     "localhost.",
     "foo.internal.",
     "10.0.0.5",
@@ -141,7 +137,7 @@ describe("the approved domains", () => {
     expect(await getAllowedRemoteAgentDomains()).toEqual([]);
   });
 
-  it.each(["workers.dev.", "WORKERS.dev", "intranet", "not a domain"])(
+  it.each(["Example.org.", "intranet", "not a domain"])(
     "takes %j off a list that holds it",
     async (domain) => {
       await setAllowedRemoteAgentDomains([domain, "example.com"]);
@@ -150,8 +146,6 @@ describe("the approved domains", () => {
   );
 
   it.each([
-    ["https://evil.workers.dev/a2a", "workers.dev"],
-    ["https://evil.workers.dev./a2a", "workers.dev."],
     ["https://localhost./a2a", "localhost."],
     ["https://foo.internal./a2a", "foo.internal."]
   ])("refuses %s even when %s is on the list", (url, domain) => {

@@ -67,8 +67,12 @@ export async function verifyAgent(
 /**
  * Approve a domain, and every host under it, for remote agents. Takes a domain
  * or a URL on it, and returns the approved list. Throws
- * {@link InvalidEndpointError} for one that is internal, or that anyone can
- * deploy under.
+ * {@link InvalidEndpointError} for one that is internal.
+ *
+ * It does not know who else can deploy under a domain, so whoever approves one
+ * has to. On a hosting platform, approve the account's own subdomain
+ * (`myorg.workers.dev`), never the platform's (`workers.dev`): that would approve
+ * every customer it has.
  */
 export async function approveAgentDomain(raw: string): Promise<string[]> {
   return registry().approveAgentDomain(approvableDomain(raw));

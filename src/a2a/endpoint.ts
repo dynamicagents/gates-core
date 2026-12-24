@@ -17,10 +17,6 @@ const JSONRPC_BINDING = "JSONRPC";
  *  - Reject all IPv6 literals (see `isIPv6Literal`).
  *  - Reject bare single-label hosts and known-internal suffixes
  *    (`localhost`, `.local`, `.internal`, `.localhost`).
- *  - Reject bare shared-infrastructure root domains (`workers.dev`, etc.) even
- *    if present in the org's approved-domains list — any third-party can deploy
- *    under these domains and would pass A2A key verification. Account-level
- *    subdomains (e.g. `myorg.workers.dev`) are allowed.
  *  - Required explicit org-approved domain list (managed in the admin channel).
  *    Each entry covers that domain and all its subdomains (subdomain-aware
  *    matching). An empty list means no remote agents are approved — deny all.
@@ -41,32 +37,6 @@ export class InvalidEndpointError extends Error {
 
 /** Hostname suffixes that always resolve to internal/loopback targets. */
 const BLOCKED_SUFFIXES = [".local", ".internal", ".localhost"];
-
-/**
- * Bare root domains of shared infrastructure platforms where any user can
- * deploy code. Trusting these as A2A endpoint domains is dangerous because
- * A2A verifies keys by fetching from the endpoint domain — a third-party
- * deploying under the same root could forge agent identities.
- *
- * Account-level subdomains (e.g. `myorg.workers.dev`) are fine because
- * the account owner controls all subdomains under their namespace.
- *
- * {@link approvableDomain} refuses them when a domain is approved, and
- * {@link validateRemoteEndpoint} on every use.
- */
-export const SHARED_INFRA_ROOTS = new Set([
-  "workers.dev",
-  "pages.dev",
-  "vercel.app",
-  "netlify.app",
-  "github.io",
-  "glitch.me",
-  "repl.co",
-  "railway.app",
-  "up.railway.app",
-  "render.com",
-  "onrender.com"
-]);
 
 /** Exact hostnames that are always internal. */
 const BLOCKED_HOSTS = new Set(["localhost", "ip6-localhost", "ip6-loopback"]);
@@ -143,7 +113,7 @@ const DOMAIN = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/;
 
 /**
  * The domain an admin asked to approve, as the list stores it. Refuses one that
- * no agent could be reached on, or that anyone can deploy under.
+ * no agent could be reached on.
  */
 export function approvableDomain(raw: string): string {
   const domain = hostOf(raw);
@@ -152,19 +122,7 @@ export function approvableDomain(raw: string): string {
       `'${raw}' is not a public domain, such as 'agents.example.com'`
     );
   }
-  refuseSharedRoot(domain);
   return domain;
-}
-
-/** Refuse a domain any third party can deploy under, whatever the list says. */
-function refuseSharedRoot(host: string): void {
-  if (!SHARED_INFRA_ROOTS.has(host)) return;
-  throw new InvalidEndpointError(
-    `'${host}' is a shared infrastructure root domain — any third-party ` +
-      `can deploy under it and forge agent identities in A2A key verification. ` +
-      `Add a specific account-level subdomain you control instead ` +
-      `(e.g. 'myorg.${host}').`
-  );
 }
 
 /**
@@ -196,7 +154,6 @@ export function validateRemoteEndpoint(
   }
 
   const host = hostOf(url.href);
-  refuseSharedRoot(host);
 
   if (allowedDomains.length === 0) {
     throw new InvalidEndpointError(
@@ -206,14 +163,9 @@ export function validateRemoteEndpoint(
     );
   }
 
-  // A shared root on the list, stored before it was one, approves nothing:
-  // matching its subdomains would approve everyone who deploys there.
   const approved = allowedDomains
     .map(hostOf)
-    .some(
-      (d) =>
-        !SHARED_INFRA_ROOTS.has(d) && (host === d || host.endsWith(`.${d}`))
-    );
+    .some((d) => host === d || host.endsWith(`.${d}`));
   if (!approved) {
     throw new InvalidEndpointError(
       `Host '${host}' is not covered by any of your organization's approved ` +
