@@ -1,12 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createExecutionContext } from "cloudflare:test";
-import {
-  Message,
-  SendMessageResponse,
-  Task,
-  TaskState,
-  type Part
-} from "@a2a-js/sdk";
+import { TaskState, type Part } from "@a2a-js/sdk";
 import { decodeJwt } from "jose";
 import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
 import {
@@ -17,11 +11,22 @@ import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { testEnv as env } from "../../test/helpers/env.js";
 import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
 import {
+  __resetGateForTests,
+  agentEndpoint,
+  type AgentRequest,
+  choiceForm,
   makeTask,
   notificationBody,
-  taskEnvelope
-} from "../../test/helpers/a2a.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
+  registrySql,
+  taskEnvelope,
+  TEST_GATE_OPTIONS,
+  useStorageReset
+} from "../testing/index.js";
+import {
+  type TestAdapter,
+  testAdapter,
+  type TestAdapterOptions
+} from "../../test/helpers/adapter.js";
 import { dataPart, textPart } from "../a2a/parts.js";
 import type {
   AgentReply,
@@ -46,15 +51,6 @@ import {
   registerAgent,
   setAllowedRemoteAgentDomains
 } from "../storage/index.js";
-import {
-  __resetGateForTests,
-  TEST_GATE_OPTIONS,
-  testAdapter,
-  type TestAdapter,
-  type TestAdapterOptions,
-  registrySql,
-  useStorageReset
-} from "../testing/index.js";
 import { createGate, type Gate } from "../worker/index.js";
 
 /**
@@ -94,64 +90,11 @@ const ADMIN: DispatchAgentRef = {
   tenantId: "admin"
 };
 
-/** One A2A request an agent received. */
-interface Received {
-  url: string;
-  method: string | undefined;
-  authorization: string | null;
-  tenant: string | undefined;
-  message: Message;
-}
-
-/**
- * An agent's A2A endpoint: records each JSON-RPC call and answers a send with
- * the accept-first Task ack and a cancel with the canceled Task.
- */
-function agentEndpoint(received: Received[]): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = input instanceof Request ? input : new Request(input, init);
-    const rpc = (await request.json()) as {
-      id?: unknown;
-      method?: string;
-      params?: { message?: unknown; tenant?: string };
-    };
-    received.push({
-      url: request.url,
-      method: rpc.method,
-      authorization: request.headers.get("authorization"),
-      tenant: rpc.params?.tenant,
-      message: Message.fromJSON(rpc.params?.message ?? {})
-    });
-    if (rpc.method === "CancelTask") {
-      return Response.json({
-        jsonrpc: "2.0",
-        id: rpc.id ?? 1,
-        result: Task.toJSON(
-          makeTask({ id: "task-1", state: TaskState.TASK_STATE_CANCELED })
-        )
-      });
-    }
-    return Response.json({
-      jsonrpc: "2.0",
-      id: rpc.id ?? 1,
-      result: SendMessageResponse.toJSON({
-        payload: {
-          $case: "task",
-          value: makeTask({
-            id: "task-1",
-            state: TaskState.TASK_STATE_SUBMITTED
-          })
-        }
-      })
-    });
-  }) as typeof fetch;
-}
-
 /**
  * The network: the remote agent's endpoint and its JWKS. Anything else is a
  * request core should not have made, so it fails the call.
  */
-function stubNetwork(agentKey: TestKey, received: Received[]): void {
+function stubNetwork(agentKey: TestKey, received: AgentRequest[]): void {
   const endpoint = agentEndpoint(received);
   vi.stubGlobal(
     "fetch",
@@ -254,8 +197,8 @@ function callsOf(adapter: TestAdapter, method: string): unknown[][] {
 
 let agentKey: TestKey;
 let builtinKey: TestKey;
-let received: Received[];
-let builtinReceived: Received[];
+let received: AgentRequest[];
+let builtinReceived: AgentRequest[];
 let adapter: TestAdapter;
 let gate: Gate;
 

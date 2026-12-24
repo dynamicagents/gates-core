@@ -20,7 +20,7 @@ import {
   HITL_TIMEOUT_TYPE
 } from "./protocol.js";
 import { turnAuthorId } from "../dispatch/turn.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
+import { choiceForm } from "../testing/index.js";
 
 function msg(parts: Message["parts"]): Message {
   return buildMessage({ messageId: "m1", role: Role.ROLE_AGENT, parts });

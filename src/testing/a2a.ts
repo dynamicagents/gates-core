@@ -7,8 +7,8 @@ import {
   type Task,
   type TaskStatusUpdateEvent
 } from "@a2a-js/sdk";
-import { buildMessage, textPart } from "../../src/a2a/parts.js";
-import { snapshotOf, type TaskSnapshot } from "../../src/a2a/snapshot.js";
+import { buildMessage, textPart } from "../a2a/parts.js";
+import { snapshotOf, type TaskSnapshot } from "../a2a/snapshot.js";
 
 /**
  * A2A v1.0 fixture builders.

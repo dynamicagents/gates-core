@@ -20,13 +20,28 @@ export { clearJwksCache } from "../a2a/signing-keys.js";
 
 export { registrySql, useStorageReset } from "./storage.js";
 
+export { TEST_GATE_OPTIONS } from "./options.js";
+
 export {
-  TEST_GATE_OPTIONS,
-  installTestAdapter,
-  testAdapter,
-  type TestAdapter,
-  type TestAdapterBuiltins,
-  type TestAdapterCall,
-  type TestAdapterFallible,
-  type TestAdapterOptions
-} from "./test-adapter.js";
+  agentMessage,
+  makeSnapshot,
+  makeStatusUpdate,
+  makeTask,
+  notificationBody,
+  statusEnvelope,
+  taskEnvelope,
+  userMessage,
+  type TaskFixture
+} from "./a2a.js";
+
+export {
+  accepts,
+  agentEndpoint,
+  cancels,
+  refuses,
+  repliesInline,
+  type AgentAnswer,
+  type AgentRequest
+} from "./agent.js";
+
+export { approvalForm, choiceForm } from "./forms.js";

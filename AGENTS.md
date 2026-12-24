@@ -52,8 +52,8 @@ adapter's ingress hands core (`InboundTurn`, `InboundStop`).
   in its own spec, so a bump here fails there, and at startup in a gate that
   pairs the two, until the adapter is updated.
 
-**The contract is tested without a real adapter.** `testAdapter` from
-`./testing` is an in-memory adapter, and
+**The contract is tested without a real adapter.** `testAdapter`
+([`test/helpers/adapter.ts`](test/helpers/adapter.ts)) is an in-memory adapter, and
 [`src/contract/conformance.spec.ts`](src/contract/conformance.spec.ts) drives dispatch, push,
 delivery, the human-in-the-loop round trip, timeout, cancel and the built-in
 paths through it. If a case there needs a platform's own type, the contract is

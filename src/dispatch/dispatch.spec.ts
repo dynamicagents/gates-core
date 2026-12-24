@@ -1,11 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import {
-  AgentCard,
-  Message,
-  SendMessageResponse,
-  Task,
-  TaskState
-} from "@a2a-js/sdk";
 import { decodeJwt, jwtVerify } from "jose";
 import {
   buildAgentInstanceKey,
@@ -22,7 +15,6 @@ import {
 } from "./index.js";
 import type { TurnAuthor } from "./turn.js";
 import { IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
-import { buildAgentCard } from "../a2a/card.js";
 import { InvalidEndpointError } from "../a2a/endpoint.js";
 import { HITL_TIMEOUT_TYPE } from "../hitl/protocol.js";
 import { dataPart, partsText, textPart } from "../a2a/parts.js";
@@ -39,14 +31,20 @@ import {
 } from "../storage/hitl-forms.js";
 import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
-  installTestAdapter,
+  agentEndpoint,
+  type AgentRequest,
+  choiceForm,
+  refuses,
   registrySql,
-  type TestAdapter,
+  repliesInline,
   useStorageReset
 } from "../testing/index.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
+import { ANSWER_TURN } from "../../test/helpers/hitl.js";
 import { importGatePublicKey } from "../../test/helpers/auth.js";
-import { agentMessage, makeTask } from "../../test/helpers/a2a.js";
-import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
 
 /**
  * Dispatch to a remote agent: the token, the tenant, the turn, and the task's
@@ -70,148 +68,12 @@ const AT = new Date(0).toISOString();
 
 const ENDPOINT = "https://remote.example.com/a2a";
 
-interface RemotePost {
-  /** Where the request actually went — the POST target, not what was stored. */
-  url: string;
-  authorization: string | null;
-  message: Message;
-  /** Which agent at the endpoint the request addressed (A2A §8.3.2). */
-  tenant: string | undefined;
-}
-
-/**
- * Record a captured A2A POST. The message arrives as protobuf-JSON, so it is
- * decoded through the generated codec — the specs then assert against the same
- * typed shape the gate sent.
- */
-async function readRpc(
-  request: Request,
-  posts: RemotePost[]
-): Promise<{ id?: unknown; method?: string }> {
-  const rpc = (await request.clone().json()) as {
-    id?: unknown;
-    method?: string;
-    params?: { message?: unknown; tenant?: string };
-  };
-  posts.push({
-    url: request.url,
-    authorization: request.headers.get("authorization"),
-    message: Message.fromJSON(rpc.params?.message ?? {}),
-    tenant: rpc.params?.tenant
-  });
-  return rpc;
-}
-
+/** Stub the network with a remote answering `answer`, by default an accept. */
 function stubRemote(
-  posts: RemotePost[],
-  /** Card fetches the remote received — expected to stay empty at dispatch. */
-  gets?: string[]
-) {
-  const card = buildAgentCard({
-    name: "Remote",
-    description: "remote dispatch test agent",
-    url: ENDPOINT
-  });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      const method = request.method.toUpperCase();
-      if (method === "GET") gets?.push(request.url);
-      if (method === "POST") {
-        const rpc = await readRpc(request, posts);
-        // `CancelTask` answers with the Task itself; `SendMessage` answers with
-        // a SendMessageResponse envelope. v1.0 gave the two distinct result
-        // shapes, so the stub has to branch on the method.
-        if (rpc.method === "CancelTask") {
-          return Response.json({
-            jsonrpc: "2.0",
-            id: rpc.id ?? 1,
-            result: Task.toJSON(
-              makeTask({
-                id: "task-9",
-                contextId: "reply",
-                state: TaskState.TASK_STATE_CANCELED
-              })
-            )
-          });
-        }
-        // Async contract: a remote returns a Task ack immediately, not a reply.
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id ?? 1,
-          result: SendMessageResponse.toJSON({
-            payload: {
-              $case: "task",
-              value: makeTask({
-                id: "task-remote-1",
-                contextId: "reply",
-                state: TaskState.TASK_STATE_SUBMITTED
-              })
-            }
-          })
-        });
-      }
-      return Response.json(AgentCard.toJSON(card));
-    })
-  );
-}
-
-function stubRemoteContractViolation(posts: RemotePost[]) {
-  const card = buildAgentCard({
-    name: "Remote",
-    description: "remote dispatch test agent",
-    url: ENDPOINT
-  });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      const method = request.method.toUpperCase();
-      if (method === "POST") {
-        const rpc = await readRpc(request, posts);
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id ?? 1,
-          result: SendMessageResponse.toJSON({
-            payload: {
-              $case: "message",
-              value: agentMessage("sync reply", { contextId: "reply" })
-            }
-          })
-        });
-      }
-      return Response.json(AgentCard.toJSON(card));
-    })
-  );
-}
-
-/** A remote whose card resolves but whose POST answers with a JSON-RPC error. */
-function stubRemoteRpcError(code: number, posts: RemotePost[]) {
-  const card = buildAgentCard({
-    name: "Remote",
-    description: "remote dispatch test agent",
-    url: ENDPOINT
-  });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      const method = request.method.toUpperCase();
-      if (method === "POST") {
-        const rpc = await readRpc(request, posts);
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id ?? 1,
-          error: { code, message: "refused" }
-        });
-      }
-      return Response.json(AgentCard.toJSON(card));
-    })
-  );
+  posts: AgentRequest[],
+  answer?: Parameters<typeof agentEndpoint>[1]
+): void {
+  vi.stubGlobal("fetch", agentEndpoint(posts, answer));
 }
 
 let adapter: TestAdapter;
@@ -286,7 +148,7 @@ describe("contextIdFor", () => {
 describe("dispatchToAgent (remote)", () => {
   it("namespaces remote identity and context per logical agent instance", async () => {
     await setAllowedRemoteAgentDomains(["example.com"]);
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
 
     const alpha: DispatchAgentRef = {
@@ -396,8 +258,8 @@ describe("dispatchToAgent (remote)", () => {
 
   it("returns contract_violation when required Task acceptance/id is missing", async () => {
     await setAllowedRemoteAgentDomains(["example.com"]);
-    const posts: RemotePost[] = [];
-    stubRemoteContractViolation(posts);
+    const posts: AgentRequest[] = [];
+    stubRemote(posts, () => repliesInline());
 
     const result = await dispatchToAgent(
       {
@@ -453,8 +315,8 @@ describe("dispatchToAgent (remote)", () => {
     // The migration case: an agent still on A2A v0.3 must be named as such,
     // not retried until it degrades into the generic "unreachable" notice.
     await setAllowedRemoteAgentDomains(["example.com"]);
-    const posts: RemotePost[] = [];
-    stubRemoteRpcError(-32009, posts);
+    const posts: AgentRequest[] = [];
+    stubRemote(posts, () => refuses(-32009));
 
     const result = await protocolDispatch();
 
@@ -469,7 +331,7 @@ describe("dispatchToAgent (remote)", () => {
 
   it("says a push-less agent cannot be used at all, not 'try again'", async () => {
     await setAllowedRemoteAgentDomains(["example.com"]);
-    stubRemoteRpcError(-32003, []);
+    stubRemote([], () => refuses(-32003));
 
     const result = await protocolDispatch();
 
@@ -482,7 +344,7 @@ describe("dispatchToAgent (remote)", () => {
 
   it("throws on -32603 so the workflow step still retries", async () => {
     await setAllowedRemoteAgentDomains(["example.com"]);
-    stubRemoteRpcError(-32603, []);
+    stubRemote([], () => refuses(-32603));
 
     await expect(protocolDispatch()).rejects.toThrow();
   });
@@ -517,7 +379,7 @@ describe("buildAgentInstanceKey", () => {
  * and being bound to the token that carries it.
  */
 describe("dispatchToAgent (tenant)", () => {
-  const dispatchAs = async (tenantId: string, posts: RemotePost[]) => {
+  const dispatchAs = async (tenantId: string, posts: AgentRequest[]) => {
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts);
     return dispatchToAgent(
@@ -542,7 +404,7 @@ describe("dispatchToAgent (tenant)", () => {
   it("sends the registered tenant on the request", async () => {
     // Spec §8.3.2: the client must send the tenant the selected interface
     // declared. The remote refuses a request naming none.
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     await dispatchAs("proactive", posts);
 
     expect(posts.at(-1)?.tenant).toBe("proactive");
@@ -553,7 +415,7 @@ describe("dispatchToAgent (tenant)", () => {
     // authorized. If these could disagree, `tenant` would be an unauthenticated
     // field and a token for one agent would work against any sibling — the
     // remote compares them precisely because both share one `aud`.
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     await dispatchAs("proactive", posts);
 
     const token = posts.at(-1)?.authorization?.replace(/^Bearer /, "") ?? "";
@@ -586,7 +448,7 @@ describe("dispatchToAgent (tenant)", () => {
     // `/api/v2/agent` rather than `/a2a` because a convention that is only ever
     // exercised at its default value is not a convention that has been tested.
     const custom = "https://remote.example.com/api/v2/agent";
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts);
 
@@ -621,10 +483,9 @@ describe("dispatchToAgent (tenant)", () => {
     // it named is stored. Re-resolving per dispatch would re-read an unverified
     // document, which is what let the POST target drift away from the audience
     // — and it cost a round trip on every turn.
-    const gets: string[] = [];
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     await setAllowedRemoteAgentDomains(["example.com"]);
-    stubRemote(posts, gets);
+    stubRemote(posts);
 
     await dispatchToAgent(
       {
@@ -644,8 +505,8 @@ describe("dispatchToAgent (tenant)", () => {
       SENT_CONTEXT
     );
 
-    expect(posts.length).toBe(1);
-    expect(gets).toEqual([]);
+    // A fetch of the card would have failed the dispatch.
+    expect(posts).toHaveLength(1);
   });
 
   it("dispatches a custom agent over HTTP even when its tenant names a built-in", async () => {
@@ -654,7 +515,7 @@ describe("dispatchToAgent (tenant)", () => {
     // remote agent as tenant `admin` would route the call into this gate's
     // own AdminAgent Durable Object — with the gate's own tools and
     // permissions. `kind` decides that, and `kind` is never admin-supplied.
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     const result = await dispatchAs("admin", posts);
 
     // It went out over HTTP: a local dispatch would have contacted nothing.
@@ -668,7 +529,7 @@ describe("dispatchToAgent (tenant)", () => {
 describe("cancelAgentTask", () => {
   it("signs a gate JWT and cancels a remote task", async () => {
     await setAllowedRemoteAgentDomains(["example.com"]);
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
 
     const out = await cancelAgentTask(
@@ -743,7 +604,7 @@ describe("timeoutAgentTask (remote continuation)", () => {
   });
 
   it("continues the paused task with a timeout DataPart, then un-parks it on accept", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     const row = await setupParkedRow();
 
@@ -778,7 +639,7 @@ describe("timeoutAgentTask (remote continuation)", () => {
   });
 
   it("reuses a stable messageId across an at-least-once retry and only un-parks once", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     const row = await setupParkedRow();
 
@@ -812,8 +673,8 @@ describe("timeoutAgentTask (remote continuation)", () => {
   });
 
   it("leaves the task parked and notifies the thread when the remote does not accept the continuation", async () => {
-    const posts: RemotePost[] = [];
-    stubRemoteContractViolation(posts);
+    const posts: AgentRequest[] = [];
+    stubRemote(posts, () => repliesInline());
     const row = await setupParkedRow();
 
     await timeoutAgentTask(row);
@@ -871,7 +732,7 @@ describe("joinAgentTask (remote)", () => {
   });
 
   it("sends the message onto the open task, leaving its row to the caller", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     await suspendForInput(TOKEN);
 
@@ -899,7 +760,7 @@ describe("joinAgentTask (remote)", () => {
   });
 
   it("is refused, without sending, for a task not accepted yet", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     expect(
       await joinAgentTask(
@@ -912,9 +773,9 @@ describe("joinAgentTask (remote)", () => {
   });
 
   it("is refused when the agent declines it, leaving the row as it was", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     // What core answers a message on a task that has closed.
-    stubRemoteRpcError(-32004, posts);
+    stubRemote(posts, () => refuses(-32004));
     await suspendForInput(TOKEN);
 
     expect(
@@ -944,7 +805,7 @@ describe("joinAgentTask (remote)", () => {
   }
 
   it("sends the answer in the turn it was taken in", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     await suspendForInput(TOKEN);
     const form = await answerable("req-turn");
@@ -1045,7 +906,7 @@ describe("joinAgentTask (remote)", () => {
   });
 
   it("wakes a parked task before its answer goes, on a fresh leg of its own", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     const seen = statusAtSend();
     await almostOutOfTime();
@@ -1063,8 +924,8 @@ describe("joinAgentTask (remote)", () => {
   });
 
   it("parks it again when its answer is refused", async () => {
-    const posts: RemotePost[] = [];
-    stubRemoteRpcError(-32004, posts);
+    const posts: AgentRequest[] = [];
+    stubRemote(posts, () => refuses(-32004));
     await suspendForInput(TOKEN);
     const form = await answerable("req-refused");
 
@@ -1078,7 +939,7 @@ describe("joinAgentTask (remote)", () => {
   });
 
   it("starts a fresh leg for an answer that lands while the task works", async () => {
-    const posts: RemotePost[] = [];
+    const posts: AgentRequest[] = [];
     stubRemote(posts);
     await almostOutOfTime();
     // Asked while working: the row was never parked.

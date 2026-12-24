@@ -6,11 +6,11 @@ import {
   saveAdapterValues
 } from "./configs.js";
 import {
-  TEST_GATE_OPTIONS,
-  installTestAdapter,
   registrySql,
+  TEST_GATE_OPTIONS,
   useStorageReset
 } from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
 
 useStorageReset();
 

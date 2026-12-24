@@ -8,11 +8,8 @@ import {
   getAllowedRemoteAgentDomains,
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
-import {
-  TEST_GATE_OPTIONS,
-  installTestAdapter,
-  useStorageReset
-} from "../testing/index.js";
+import { TEST_GATE_OPTIONS, useStorageReset } from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
 import { makeKey, signCard, type TestKey } from "../../test/helpers/auth.js";
 import {
   AgentCardVerificationError,

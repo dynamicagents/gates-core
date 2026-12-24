@@ -29,12 +29,12 @@ import {
   getHitlForm
 } from "./hitl-forms.js";
 import {
-  TEST_GATE_OPTIONS,
-  installTestAdapter,
+  choiceForm,
   registrySql,
+  TEST_GATE_OPTIONS,
   useStorageReset
 } from "../testing/index.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
 
 useStorageReset();
 

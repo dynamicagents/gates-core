@@ -23,12 +23,8 @@ import {
   hitlDraftOf,
   type CreateHitlFormInput
 } from "./hitl-forms.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
-import {
-  installTestAdapter,
-  registrySql,
-  useStorageReset
-} from "../testing/index.js";
+import { choiceForm, registrySql, useStorageReset } from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
 
 useStorageReset();
 

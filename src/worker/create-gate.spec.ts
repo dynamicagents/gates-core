@@ -4,11 +4,11 @@ import {
   createScheduledController
 } from "cloudflare:test";
 import { testEnv as env } from "../../test/helpers/env.js";
+import { TEST_GATE_OPTIONS } from "../testing/index.js";
 import {
-  TEST_GATE_OPTIONS,
   testAdapter,
   type TestAdapterOptions
-} from "../testing/index.js";
+} from "../../test/helpers/adapter.js";
 import { createGate, type Gate } from "./index.js";
 
 /** The gate's cron, which is its adapter's: core has nothing on one. */

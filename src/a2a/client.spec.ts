@@ -1,24 +1,19 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import {
-  AgentCard,
-  Message,
-  SendMessageResponse,
-  Task,
-  TaskState,
-  type TaskPushNotificationConfig
-} from "@a2a-js/sdk";
+import { type Message, type TaskPushNotificationConfig } from "@a2a-js/sdk";
 import {
   sendA2ARemote,
   cancelA2ARemote,
   sanitizeAgentReply
 } from "./client.js";
-import { buildAgentCard } from "./card.js";
-import { installTestAdapter } from "../testing/index.js";
 import {
-  agentMessage,
-  makeTask,
+  agentEndpoint,
+  type AgentRequest,
+  cancels,
+  refuses,
+  repliesInline,
   userMessage as buildUserMessage
-} from "../../test/helpers/a2a.js";
+} from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
 
 // The A2A client that sends to an agent and cancels its tasks.
 
@@ -40,81 +35,13 @@ function userMessage(text: string): Message {
   return buildUserMessage(text, { contextId: "C1:T1" });
 }
 
-interface Captured {
-  url: string;
-  method: string;
-  authorization: string | null;
-  body: string;
-}
-
-/**
- * Stub global fetch as a fake *async* remote A2A server:
- *  - GET  → the agent card (so the client's discovery succeeds),
- *  - POST → a `submitted` Task ack (the remote returns immediately and pushes the
- *    real reply later, per the push-notification contract).
- * Records every call so we can assert the injected Bearer header + params.
- */
-function stubRemote(taskId: string, calls: Captured[]) {
-  const card = buildAgentCard({
-    name: "Remote",
-    description: "remote test agent",
-    url: ENDPOINT
-  });
-
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const isReq = input instanceof Request;
-      const url = isReq
-        ? input.url
-        : input instanceof URL
-          ? input.toString()
-          : String(input);
-      const method = init?.method ?? (isReq ? input.method : "GET");
-      const headers = new Headers(
-        init?.headers ?? (isReq ? input.headers : undefined)
-      );
-      const body = isReq
-        ? await input.clone().text()
-        : String(init?.body ?? "");
-      calls.push({
-        url,
-        method,
-        authorization: headers.get("authorization"),
-        body
-      });
-
-      if (method.toUpperCase() === "POST") {
-        let id: unknown = 1;
-        try {
-          id = JSON.parse(body).id ?? 1;
-        } catch {
-          /* ignore */
-        }
-        const task = makeTask({
-          id: taskId,
-          contextId: "C1:T1",
-          state: TaskState.TASK_STATE_SUBMITTED
-        });
-        // v1.0 returns the protobuf-JSON of SendMessageResponse — the payload
-        // oneof appears as a `task` key, not an inline `kind` discriminator.
-        return new Response(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id,
-            result: SendMessageResponse.toJSON({
-              payload: { $case: "task", value: task }
-            })
-          }),
-          { status: 200, headers: { "content-type": "application/json" } }
-        );
-      }
-      return new Response(JSON.stringify(AgentCard.toJSON(card)), {
-        status: 200,
-        headers: { "content-type": "application/json" }
-      });
-    }
-  );
-  vi.stubGlobal("fetch", fetchMock);
+/** Stub the network with a remote answering `answer`, by default an accept. */
+function stubRemote(
+  answer?: Parameters<typeof agentEndpoint>[1]
+): AgentRequest[] {
+  const requests: AgentRequest[] = [];
+  vi.stubGlobal("fetch", agentEndpoint(requests, answer));
+  return requests;
 }
 
 afterEach(() => {
@@ -124,8 +51,7 @@ afterEach(() => {
 
 describe("sendA2ARemote — async remote accept", () => {
   it("injects the gate JWT as a Bearer header and sends the push config", async () => {
-    const calls: Captured[] = [];
-    stubRemote("task-1", calls);
+    const requests = stubRemote();
 
     const result = await sendA2ARemote(
       { endpoint: ENDPOINT, authToken: "tok-123", tenant: TENANT },
@@ -135,49 +61,18 @@ describe("sendA2ARemote — async remote accept", () => {
 
     expect(result).toEqual({ kind: "accepted", taskId: "task-1" });
 
-    const post = calls.find((c) => c.method.toUpperCase() === "POST");
-    expect(post).toBeDefined();
-    expect(post?.authorization).toBe("Bearer tok-123");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].authorization).toBe("Bearer tok-123");
     // The push-notification config must ride on the SendMessage params. v1.0
     // renamed the field and flattened the config into it.
-    const parsed = JSON.parse(post?.body ?? "{}");
-    const push = parsed.params?.configuration?.taskPushNotificationConfig;
-    expect(push?.url).toBe("https://gw.example.com/a2a/notifications");
-    expect(push?.token).toBe("ntok-9");
+    expect(requests[0].push).toMatchObject({
+      url: "https://gw.example.com/a2a/notifications",
+      token: "ntok-9"
+    });
   });
 
   it("returns contract_violation when required Task acceptance/id is missing", async () => {
-    const calls: Captured[] = [];
-    const card = buildAgentCard({
-      name: "Remote",
-      description: "remote test agent",
-      url: ENDPOINT
-    });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const isReq = input instanceof Request;
-        const method = init?.method ?? (isReq ? input.method : "GET");
-        if (method.toUpperCase() === "POST") {
-          const reply = agentMessage("sync reply", { contextId: "C1:T1" });
-          return new Response(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              result: SendMessageResponse.toJSON({
-                payload: { $case: "message", value: reply }
-              })
-            }),
-            { status: 200, headers: { "content-type": "application/json" } }
-          );
-        }
-        return new Response(JSON.stringify(AgentCard.toJSON(card)), {
-          status: 200,
-          headers: { "content-type": "application/json" }
-        });
-      })
-    );
-    void calls;
+    stubRemote(() => repliesInline());
 
     const result = await sendA2ARemote(
       { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
@@ -186,56 +81,6 @@ describe("sendA2ARemote — async remote accept", () => {
     );
     expect(result).toEqual({ kind: "contract_violation" });
   });
-});
-
-/**
- * Stub a remote whose GET serves the card and whose POST returns a fixed
- * JSON-RPC payload (a result or an error), so we can drive `tasks/cancel`
- * through the SDK client's typed-error mapping.
- */
-function stubRemoteRpc(postPayload: (id: unknown) => unknown) {
-  const card = buildAgentCard({
-    name: "Remote",
-    description: "remote test agent",
-    url: ENDPOINT
-  });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const isReq = input instanceof Request;
-      const method = init?.method ?? (isReq ? input.method : "GET");
-      const body = isReq
-        ? await input.clone().text()
-        : String(init?.body ?? "");
-      if (method.toUpperCase() === "POST") {
-        let id: unknown = 1;
-        try {
-          id = JSON.parse(body).id ?? 1;
-        } catch {
-          /* ignore */
-        }
-        return new Response(JSON.stringify(postPayload(id)), {
-          status: 200,
-          headers: { "content-type": "application/json" }
-        });
-      }
-      return new Response(JSON.stringify(card), {
-        status: 200,
-        headers: { "content-type": "application/json" }
-      });
-    })
-  );
-}
-
-const rpcResult = (id: unknown, result: unknown) => ({
-  jsonrpc: "2.0",
-  id,
-  result
-});
-const rpcError = (id: unknown, code: number, message = "err") => ({
-  jsonrpc: "2.0",
-  id,
-  error: { code, message }
 });
 
 describe("sendA2ARemote — A2A protocol refusals", () => {
@@ -247,7 +92,7 @@ describe("sendA2ARemote — A2A protocol refusals", () => {
   ])(
     "folds %i into a protocol_error instead of throwing (%s)",
     async (code) => {
-      stubRemoteRpc((id) => rpcError(id, code));
+      stubRemote(() => refuses(code));
       const out = await sendA2ARemote(
         { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
         userMessage("hi"),
@@ -259,7 +104,7 @@ describe("sendA2ARemote — A2A protocol refusals", () => {
 
   it("rethrows -32603 so the workflow still retries an agent-side fault", async () => {
     // The carve-out that keeps a recoverable blip from becoming a hard failure.
-    stubRemoteRpc((id) => rpcError(id, -32603, "boom"));
+    stubRemote(() => refuses(-32603, "boom"));
     await expect(
       sendA2ARemote(
         { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
@@ -381,13 +226,7 @@ describe("cancelA2ARemote: A2A tasks/cancel", () => {
     );
 
   it("has stopped a task the agent answers with", async () => {
-    const canceled = makeTask({
-      id: "task-9",
-      contextId: "C1:T1",
-      state: TaskState.TASK_STATE_CANCELED
-    });
-    // `CancelTask` returns the Task itself (not a payload envelope), as protoJSON.
-    stubRemoteRpc((id) => rpcResult(id, Task.toJSON(canceled)));
+    stubRemote(() => cancels("task-9"));
     expect(await cancel()).toBe(true);
   });
 
@@ -398,7 +237,7 @@ describe("cancelA2ARemote: A2A tasks/cancel", () => {
     [-32603, "failed inside the agent", false]
   ])("reads %i (%s) as stopped: %s", async (code, _why, stopped) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    stubRemoteRpc((id) => rpcError(id, code, "boom"));
+    stubRemote(() => refuses(code, "boom"));
     expect(await cancel()).toBe(stopped);
     // A stop that did not take is the one worth finding in the logs.
     expect(logged).toHaveBeenCalledTimes(stopped ? 0 : 1);

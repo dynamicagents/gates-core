@@ -1,14 +1,14 @@
 import { abortAllDurableObjects } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
-import type { BuiltinAgent } from "../contract/adapter.js";
 import {
   __resetGateForTests,
-  installTestAdapter,
+  choiceForm,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
+import type { BuiltinAgent } from "../contract/adapter.js";
 import { createAgentTask, getAgentTaskByToken } from "./agent-tasks.js";
 import {
   agentRenderIdentity,

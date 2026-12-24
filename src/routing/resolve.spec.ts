@@ -5,10 +5,10 @@ import { attachAgentChannel, updateAgent } from "../storage/agents.js";
 import { saveChannelNames } from "../storage/channels.js";
 import {
   __resetGateForTests,
-  installTestAdapter,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
 
 useStorageReset();
 

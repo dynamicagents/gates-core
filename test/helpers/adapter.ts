@@ -2,9 +2,10 @@ import {
   defineAdapter,
   type GateAdapter,
   type AdapterBuiltins
-} from "../contract/adapter.js";
-import type { GateOptions } from "../contract/options.js";
-import { installGate } from "../worker/install.js";
+} from "../../src/contract/adapter.js";
+import type { GateOptions } from "../../src/contract/options.js";
+import { TEST_GATE_OPTIONS } from "../../src/testing/index.js";
+import { installGate } from "../../src/worker/install.js";
 
 /**
  * An in-memory adapter: what a spec installs so core runs end to end without a
@@ -144,19 +145,6 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
   });
   return Object.assign(adapter, { calls, failing });
 }
-
-/**
- * The options specs install with: an admin channel of the specs' own, and the
- * timing the Slack gate deploys, so a spec's defaults match production's.
- */
-export const TEST_GATE_OPTIONS: GateOptions = {
-  publicOrigin: "https://gate.test",
-  adminChannelId: "C_ADMIN",
-  hitlTtlSeconds: 7 * 24 * 60 * 60,
-  defaultTaskDeadlineSeconds: 60 * 60,
-  taskRetentionSeconds: 30 * 24 * 60 * 60,
-  defaultContextScope: "channel"
-};
 
 /**
  * Install a fresh {@link testAdapter} as the gate and return it. Pair with

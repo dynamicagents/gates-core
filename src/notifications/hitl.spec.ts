@@ -20,13 +20,16 @@ import type {
   PostedHitlForm
 } from "../contract/adapter.js";
 import {
-  installTestAdapter,
-  type TestAdapter,
+  approvalForm,
+  choiceForm,
+  makeSnapshot,
   registrySql,
   useStorageReset
 } from "../testing/index.js";
-import { makeSnapshot } from "../../test/helpers/a2a.js";
-import { approvalForm, choiceForm } from "../../test/helpers/hitl.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 
 useStorageReset();
 

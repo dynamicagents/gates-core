@@ -181,13 +181,16 @@ names, with `saveAdapterValues` and `getAdapterValue`: text, under keys of its o
 `./testing` is what a spec needs and a deployment never does. No runtime
 subpath imports it.
 
-| export                                  | for                                                                              |
-| --------------------------------------- | -------------------------------------------------------------------------------- |
-| `testAdapter`, `installTestAdapter`     | an in-memory `GateAdapter` that records every call, optionally with built-ins    |
-| `TEST_GATE_OPTIONS`                     | a valid `GateOptions` for specs                                                  |
-| `useStorageReset`                       | wiping every Durable Object, the registry among them, before each case of a file |
-| `registrySql`                           | one SQL statement on the registry's tables, for what no exported function does   |
-| `clearJwksCache`, `__resetGateForTests` | module state a spec file's cases would otherwise share                           |
+| export                                                                                      | for                                                                              |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `TEST_GATE_OPTIONS`                                                                         | a valid `GateOptions` for specs                                                  |
+| `useStorageReset`                                                                           | wiping every Durable Object, the registry among them, before each case of a file |
+| `registrySql`                                                                               | one SQL statement on the registry's tables, for what no exported function does   |
+| `clearJwksCache`, `__resetGateForTests`                                                     | module state a spec file's cases would otherwise share                           |
+| `agentEndpoint`                                                                             | an agent, as the `fetch` a spec stubs: it records each call and answers it       |
+| `accepts`, `cancels`, `refuses`, `repliesInline`                                            | what that agent answers a call with                                              |
+| `makeTask`, `makeSnapshot`, `taskEnvelope`, `notificationBody`, `agentMessage` and the like | A2A values, encoded as a real agent encodes them                                 |
+| `choiceForm`, `approvalForm`                                                                | a question an agent asks a person                                                |
 
 The registry declares the installed adapter's built-ins as it starts, so a case
 that needs them installs its adapter before its first read or write.

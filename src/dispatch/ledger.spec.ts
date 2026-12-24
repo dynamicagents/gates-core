@@ -5,12 +5,11 @@ import {
   suspendForInput
 } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
+import { registrySql, useStorageReset } from "../testing/index.js";
 import {
   installTestAdapter,
-  registrySql,
-  type TestAdapter,
-  useStorageReset
-} from "../testing/index.js";
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 import { settleMessage, showWorking } from "./ledger.js";
 
 /**

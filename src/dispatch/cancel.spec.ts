@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { Task, TaskState } from "@a2a-js/sdk";
 import { cancelTaskRow } from "./cancel.js";
 import {
   completeAgentTask,
@@ -16,13 +15,18 @@ import {
 } from "../storage/hitl-forms.js";
 import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
-  installTestAdapter,
+  type AgentAnswer,
+  agentEndpoint,
+  cancels,
+  choiceForm,
+  refuses,
   registrySql,
-  useStorageReset,
-  type TestAdapter
+  useStorageReset
 } from "../testing/index.js";
-import { makeTask } from "../../test/helpers/a2a.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 
 /**
  * What stopping one task leaves in the ledger, for each answer the agent can
@@ -51,27 +55,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** `CancelTask` returns the Task itself, as protobuf-JSON on the wire. */
-const CANCELED = {
-  result: Task.toJSON(
-    makeTask({ id: "task-9", state: TaskState.TASK_STATE_CANCELED })
-  )
-};
-
-type Answer =
-  { result: unknown } | { error: { code: number; message: string } };
-
-/** The agent, answering every JSON-RPC call with what `answer` returns. */
-function stubAgent(answer: () => Answer | Promise<Answer>): void {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      const { id } = (await request.json()) as { id?: unknown };
-      return Response.json({ jsonrpc: "2.0", id, ...(await answer()) });
-    })
-  );
+/** The agent, answering every call with what `answer` returns. */
+function stubAgent(answer: () => AgentAnswer | Promise<AgentAnswer>): void {
+  vi.stubGlobal("fetch", agentEndpoint([], answer));
 }
 
 /** Record a pending task of alpha's; `taskId` is null until its accept returns. */
@@ -122,7 +108,7 @@ const USER_ORIGIN = { reason: "user", actorUserId: "U1" } as const;
 
 describe("cancelTaskRow", () => {
   it("cancels a task with a known taskId and terminalizes the ledger row", async () => {
-    stubAgent(() => CANCELED);
+    stubAgent(() => cancels());
     const row = await seedTask("tok-1", "task-9");
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
@@ -138,7 +124,7 @@ describe("cancelTaskRow", () => {
     let statusWhenAsked: string | undefined;
     stubAgent(async () => {
       statusWhenAsked = (await getAgentTaskByToken("tok-1"))?.status;
-      return CANCELED;
+      return cancels();
     });
     const row = await seedTask("tok-1", "task-9");
 
@@ -169,7 +155,7 @@ describe("cancelTaskRow", () => {
     let asked = 0;
     stubAgent(() => {
       asked += 1;
-      return CANCELED;
+      return cancels();
     });
     const row = await seedTask("tok-1", "task-9");
     await seedPrompt("tok-1", "req-1");
@@ -193,7 +179,7 @@ describe("cancelTaskRow", () => {
     let asked = 0;
     stubAgent(() => {
       asked += 1;
-      return CANCELED;
+      return cancels();
     });
     const row = await seedTask("tok-1", "task-9");
 
@@ -216,7 +202,7 @@ describe("cancelTaskRow", () => {
   });
 
   it("terminalizes even when the agent refuses to cancel (unsupported)", async () => {
-    stubAgent(() => ({ error: { code: -32004, message: "unsupported" } }));
+    stubAgent(() => refuses(-32004));
     const row = await seedTask("tok-1", "task-9");
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
@@ -228,7 +214,7 @@ describe("cancelTaskRow", () => {
   });
 
   it("terminalizes even when the cancel attempt fails (error)", async () => {
-    stubAgent(() => ({ error: { code: -32603, message: "boom" } }));
+    stubAgent(() => refuses(-32603));
     const row = await seedTask("tok-1", "task-9");
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
@@ -240,7 +226,7 @@ describe("cancelTaskRow", () => {
   });
 
   it("treats a task the agent says is already over as stopped", async () => {
-    stubAgent(() => ({ error: { code: -32002, message: "not cancelable" } }));
+    stubAgent(() => refuses(-32002));
     const row = await seedTask("tok-1", "task-9");
 
     const res = await cancelTaskRow(row, USER_ORIGIN);
@@ -250,7 +236,7 @@ describe("cancelTaskRow", () => {
   });
 
   it("records the same canceled status when the gate times the task out", async () => {
-    stubAgent(() => CANCELED);
+    stubAgent(() => cancels());
     const row = await seedTask("tok-1", "task-9");
 
     const res = await cancelTaskRow(row, {

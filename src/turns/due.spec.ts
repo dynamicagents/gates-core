@@ -1,11 +1,20 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testEnv as env } from "../../test/helpers/env.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
+import {
+  __resetGateForTests,
+  choiceForm,
+  refuses,
+  registrySql,
+  useStorageReset
+} from "../testing/index.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 import {
   CHANNEL,
   noticesOf,
-  refused,
   registerWoken,
   shownOn,
   stubAgents,
@@ -29,13 +38,6 @@ import {
   reopenHitlForm
 } from "../storage/hitl-forms.js";
 import { registry } from "../storage/stub.js";
-import {
-  __resetGateForTests,
-  installTestAdapter,
-  registrySql,
-  type TestAdapter,
-  useStorageReset
-} from "../testing/index.js";
 import { receiveTurn } from "./receive.js";
 
 /** What the registry's alarm settles, and when it is set to. */
@@ -100,7 +102,7 @@ describe("a task past its deadline", () => {
 
   it("is told of once, whether or not its agent takes the stop", async () => {
     await registerWoken(["alpha"], HOUR);
-    agents.onCancel = () => refused(-32004);
+    agents.onCancel = () => refuses(-32004);
     await using flows = await watchWorkflows();
     await receiveTurn(turn);
     await flows.messagesDone(1);

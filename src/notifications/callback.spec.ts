@@ -13,19 +13,19 @@ import { handleAgentCallback } from "./callback.js";
 import { NOTIFICATIONS_PATH } from "./path.js";
 import type { AgentReply, ReplyRef } from "../contract/index.js";
 import {
-  installTestAdapter,
-  type TestAdapter,
-  useStorageReset
-} from "../testing/index.js";
-import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
-import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
-import {
   makeStatusUpdate,
   makeTask as buildTask,
   notificationBody,
   statusEnvelope,
-  taskEnvelope
-} from "../../test/helpers/a2a.js";
+  taskEnvelope,
+  useStorageReset
+} from "../testing/index.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
+import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
+import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
 
 useStorageReset();
 

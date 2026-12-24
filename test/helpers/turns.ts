@@ -1,5 +1,4 @@
 import { introspectWorkflow } from "cloudflare:test";
-import { SendMessageResponse, Task, TaskState } from "@a2a-js/sdk";
 import { vi } from "vitest";
 import { buildDispatchId } from "../../src/dispatch/dispatch.js";
 import {
@@ -8,107 +7,45 @@ import {
 } from "../../src/storage/agent-tasks.js";
 import { registerAgent, attachAgentChannel } from "../../src/storage/agents.js";
 import { setAllowedRemoteAgentDomains } from "../../src/storage/configs.js";
-import type { TestAdapter } from "../../src/testing/index.js";
+import {
+  accepts,
+  agentEndpoint,
+  cancels,
+  type AgentAnswer,
+  type AgentRequest
+} from "../../src/testing/index.js";
 import type { InboundTurn } from "../../src/turns/types.js";
-import { agentMessage, makeTask } from "./a2a.js";
+import type { TestAdapter } from "./adapter.js";
 import { testEnv } from "./env.js";
 
 /** What the specs of a turn's life share: agents that answer, and a message. */
 
 export const CHANNEL = "C1";
 
-/** One JSON-RPC call an agent was sent. */
-export interface AgentCall {
-  /** The agent's tenant, which is its name here. */
-  agent: string;
-  method: string;
-  message?: {
-    messageId?: string;
-    taskId?: string;
-    contextId?: string;
-    parts?: unknown[];
-  };
-  /** The push token its callbacks have to carry. */
-  token?: string;
-}
-
-type RpcAnswer =
-  { result: unknown } | { error: { code: number; message: string } };
-
-export const accepted = (taskId: string): RpcAnswer => ({
-  result: SendMessageResponse.toJSON({
-    payload: {
-      $case: "task",
-      value: makeTask({ id: taskId, state: TaskState.TASK_STATE_SUBMITTED })
-    }
-  })
-});
-
-/** An answer that is no task, which breaks the contract. */
-export const repliedAtOnce: RpcAnswer = {
-  result: SendMessageResponse.toJSON({
-    payload: { $case: "message", value: agentMessage("a reply, at once") }
-  })
-};
-
-export const refused = (code: number): RpcAnswer => ({
-  error: { code, message: "refused" }
-});
-
 export interface StubbedAgents {
-  /** Every call, oldest first. */
-  calls: AgentCall[];
+  /** Every call, oldest first. An agent's tenant is its name here. */
+  calls: AgentRequest[];
   /** Answers a message that starts a task. Its default accepts it. */
-  onSend: (call: AgentCall) => RpcAnswer | Promise<RpcAnswer>;
+  onSend: (call: AgentRequest) => AgentAnswer | Promise<AgentAnswer>;
   /** Answers a message sent onto an open task. Its default takes it. */
-  onJoin: (call: AgentCall) => RpcAnswer | Promise<RpcAnswer>;
+  onJoin: (call: AgentRequest) => AgentAnswer | Promise<AgentAnswer>;
   /** Answers a stop. Its default takes it. */
-  onCancel: (call: AgentCall) => RpcAnswer | Promise<RpcAnswer>;
+  onCancel: (call: AgentRequest) => AgentAnswer | Promise<AgentAnswer>;
 }
 
 /** Stand in for every registered agent, on `fetch`. */
 export function stubAgents(): StubbedAgents {
   const agents: StubbedAgents = {
     calls: [],
-    onSend: ({ agent }) => accepted(`task-${agent}`),
-    onJoin: ({ message }) => accepted(message?.taskId ?? ""),
-    onCancel: ({ agent }) => ({
-      result: Task.toJSON(
-        makeTask({
-          id: `task-${agent}`,
-          state: TaskState.TASK_STATE_CANCELED
-        })
-      )
-    })
+    onSend: ({ tenant }) => accepts(`task-${tenant}`),
+    onJoin: ({ message }) => accepts(message.taskId),
+    onCancel: ({ tenant }) => cancels(`task-${tenant}`)
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      const { id, method, params } = (await request.json()) as {
-        id?: unknown;
-        method: string;
-        params: {
-          tenant: string;
-          message?: AgentCall["message"];
-          configuration?: { taskPushNotificationConfig?: { token?: string } };
-        };
-      };
-      const call: AgentCall = {
-        agent: params.tenant,
-        method,
-        message: params.message,
-        token: params.configuration?.taskPushNotificationConfig?.token
-      };
-      agents.calls.push(call);
-      const answer =
-        method === "CancelTask"
-          ? agents.onCancel
-          : params.message?.taskId
-            ? agents.onJoin
-            : agents.onSend;
-      return Response.json({ jsonrpc: "2.0", id, ...(await answer(call)) });
+    agentEndpoint(agents.calls, (call) => {
+      if (call.method === "CancelTask") return agents.onCancel(call);
+      return call.message.taskId ? agents.onJoin(call) : agents.onSend(call);
     })
   );
   return agents;

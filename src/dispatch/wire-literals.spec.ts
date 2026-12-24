@@ -1,12 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
-  AgentCard,
-  Message,
-  SendMessageResponse,
-  TaskState
-} from "@a2a-js/sdk";
-import { buildAgentCard } from "../a2a/card.js";
-import {
   buildDispatchId,
   contextIdFor,
   dispatchToAgent,
@@ -21,9 +14,14 @@ import {
   type HitlFormRow
 } from "../storage/hitl-forms.js";
 import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
-import { makeTask } from "../../test/helpers/a2a.js";
-import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
-import { installTestAdapter, useStorageReset } from "../testing/index.js";
+import {
+  agentEndpoint,
+  type AgentRequest,
+  choiceForm,
+  useStorageReset
+} from "../testing/index.js";
+import { installTestAdapter } from "../../test/helpers/adapter.js";
+import { ANSWER_TURN } from "../../test/helpers/hitl.js";
 
 /**
  * The values the gate puts on the wire, written out as literals.
@@ -48,60 +46,6 @@ const AGENT = {
   a2aEndpoint: ENDPOINT,
   tenantId: "main"
 };
-
-interface Sent {
-  message: Message;
-  pushUrl: string | undefined;
-  pushToken: string | undefined;
-}
-
-/** Capture every A2A POST and answer it with the accept-first Task ack. */
-function stubRemote(sent: Sent[]): void {
-  const card = buildAgentCard({
-    name: "Remote",
-    description: "wire literal test agent",
-    url: ENDPOINT
-  });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      if (request.method.toUpperCase() !== "POST") {
-        return Response.json(AgentCard.toJSON(card));
-      }
-      const rpc = (await request.json()) as {
-        id?: unknown;
-        params?: {
-          message?: unknown;
-          configuration?: {
-            taskPushNotificationConfig?: { url?: string; token?: string };
-          };
-        };
-      };
-      const push = rpc.params?.configuration?.taskPushNotificationConfig;
-      sent.push({
-        message: Message.fromJSON(rpc.params?.message ?? {}),
-        pushUrl: push?.url,
-        pushToken: push?.token
-      });
-      return Response.json({
-        jsonrpc: "2.0",
-        id: rpc.id ?? 1,
-        result: SendMessageResponse.toJSON({
-          payload: {
-            $case: "task",
-            value: makeTask({
-              id: "task-wire",
-              contextId: "reply",
-              state: TaskState.TASK_STATE_SUBMITTED
-            })
-          }
-        })
-      });
-    })
-  );
-}
 
 beforeEach(async () => {
   installTestAdapter();
@@ -132,8 +76,8 @@ describe("wire literals", () => {
   });
 
   it("sends a dispatch with the literal messageId, contextId and push token", async () => {
-    const sent: Sent[] = [];
-    stubRemote(sent);
+    const sent: AgentRequest[] = [];
+    vi.stubGlobal("fetch", agentEndpoint(sent));
 
     const ref = {
       channelId: "C0FIXED",
@@ -157,8 +101,8 @@ describe("wire literals", () => {
     expect(sent[0].message.contextId).toBe(
       "agent=remote%3Aalpha&channel=C0FIXED&thread=1700000000.000100"
     );
-    expect(sent[0].pushToken).toBe("4ahmxfmv1nq3uxd45cz");
-    expect(sent[0].pushUrl).toBe("https://gate.test/a2a/notifications");
+    expect(sent[0].push?.token).toBe("4ahmxfmv1nq3uxd45cz");
+    expect(sent[0].push?.url).toBe("https://gate.test/a2a/notifications");
   });
 
   describe("continuations of a parked task", () => {
@@ -199,8 +143,8 @@ describe("wire literals", () => {
     }
 
     it("resumes with the literal answer messageId", async () => {
-      const sent: Sent[] = [];
-      stubRemote(sent);
+      const sent: AgentRequest[] = [];
+      vi.stubGlobal("fetch", agentEndpoint(sent));
       const row = await parkedForm();
 
       expect(
@@ -215,8 +159,8 @@ describe("wire literals", () => {
     });
 
     it("times out with the literal timeout messageId", async () => {
-      const sent: Sent[] = [];
-      stubRemote(sent);
+      const sent: AgentRequest[] = [];
+      vi.stubGlobal("fetch", agentEndpoint(sent));
       const row = await parkedForm();
 
       await timeoutAgentTask(row);

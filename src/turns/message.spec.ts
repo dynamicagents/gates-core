@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { partsText } from "../a2a/parts.js";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { testEnv as env } from "../../test/helpers/env.js";
 import {
   CHANNEL,
-  accepted,
   noticesOf,
-  refused,
   registerWoken,
-  repliedAtOnce,
   shownOn,
   stubAgents,
   taskOf,
@@ -32,10 +30,16 @@ import { saveChannelNames } from "../storage/channels.js";
 import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
   __resetGateForTests,
-  installTestAdapter,
-  type TestAdapter,
+  accepts,
+  type AgentRequest,
+  refuses,
+  repliesInline,
   useStorageReset
 } from "../testing/index.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 import { receiveTurn } from "./receive.js";
 
 /**
@@ -60,8 +64,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const words = (call: { message?: { parts?: unknown[] } }) =>
-  JSON.stringify(call.message?.parts);
+const words = (call: AgentRequest) => partsText(call.message.parts);
 
 describe("a message", () => {
   it("starts a task with each agent it wakes, and shows them working", async () => {
@@ -84,8 +87,8 @@ describe("a message", () => {
     });
     expect((await taskOf(turn, "beta"))?.taskId).toBe("task-beta");
     // Its callbacks carry the token of its own row.
-    const sent = agents.calls.find(({ agent }) => agent === "alpha");
-    expect(sent?.token).toBe((await taskOf(turn, "alpha"))?.token);
+    const sent = agents.calls.find(({ tenant }) => tenant === "alpha");
+    expect(sent?.push?.token).toBe((await taskOf(turn, "alpha"))?.token);
     expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
     expect(noticesOf(adapter)).toEqual([]);
   });
@@ -172,7 +175,7 @@ describe("a message", () => {
     await flows.messagesDone(2);
 
     const channels = agents.calls.map(
-      (call) => /channel=\\"([^"\\]*)\\"/.exec(words(call))?.[1]
+      (call) => /channel="([^"]*)"/.exec(words(call))?.[1]
     );
     expect(channels.sort()).toEqual([CHANNEL, "general"]);
   });
@@ -182,10 +185,10 @@ describe("a message no agent gets", () => {
   it.each([
     {
       why: "breaks the contract",
-      answer: repliedAtOnce,
+      answer: repliesInline(),
       says: "required task acknowledgment"
     },
-    { why: "speaks no v1.0", answer: refused(-32009), says: "A2A v1.0" }
+    { why: "speaks no v1.0", answer: refuses(-32009), says: "A2A v1.0" }
   ])(
     "says why, once, when its agent $why, and shows no work",
     async ({ answer, says }) => {
@@ -260,8 +263,8 @@ describe("a message no agent gets", () => {
 
   it("goes on showing the work of the agents that did get it", async () => {
     await registerWoken(["beta"]);
-    agents.onSend = ({ agent }) =>
-      agent === "alpha" ? refused(-32009) : accepted("task-beta");
+    agents.onSend = ({ tenant }) =>
+      tenant === "alpha" ? refuses(-32009) : accepts("task-beta");
     await using flows = await watchWorkflows();
 
     await receiveTurn(turnOf("1.1"));
@@ -373,7 +376,7 @@ describe("a message in the thread of an open task", () => {
     expect(agents.calls).toHaveLength(2);
     expect(agents.calls[1]).toMatchObject({
       message: { taskId: "task-alpha", contextId: task?.contextId },
-      token: task?.token
+      push: { token: task?.token }
     });
     expect(words(agents.calls[1])).toContain(reply.text);
     expect(await taskOf(reply, "alpha")).toBeNull();
@@ -381,7 +384,7 @@ describe("a message in the thread of an open task", () => {
   });
 
   it("starts its own when the agent refuses the join, and shows it then", async () => {
-    agents.onJoin = () => refused(-32004);
+    agents.onJoin = () => refuses(-32004);
     await using flows = await watchWorkflows();
     await receiveTurn(opening);
     await flows.messagesDone(1);
@@ -389,7 +392,7 @@ describe("a message in the thread of an open task", () => {
     await receiveTurn(reply);
     await flows.messagesDone(2);
 
-    expect(agents.calls.map((call) => call.message?.taskId ?? "")).toEqual([
+    expect(agents.calls.map((call) => call.message.taskId)).toEqual([
       "",
       "task-alpha",
       ""
@@ -413,9 +416,9 @@ describe("a message in the thread of an open task", () => {
     await flows.messagesDone(2);
 
     const [first, second] = agents.calls;
-    expect(second.message?.taskId ?? "").toBe("");
-    expect(second.message?.contextId).toBe(first.message?.contextId);
-    expect(first.message?.contextId).toBe(
+    expect(second.message.taskId).toBe("");
+    expect(second.message.contextId).toBe(first.message.contextId);
+    expect(first.message.contextId).toBe(
       `agent=remote%3Aalpha&channel=${CHANNEL}&thread=1.1`
     );
   });
@@ -441,7 +444,7 @@ describe("a message in the thread of an open task", () => {
   });
 
   it("parks it again when the join is refused", async () => {
-    agents.onJoin = () => refused(-32004);
+    agents.onJoin = () => refuses(-32004);
     await using flows = await watchWorkflows();
     await receiveTurn(opening);
     await flows.messagesDone(1);
@@ -499,10 +502,7 @@ describe("a message in the thread of an open task", () => {
     await receiveTurn(reply);
     await flows.messagesDone(2);
 
-    expect(agents.calls.map((call) => call.message?.taskId ?? "")).toEqual([
-      "",
-      ""
-    ]);
+    expect(agents.calls.map((call) => call.message.taskId)).toEqual(["", ""]);
     expect((await taskOf(reply, "alpha"))?.status).toBe("pending");
   });
 
@@ -517,7 +517,7 @@ describe("a message in the thread of an open task", () => {
       taskOf(reply, "alpha")
     ]);
     expect(tasks.filter((task) => task !== null)).toHaveLength(1);
-    expect(agents.calls.map((call) => call.message?.taskId ?? "")).toEqual([
+    expect(agents.calls.map((call) => call.message.taskId)).toEqual([
       "",
       "task-alpha"
     ]);
@@ -539,7 +539,7 @@ describe("a message in the thread of an open task", () => {
     accept();
     await flows.messagesDone(2);
 
-    expect(agents.calls[1].message?.taskId).toBe("task-alpha");
+    expect(agents.calls[1].message.taskId).toBe("task-alpha");
     expect(await taskOf(reply, "alpha")).toBeNull();
   });
 });

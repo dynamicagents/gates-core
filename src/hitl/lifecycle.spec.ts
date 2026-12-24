@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { SendMessageRequest } from "@a2a-js/sdk";
 import {
   MAX_MESSAGE_TEXT_BYTES,
   type HitlAnswer
@@ -20,13 +19,16 @@ import {
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
 import {
-  installTestAdapter,
-  type TestAdapter,
+  accepts,
+  agentEndpoint,
+  choiceForm,
   useStorageReset
 } from "../testing/index.js";
+import {
+  installTestAdapter,
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 import { saveChannelNames } from "../storage/channels.js";
-import { choiceForm } from "../../test/helpers/hitl.js";
-import { accepted } from "../../test/helpers/turns.js";
 
 useStorageReset();
 
@@ -85,15 +87,9 @@ function captureAnswers(): string[] {
   const texts: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        input instanceof Request ? input : new Request(input, init);
-      const { id, params } = (await request.json()) as {
-        id: unknown;
-        params: unknown;
-      };
-      texts.push(partsText(SendMessageRequest.fromJSON(params).message!.parts));
-      return Response.json({ jsonrpc: "2.0", id, ...accepted("task-1") });
+    agentEndpoint([], ({ message }) => {
+      texts.push(partsText(message.parts));
+      return accepts();
     })
   );
   return texts;

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHANNEL,
   noticesOf,
-  refused,
   registerWoken,
   shownOn,
   stubAgents,
@@ -14,11 +13,11 @@ import {
 import { testEnv as env } from "../../test/helpers/env.js";
 import { resolveTargets } from "../routing/resolve.js";
 import { completeAgentTask, suspendForInput } from "../storage/agent-tasks.js";
+import { refuses, useStorageReset } from "../testing/index.js";
 import {
   installTestAdapter,
-  type TestAdapter,
-  useStorageReset
-} from "../testing/index.js";
+  type TestAdapter
+} from "../../test/helpers/adapter.js";
 import { deadlineLabel } from "./cancel.js";
 import { receiveStop, receiveTurn } from "./receive.js";
 import type { InboundStop } from "./types.js";
@@ -71,7 +70,7 @@ describe("a stop", () => {
     expect(
       agents.calls
         .filter(({ method }) => method === "CancelTask")
-        .map(({ agent }) => agent)
+        .map(({ tenant }) => tenant)
         .sort()
     ).toEqual(["alpha", "beta"]);
     expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
@@ -82,7 +81,7 @@ describe("a stop", () => {
     await registerWoken(["beta"]);
     const stop = agents.onCancel;
     agents.onCancel = (call) =>
-      call.agent === "beta" ? refused(-32004) : stop(call);
+      call.tenant === "beta" ? refuses(-32004) : stop(call);
     await using flows = await watchWorkflows();
     await receiveTurn(turn);
     await flows.messagesDone(1);
@@ -228,7 +227,7 @@ describe("a stop that lands before the message has a task", () => {
         message: { channelId: CHANNEL, messageId: "1.2" }
       });
       await flows.stopsDone(1);
-      return refused(-32004);
+      return refuses(-32004);
     };
 
     await receiveTurn(reply);
@@ -268,7 +267,7 @@ describe("a stop that lands before the agent has accepted the task", () => {
   });
 
   it("says so when the agent, asked at last, would not stop", async () => {
-    agents.onCancel = () => refused(-32004);
+    agents.onCancel = () => refuses(-32004);
 
     await stopWhileSending();
 
@@ -282,7 +281,7 @@ describe("a stop that lands before the agent has accepted the task", () => {
     const accept = agents.onSend;
     agents.onSend = async (call) => {
       await accept(call);
-      return refused(-32009);
+      return refuses(-32009);
     };
 
     await stopWhileSending();
