@@ -79,7 +79,14 @@ const alarmIn = () =>
     return at === null ? null : Math.round((at - Date.now()) / 1000);
   });
 
-const ring = () => runDurableObjectAlarm(registry());
+/**
+ * Ring the alarm, once any already ringing is over. A write that finds something
+ * overdue has the runtime ring it at once, and asking then does nothing.
+ */
+const ring = () =>
+  vi.waitFor(async () =>
+    expect(await runDurableObjectAlarm(registry())).toBe(true)
+  );
 
 describe("a task past its deadline", () => {
   it("is stopped by the alarm itself, its agent asked and its thread told", async () => {
