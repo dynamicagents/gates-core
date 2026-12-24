@@ -11,7 +11,6 @@ import {
   expireStaleHitlForms,
   getHitlForm,
   reopenHitlForm,
-  sweepStaleHitlForms,
   type HitlFormRow
 } from "../storage/hitl-forms.js";
 import { adapter } from "../worker/install.js";
@@ -183,8 +182,8 @@ export async function answerHumanPrompt(
  * Expire prompts past their TTL: flip each open row to `expired`, update its
  * prompt, and send a timeout onto its task so the agent can finalize. Per-row
  * failures are caught so one bad row never aborts the batch (the flip already
- * happened, so a retry would skip the rest). Old resolved rows are then swept
- * to bound the table. Called by the registry's alarm, set for the next deadline.
+ * happened, so a retry would skip the rest). Called by the registry's alarm, set
+ * for the next deadline.
  */
 export async function expireHitlRequests(): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
@@ -200,5 +199,4 @@ export async function expireHitlRequests(): Promise<void> {
       });
     }
   }
-  await sweepStaleHitlForms();
 }

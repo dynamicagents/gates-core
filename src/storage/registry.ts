@@ -178,16 +178,12 @@ export class GateRegistry extends DurableObject<GateEnv> {
   }
 
   /**
-   * Children first: SQLite enforces foreign keys in a Durable Object, so an
-   * agent anything still references cannot be deleted. Its open tasks go with it,
-   * so their messages are looked at for having no work left to show.
+   * Its open tasks go with it, so their messages are looked at for having no
+   * work left to show: found by those tasks, so before they are deleted.
    */
   unregisterAgent(name: string): void {
-    this.ctx.storage.transactionSync(() => {
-      this.#forms.deleteForAgent(name);
-      this.#working.checkNow(this.#tasks.deleteForAgent(name));
-      this.#agents.delete(name);
-    });
+    this.#working.checkNow(name);
+    this.#agents.delete(name);
     this.#setAlarm();
   }
 
@@ -373,10 +369,6 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   expireStaleHitlForms(now: number): HitlFormRow[] {
     return this.#forms.expire(now);
-  }
-
-  sweepHitlForms(olderThanSeconds: number): number {
-    return this.#forms.sweep(olderThanSeconds);
   }
 
   // Configuration: src/storage/configs.ts

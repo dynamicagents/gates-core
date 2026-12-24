@@ -181,6 +181,9 @@ migration a deployment runs.
 - **A row's shape is frozen**, as the section above says, and its properties are its
   columns' names in camelCase (`camelSqlOf`). So a column that is renamed is still
   selected `AS` its old name.
+- **What a row owns goes with it, by foreign key.** Deleting an agent deletes its
+  channels and tasks, and deleting a task its prompts, so a table that hangs off one
+  of these says `ON DELETE CASCADE` and nothing else has to remember it.
 - **A storage call is not retried here.** Many answer whether this caller was the
   one to make the write, and a retry of one that had committed answers no.
   [`src/storage/stub.ts`](src/storage/stub.ts) has the rest.

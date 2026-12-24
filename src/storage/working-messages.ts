@@ -68,13 +68,14 @@ export class WorkingMessages {
       RETURNING channel_id, message_id`;
   }
 
-  /** Look at these at the next alarm. */
-  checkNow(messages: readonly MessageRef[]): void {
-    for (const { channelId, messageId } of messages) {
-      this.#sql`
-        UPDATE da_working_messages SET check_at = unixepoch()
-        WHERE channel_id = ${channelId} AND message_id = ${messageId}`;
-    }
+  /** Look at the next alarm at each message this agent has a task for. */
+  checkNow(agentName: string): void {
+    this.#sql`
+      UPDATE da_working_messages SET check_at = unixepoch()
+      WHERE (channel_id, message_id) IN (
+        SELECT channel_id, message_id FROM da_agent_tasks
+        WHERE agent_name = ${agentName}
+      )`;
   }
 
   delete({ channelId, messageId }: MessageRef): void {

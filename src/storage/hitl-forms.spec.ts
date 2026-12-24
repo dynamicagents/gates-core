@@ -19,7 +19,6 @@ import {
   cancelHitlForm,
   cancelHitlFormsByToken,
   expireStaleHitlForms,
-  sweepStaleHitlForms,
   saveHitlDraft,
   hitlDraftOf,
   type CreateHitlFormInput
@@ -70,9 +69,26 @@ function input(
   };
 }
 
+/** Record a prompt of a task, which is recorded first when it is not there. */
+async function showForm(form: CreateHitlFormInput): Promise<boolean> {
+  await createAgentTask({
+    token: form.token,
+    taskId: form.taskId,
+    agentName: form.agentName,
+    channelId: form.channelId,
+    messageId: "1700.1",
+    replyThreadId: form.replyThreadId,
+    threadKey: "1700.1",
+    eventId: "Ev1",
+    startedBy: "U1",
+    contextId: form.contextId
+  });
+  return createHitlForm(form);
+}
+
 describe("hitl-forms model", () => {
   it("creates and reads a request", async () => {
-    expect(await createHitlForm(input("req-a"))).toBe(true);
+    expect(await showForm(input("req-a"))).toBe(true);
     const row = await getHitlForm("req-a");
     expect(row?.status).toBe("awaiting");
     expect(row?.requestJson.questions[0]?.prompt).toBe("Pick one");
@@ -81,14 +97,10 @@ describe("hitl-forms model", () => {
 
   it("is idempotent on the requestId PK (dedup returns false, no clobber)", async () => {
     expect(
-      await createHitlForm(
-        input("req-b", { request: choiceForm("req-b", "first") })
-      )
+      await showForm(input("req-b", { request: choiceForm("req-b", "first") }))
     ).toBe(true);
     expect(
-      await createHitlForm(
-        input("req-b", { request: choiceForm("req-b", "second") })
-      )
+      await showForm(input("req-b", { request: choiceForm("req-b", "second") }))
     ).toBe(false);
     expect((await getHitlForm("req-b"))?.requestJson.questions[0]?.prompt).toBe(
       "first"
@@ -96,14 +108,14 @@ describe("hitl-forms model", () => {
   });
 
   it("records the Slack message ts", async () => {
-    await createHitlForm(input("req-ts"));
+    await showForm(input("req-ts"));
     await setHitlFormPromptMessageId("req-ts", "1700.55");
     expect((await getHitlForm("req-ts"))?.promptMessageId).toBe("1700.55");
   });
 
   describe("claimHitlAnswer (first-click-wins)", () => {
     it("claims an awaiting request and returns the full row", async () => {
-      await createHitlForm(input("req-c"));
+      await showForm(input("req-c"));
       const claimed = await claimHitlAnswer("req-c", {
         answeredBy: "U1",
         answers: { q1: { optionIds: ["a"] } }
@@ -116,7 +128,7 @@ describe("hitl-forms model", () => {
     });
 
     it("lets exactly one of two racing claims win", async () => {
-      await createHitlForm(input("req-race"));
+      await showForm(input("req-race"));
       const [first, second] = await Promise.all([
         claimHitlAnswer("req-race", {
           answeredBy: "U1",
@@ -132,7 +144,7 @@ describe("hitl-forms model", () => {
     });
 
     it("returns null for an already-answered, expired, or unknown request", async () => {
-      await createHitlForm(input("req-d"));
+      await showForm(input("req-d"));
       await claimHitlAnswer("req-d", {
         answeredBy: "U1",
         answers: { q1: { optionIds: ["a"] } }
@@ -149,7 +161,7 @@ describe("hitl-forms model", () => {
     });
 
     it("records a typed answer in place of a pick", async () => {
-      await createHitlForm(input("req-free"));
+      await showForm(input("req-free"));
       const claimed = await claimHitlAnswer("req-free", {
         answeredBy: "U1",
         answers: { q1: { text: "something else" } }
@@ -178,7 +190,7 @@ describe("hitl-forms model", () => {
 
     it("reopens an answered request while its task is parked, clearing the answer", async () => {
       await parkedTask("tok-open");
-      await createHitlForm(input("req-open", { token: "tok-open" }));
+      await showForm(input("req-open", { token: "tok-open" }));
       await claimHitlAnswer("req-open", {
         answeredBy: "U1",
         answers: { q1: { text: "typed" } }
@@ -215,7 +227,7 @@ describe("hitl-forms model", () => {
         startedBy: "U1",
         contextId: "ctx-1"
       });
-      await createHitlForm(input("req-work", { token: "tok-work" }));
+      await showForm(input("req-work", { token: "tok-work" }));
       await claimHitlAnswer("req-work", {
         answeredBy: "U1",
         answers: { q1: { optionIds: ["a"] } }
@@ -226,8 +238,10 @@ describe("hitl-forms model", () => {
     });
 
     it("leaves the answer when the task has ended", async () => {
+      // Another task being parked is no reason to reopen this one's.
+      await parkedTask("tok-other");
       await parkedTask("tok-done");
-      await createHitlForm(input("req-over", { token: "tok-done" }));
+      await showForm(input("req-over", { token: "tok-done" }));
       await claimHitlAnswer("req-over", {
         answeredBy: "U1",
         answers: { q1: { optionIds: ["a"] } }
@@ -241,8 +255,8 @@ describe("hitl-forms model", () => {
 
     it("does not touch a request that was never answered", async () => {
       await parkedTask("tok-idle");
-      await createHitlForm(input("req-idle", { token: "tok-idle" }));
-      await createHitlForm(input("req-shut", { token: "tok-idle" }));
+      await showForm(input("req-idle", { token: "tok-idle" }));
+      await showForm(input("req-shut", { token: "tok-idle" }));
       await cancelHitlForm("req-shut");
 
       expect(await reopenHitlForm("req-idle")).toBe(false);
@@ -250,23 +264,12 @@ describe("hitl-forms model", () => {
       expect(await reopenHitlForm("req-nope")).toBe(false);
       expect((await getHitlForm("req-shut"))?.status).toBe("canceled");
     });
-
-    it("does not reopen on the strength of another task being parked", async () => {
-      await parkedTask("tok-other");
-      await createHitlForm(input("req-orphan", { token: "tok-gone" }));
-      await claimHitlAnswer("req-orphan", {
-        answeredBy: "U1",
-        answers: { q1: { optionIds: ["a"] } }
-      });
-
-      expect(await reopenHitlForm("req-orphan")).toBe(false);
-    });
   });
 
   describe("cancelHitlRequest", () => {
     it("cancels one awaiting request, once, and leaves its siblings open", async () => {
-      await createHitlForm(input("req-one", { token: "tok-z" }));
-      await createHitlForm(input("req-two", { token: "tok-z" }));
+      await showForm(input("req-one", { token: "tok-z" }));
+      await showForm(input("req-two", { token: "tok-z" }));
       expect(await cancelHitlForm("req-one")).toBe(true);
       expect(await cancelHitlForm("req-one")).toBe(false);
       expect((await getHitlForm("req-one"))?.status).toBe("canceled");
@@ -274,7 +277,7 @@ describe("hitl-forms model", () => {
     });
 
     it("does not reopen or overwrite an answered request", async () => {
-      await createHitlForm(input("req-done"));
+      await showForm(input("req-done"));
       await claimHitlAnswer("req-done", {
         answeredBy: "U1",
         answers: { q1: { optionIds: ["a"] } }
@@ -286,8 +289,8 @@ describe("hitl-forms model", () => {
 
   describe("cancelHitlFormsByToken", () => {
     it("cancels every open request for a token and returns them", async () => {
-      await createHitlForm(input("req-e", { token: "tok-x" }));
-      await createHitlForm(input("req-f", { token: "tok-x" }));
+      await showForm(input("req-e", { token: "tok-x" }));
+      await showForm(input("req-f", { token: "tok-x" }));
       const canceled = await cancelHitlFormsByToken("tok-x");
       expect(canceled.map((r) => r.requestId).sort()).toEqual([
         "req-e",
@@ -297,7 +300,7 @@ describe("hitl-forms model", () => {
     });
 
     it("does not touch already-answered requests", async () => {
-      await createHitlForm(input("req-g", { token: "tok-y" }));
+      await showForm(input("req-g", { token: "tok-y" }));
       await claimHitlAnswer("req-g", {
         answeredBy: "U1",
         answers: { q1: { optionIds: ["a"] } }
@@ -311,8 +314,8 @@ describe("hitl-forms model", () => {
   describe("expireStaleHitlForms", () => {
     it("expires only awaiting requests past their deadline", async () => {
       const now = Math.floor(Date.now() / 1000);
-      await createHitlForm(input("req-past", { deadlineAt: now - 10 }));
-      await createHitlForm(input("req-future", { deadlineAt: now + 1000 }));
+      await showForm(input("req-past", { deadlineAt: now - 10 }));
+      await showForm(input("req-future", { deadlineAt: now + 1000 }));
       const expired = await expireStaleHitlForms(now);
       expect(expired.map((r) => r.requestId)).toEqual(["req-past"]);
       expect((await getHitlForm("req-past"))?.status).toBe("expired");
@@ -321,7 +324,7 @@ describe("hitl-forms model", () => {
   });
 
   it("keeps each person's way through a paged form apart, while it is open", async () => {
-    await createHitlForm(input("req-d"));
+    await showForm(input("req-d"));
     const one = { page: 1, answers: { q1: { optionIds: ["a"] as [string] } } };
     const two = { page: 0, answers: { q1: { text: "neither" } } };
     expect(await saveHitlDraft("req-d", "U1", one)).toBe(true);
@@ -354,7 +357,7 @@ describe("hitl-forms model", () => {
       "%0040",
       "@"
     ];
-    await createHitlForm(input("req-ids"));
+    await showForm(input("req-ids"));
     for (const [page, id] of ids.entries()) {
       expect(await saveHitlDraft("req-ids", id, { page, answers: {} })).toBe(
         true
@@ -381,7 +384,7 @@ describe("hitl-forms model", () => {
     }
 
     it("belongs to whoever created the form, until it lapses", async () => {
-      await createHitlForm(input("req-claim"));
+      await showForm(input("req-claim"));
       expect(await claimHitlPromptDelivery("req-claim", LEASE)).toBe(false);
 
       await ageClaim("req-claim", LEASE);
@@ -391,7 +394,7 @@ describe("hitl-forms model", () => {
     });
 
     it("goes to one of two deliveries taking over at once", async () => {
-      await createHitlForm(input("req-race"));
+      await showForm(input("req-race"));
       await ageClaim("req-race", LEASE);
       const won = await Promise.all([
         claimHitlPromptDelivery("req-race", LEASE),
@@ -401,13 +404,13 @@ describe("hitl-forms model", () => {
     });
 
     it("is free at once when the delivery holding it gives it up", async () => {
-      await createHitlForm(input("req-release"));
+      await showForm(input("req-release"));
       await releaseHitlPromptDelivery("req-release");
       expect(await claimHitlPromptDelivery("req-release", LEASE)).toBe(true);
     });
 
     it("is free on a row written before the claim was recorded", async () => {
-      await createHitlForm(input("req-old"));
+      await showForm(input("req-old"));
       await registrySql(
         "UPDATE da_hitl_forms SET prompt_claimed_at = NULL WHERE request_id = ?",
         "req-old"
@@ -416,24 +419,16 @@ describe("hitl-forms model", () => {
     });
 
     it("cannot be taken once a prompt is recorded, or the form is closed", async () => {
-      await createHitlForm(input("req-shown"));
+      await showForm(input("req-shown"));
       await setHitlFormPromptMessageId("req-shown", "");
       await ageClaim("req-shown", LEASE);
       expect(await claimHitlPromptDelivery("req-shown", LEASE)).toBe(false);
 
-      await createHitlForm(input("req-gone"));
+      await showForm(input("req-gone"));
       await cancelHitlForm("req-gone");
       await ageClaim("req-gone", LEASE);
       expect(await claimHitlPromptDelivery("req-gone", LEASE)).toBe(false);
     });
-  });
-
-  it("sweeps only resolved rows older than the cutoff", async () => {
-    await createHitlForm(input("req-sweep"));
-    expect(await sweepStaleHitlForms(24 * 60 * 60)).toBe(0);
-    // A negative window (cutoff in the future) collects everything.
-    expect(await sweepStaleHitlForms(-10)).toBeGreaterThanOrEqual(1);
-    expect(await getHitlForm("req-sweep")).toBeNull();
   });
 });
 

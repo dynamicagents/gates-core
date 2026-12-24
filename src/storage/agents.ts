@@ -129,7 +129,7 @@ const STEPS: readonly TableStep[] = [
     // names tell them apart.
     sql`CREATE TABLE da_agent_channels (
       channel_id TEXT NOT NULL,
-      agent_name TEXT NOT NULL REFERENCES da_agents (name),
+      agent_name TEXT NOT NULL REFERENCES da_agents (name) ON DELETE CASCADE,
       created_at INTEGER NOT NULL DEFAULT (unixepoch()),
       PRIMARY KEY (channel_id, agent_name)
     )`;
@@ -260,9 +260,8 @@ export class Agents {
     return toAgentRow(row);
   }
 
-  /** Delete the agent and its channels. Its tasks and prompts must be gone. */
+  /** Delete the agent, and with it its channels, its tasks and their prompts. */
   delete(name: string): void {
-    this.#sql`DELETE FROM da_agent_channels WHERE agent_name = ${name}`;
     this.#sql`DELETE FROM da_agents WHERE name = ${name}`;
   }
 
@@ -407,8 +406,8 @@ export async function updateAgent(
 
 /**
  * Delete an agent and everything that references it: its channels, its tasks
- * and its prompts. All or nothing, so a failure never leaves an agent that is
- * registered but in no channel.
+ * and its prompts. All or nothing: it is one statement, and the tables'
+ * foreign keys do the rest.
  */
 export async function unregisterAgent(name: string): Promise<void> {
   await registry().unregisterAgent(name);

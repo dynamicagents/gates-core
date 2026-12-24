@@ -2,8 +2,6 @@ import type { HitlAnswer, HitlRequestData } from "@dynamicagents/g2a-protocol";
 import { registry } from "./stub.js";
 import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
-const ONE_MONTH_SECONDS = 30 * 24 * 60 * 60;
-
 /** One person's way through a paged form: the page they are on, and their answers so far. */
 export interface HitlDraft {
   page: number;
@@ -20,7 +18,7 @@ export interface HitlDraft {
  *
  * Lifecycle: `awaiting` → `answered` (a person decided) | `expired` (its
  * deadline passed) | `canceled` (the task ended first: a 🛑 while parked, or the
- * agent's own final status).
+ * agent's own final status). It is deleted with its task's row.
  */
 export interface HitlFormRow {
   /**
@@ -86,10 +84,10 @@ const STEPS: readonly TableStep[] = [
   (sql) => {
     sql`CREATE TABLE da_hitl_forms (
       request_id TEXT PRIMARY KEY NOT NULL,
-      token TEXT NOT NULL,
+      token TEXT NOT NULL REFERENCES da_agent_tasks (token) ON DELETE CASCADE,
       task_id TEXT,
       context_id TEXT NOT NULL,
-      agent_name TEXT NOT NULL REFERENCES da_agents (name),
+      agent_name TEXT NOT NULL,
       channel_id TEXT NOT NULL,
       reply_thread_id TEXT,
       prompt_message_id TEXT,
@@ -108,8 +106,6 @@ const STEPS: readonly TableStep[] = [
     // Expiry sweep: open prompts by deadline.
     sql`CREATE INDEX da_hitl_forms_deadline
       ON da_hitl_forms (status, deadline_at)`;
-    // Retention sweep: rows by age.
-    sql`CREATE INDEX da_hitl_forms_created_at ON da_hitl_forms (created_at)`;
   }
 ];
 
@@ -268,17 +264,6 @@ export class HitlForms {
       SELECT min(deadline_at) AS due FROM da_hitl_forms
       WHERE status = 'awaiting'`;
     return row?.due ?? null;
-  }
-
-  deleteForAgent(agentName: string): void {
-    this.#sql`DELETE FROM da_hitl_forms WHERE agent_name = ${agentName}`;
-  }
-
-  sweep(olderThanSeconds: number): number {
-    return this.#sql`
-      DELETE FROM da_hitl_forms
-      WHERE created_at < unixepoch() - ${olderThanSeconds}
-      RETURNING request_id`.length;
   }
 }
 
@@ -465,16 +450,4 @@ export async function expireStaleHitlForms(
   now: number
 ): Promise<HitlFormRow[]> {
   return registry().expireStaleHitlForms(now) as Promise<HitlFormRow[]>;
-}
-
-/**
- * Delete rows older than `olderThanSeconds` (default 30 days) regardless of
- * status, keeping the table bounded. In practice `awaiting` rows are resolved
- * long before the cutoff — they expire via {@link expireStaleHitlForms},
- * bounded by the 7-day TTL — so this reaps only already-terminal rows.
- */
-export async function sweepStaleHitlForms(
-  olderThanSeconds = ONE_MONTH_SECONDS
-): Promise<number> {
-  return registry().sweepHitlForms(olderThanSeconds);
 }

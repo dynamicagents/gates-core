@@ -138,7 +138,7 @@ const STEPS: readonly TableStep[] = [
     sql`CREATE TABLE da_agent_tasks (
       token TEXT PRIMARY KEY NOT NULL,
       task_id TEXT,
-      agent_name TEXT NOT NULL REFERENCES da_agents (name),
+      agent_name TEXT NOT NULL REFERENCES da_agents (name) ON DELETE CASCADE,
       channel_id TEXT NOT NULL,
       message_id TEXT NOT NULL,
       reply_thread_id TEXT,
@@ -418,13 +418,6 @@ export class AgentTasks {
     return row ? toAgentTaskRow(row) : null;
   }
 
-  /** Returns what it deleted. */
-  deleteForAgent(agentName: string): AgentTaskRow[] {
-    return this.#sql<StoredAgentTask>`
-      DELETE FROM da_agent_tasks WHERE agent_name = ${agentName}
-      RETURNING *`.map(toAgentTaskRow);
-  }
-
   sweep(olderThanSeconds: number): number {
     return this.#sql`
       DELETE FROM da_agent_tasks
@@ -667,10 +660,10 @@ export async function markAgentTaskCanceled(
 }
 
 /**
- * Delete rows older than `olderThanSeconds` (default: the gate's
- * `taskRetentionSeconds`, see `GateOptions`), and the working messages as old, so
- * neither table grows unbounded. The local-agent equivalent is
- * `DurableTaskStore.sweep`, on the same retention.
+ * Delete the tasks older than `olderThanSeconds` (default: the gate's
+ * `taskRetentionSeconds`, see `GateOptions`) with their prompts, and the working
+ * messages and stops as old, so no table grows unbounded. The local-agent
+ * equivalent is `DurableTaskStore.sweep`, on the same retention.
  *
  * A row's age is counted from when the task started, and a prompt's deadline
  * from when the prompt was shown, so a long task can outlive the retention

@@ -25,7 +25,8 @@ import {
 import {
   cancelHitlForm,
   claimHitlAnswer,
-  createHitlForm
+  createHitlForm,
+  getHitlForm
 } from "./hitl-forms.js";
 import {
   TEST_GATE_OPTIONS,
@@ -241,6 +242,8 @@ describe("agent-tasks model", () => {
 
       expect(await sweepStaleAgentTasks(RETENTION)).toBe(1);
       expect(await getAgentTaskByToken("tok-closed")).toBeNull();
+      // And the prompt with it: nothing could be done with its answer.
+      expect(await getHitlForm("req-closed")).toBeNull();
     });
   });
 

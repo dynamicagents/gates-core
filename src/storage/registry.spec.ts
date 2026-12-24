@@ -232,6 +232,7 @@ describe("row shapes", () => {
   it("a prompt's", async () => {
     await deploy();
     await registerAgent(REMOTE);
+    await createAgentTask(task("alpha", "tok-alpha"));
     await createHitlForm(form("alpha", "req-1"));
     await saveHitlDraft("req-1", "U1", { page: 1, answers: {} });
     expect(await getHitlForm("req-1")).toStrictEqual({
