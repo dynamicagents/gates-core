@@ -124,6 +124,8 @@ describe("the approved domains", () => {
   it.each([
     "workers.dev",
     "workers.dev.",
+    "onrender.com",
+    "up.railway.app",
     "localhost.",
     "foo.internal.",
     "10.0.0.5",

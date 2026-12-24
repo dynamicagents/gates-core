@@ -63,7 +63,9 @@ export const SHARED_INFRA_ROOTS = new Set([
   "glitch.me",
   "repl.co",
   "railway.app",
-  "render.com"
+  "up.railway.app",
+  "render.com",
+  "onrender.com"
 ]);
 
 /** Exact hostnames that are always internal. */
