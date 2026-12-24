@@ -19,7 +19,10 @@ import { installGate } from "../worker/install.js";
 
 /** One call core made into the adapter. */
 export interface TestAdapterCall {
-  method: Exclude<keyof GateAdapter, "name" | "contractVersion" | "builtins">;
+  method: Exclude<
+    keyof GateAdapter,
+    "name" | "contractVersion" | "builtins" | "routes" | "checkOptions"
+  >;
   args: unknown[];
 }
 
@@ -32,6 +35,8 @@ export interface TestAdapterOptions {
   builtins?: TestAdapterBuiltins;
   /** The adapter's own cron work; omitted, the adapter declares none. */
   scheduled?: GateAdapter["scheduled"];
+  /** The platform's own routes; omitted, the adapter serves none. */
+  routes?: GateAdapter["routes"];
 }
 
 /** The calls a spec can make fail, the way a platform outage would. */
@@ -134,6 +139,7 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
           }
         }
       : {}),
+    ...(options.routes ? { routes: options.routes } : {}),
     ...(builtins ? { builtins } : {})
   });
   return Object.assign(adapter, { calls, failing });

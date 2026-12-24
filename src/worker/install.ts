@@ -106,6 +106,7 @@ export function installGate<Env extends GateEnv>(
     );
   }
   assertOptions(options);
+  adapter.checkOptions?.(options);
   installed = { adapter: adapter as GateAdapter<GateEnv>, options };
 }
 

@@ -109,6 +109,19 @@ describe("createGate", () => {
     }
   );
 
+  it("refuses an option the adapter's platform cannot work with", () => {
+    const picky: GateAdapter = {
+      ...inertAdapter(),
+      checkOptions({ adminChannelId }) {
+        throw new GateSetupError(`${adminChannelId} is no channel of ours`);
+      }
+    };
+    expect(() => createGate({ adapter: picky, options: OPTIONS })).toThrow(
+      "C_ADMIN is no channel of ours"
+    );
+    expect(() => adapter()).toThrow(GateSetupError);
+  });
+
   it("refuses a default context scope that is not one of the scopes", () => {
     expect(() =>
       createGate({

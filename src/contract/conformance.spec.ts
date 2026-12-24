@@ -329,7 +329,7 @@ describe("a remote agent's task, end to end", () => {
     const token = await dispatched("Ev-done");
     expect(received).toHaveLength(1);
 
-    const res = await gate.handle(
+    const res = await gate.fetch(
       await callback(
         agentKey,
         AGENT_JKU,
@@ -343,7 +343,7 @@ describe("a remote agent's task, end to end", () => {
       createExecutionContext()
     );
 
-    expect(res?.status).toBe(200);
+    expect(res.status).toBe(200);
     expect(callsOf(adapter, "deliver")).toEqual([
       [
         { channelId: "C1", replyThreadId: "1700.1" },
@@ -362,7 +362,7 @@ describe("a remote agent's task, end to end", () => {
   it("asks a person, sends their answer back, and marks the prompt answered", async () => {
     const token = await dispatched("Ev-ask");
 
-    await gate.handle(
+    await gate.fetch(
       await callback(
         agentKey,
         AGENT_JKU,
@@ -416,7 +416,7 @@ describe("a remote agent's task, end to end", () => {
 
   it("expires an unanswered prompt and times its task out", async () => {
     const token = await dispatched("Ev-ttl");
-    await gate.handle(
+    await gate.fetch(
       await callback(
         agentKey,
         AGENT_JKU,
@@ -442,7 +442,7 @@ describe("a remote agent's task, end to end", () => {
 
   it("cancels the task and closes its open prompt", async () => {
     const token = await dispatched("Ev-stop");
-    await gate.handle(
+    await gate.fetch(
       await callback(
         agentKey,
         AGENT_JKU,
@@ -502,7 +502,7 @@ describe("a built-in agent", () => {
   it("has its push verified against the adapter's callback key", async () => {
     await recordTask("tok-builtin", "admin", "Ev-b", ADMIN_CHANNEL);
 
-    const res = await gate.handle(
+    const res = await gate.fetch(
       await callback(
         builtinKey,
         BUILTIN_JKU,
@@ -514,7 +514,7 @@ describe("a built-in agent", () => {
       createExecutionContext()
     );
 
-    expect(res?.status).toBe(200);
+    expect(res.status).toBe(200);
     expect(callsOf(adapter, "deliver")).toHaveLength(1);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -523,7 +523,7 @@ describe("a built-in agent", () => {
     await recordTask("tok-forged", "admin", "Ev-f", ADMIN_CHANNEL);
     const forger = await makeKey(builtinKey.publicJwk.kid as string);
 
-    const res = await gate.handle(
+    const res = await gate.fetch(
       await callback(
         forger,
         BUILTIN_JKU,
@@ -535,7 +535,7 @@ describe("a built-in agent", () => {
       createExecutionContext()
     );
 
-    expect(res?.status).toBe(401);
+    expect(res.status).toBe(401);
     expect(callsOf(adapter, "deliver")).toHaveLength(0);
     expect((await getAgentTaskByToken("tok-forged"))?.status).toBe("pending");
   });
@@ -543,7 +543,7 @@ describe("a built-in agent", () => {
   it("refuses a built-in row's callback signed with a remote agent's key", async () => {
     await recordTask("tok-remote-key", "admin", "Ev-r", ADMIN_CHANNEL);
 
-    const res = await gate.handle(
+    const res = await gate.fetch(
       await callback(
         agentKey,
         AGENT_JKU,
@@ -555,7 +555,7 @@ describe("a built-in agent", () => {
       createExecutionContext()
     );
 
-    expect(res?.status).toBe(401);
+    expect(res.status).toBe(401);
     expect(callsOf(adapter, "deliver")).toHaveLength(0);
   });
 });
@@ -592,7 +592,7 @@ describe("an adapter with no built-ins", () => {
     });
     await recordTask("tok-orphan", "admin", "Ev-o", ADMIN_CHANNEL);
 
-    const res = await gate.handle(
+    const res = await gate.fetch(
       await callback(
         builtinKey,
         BUILTIN_JKU,
@@ -604,7 +604,7 @@ describe("an adapter with no built-ins", () => {
       createExecutionContext()
     );
 
-    expect(res?.status).toBe(401);
+    expect(res.status).toBe(401);
     expect((await getAgentTaskByToken("tok-orphan"))?.lastError).toContain(
       "no signing key for the agent"
     );
@@ -662,12 +662,12 @@ describe("sanitising agent output", () => {
     opts: { text?: string; parts?: Part[] }
   ): Promise<void> {
     await recordTask(token, "alpha", `Ev-${token}`);
-    const res = await gate.handle(
+    const res = await gate.fetch(
       await callback(agentKey, AGENT_JKU, token, state, opts),
       env,
       createExecutionContext()
     );
-    expect(res?.status).toBe(200);
+    expect(res.status).toBe(200);
   }
 
   it("stores and shows a form's broadcast mention defused", async () => {
@@ -697,40 +697,39 @@ describe("sanitising agent output", () => {
 });
 
 describe("the gate's handlers", () => {
-  it("serves the public JWKS, built-in routes, and nothing else", async () => {
-    await install({ builtins: builtins() });
-    const ctx = createExecutionContext();
+  const at = (path: string) =>
+    gate.fetch(new Request(`${ORIGIN}${path}`), env, createExecutionContext());
 
-    const jwks = await gate.handle(
-      new Request(`${ORIGIN}${JWKS_PATH}`),
-      env,
-      ctx
-    );
-    expect(jwks?.status).toBe(200);
-    const body = (await jwks?.json()) as { keys: { d?: string }[] };
+  it("serves the public JWKS, and no private key material", async () => {
+    await install();
+    const jwks = await at(JWKS_PATH);
+    expect(jwks.status).toBe(200);
+    const body = (await jwks.json()) as { keys: { d?: string }[] };
     expect(body.keys).toHaveLength(1);
     expect(body.keys[0].d).toBeUndefined();
-
-    const route = await gate.handle(
-      new Request(`${ORIGIN}/agents/card`),
-      env,
-      ctx
-    );
-    expect(await route?.text()).toBe("built-in route");
-
-    expect(
-      await gate.handle(new Request(`${ORIGIN}/elsewhere`), env, ctx)
-    ).toBeNull();
   });
 
-  it("returns null for a built-in route when the adapter has no built-ins", async () => {
+  it("serves the built-ins' routes, then the platform's, then a 404", async () => {
+    const asked: string[] = [];
+    await install({
+      builtins: builtins(),
+      async routes(request) {
+        const { pathname } = new URL(request.url);
+        asked.push(pathname);
+        return pathname === "/platform/events" ? new Response("acked") : null;
+      }
+    });
+
+    expect(await (await at("/agents/card")).text()).toBe("built-in route");
+    expect(await (await at("/platform/events")).text()).toBe("acked");
+    expect((await at("/elsewhere")).status).toBe(404);
+    // Never asked about a path core or a built-in serves.
+    await at(JWKS_PATH);
+    expect(asked).toEqual(["/platform/events", "/elsewhere"]);
+  });
+
+  it("answers 404 for an adapter with neither built-ins nor routes", async () => {
     await install();
-    expect(
-      await gate.handle(
-        new Request(`${ORIGIN}/agents/card`),
-        env,
-        createExecutionContext()
-      )
-    ).toBeNull();
+    expect((await at("/agents/card")).status).toBe(404);
   });
 });

@@ -42,8 +42,8 @@ core, so the check could never fail for an adapter published on its own. The
 contract and what each member must do are in
 [`src/contract/adapter.ts`](src/contract/adapter.ts).
 
-The adapter's ingress verifies what the platform sent, puts it in core's terms and
-hands it over, off the platform's ack:
+The adapter's `routes` serve the platform's webhooks. They verify what the platform
+sent, put it in core's terms and hand it over, off the platform's ack:
 
 ```ts
 import { receiveStop, receiveTurn } from "@dynamicagents/gates-core/turns";
@@ -65,7 +65,7 @@ it too:
 import { env } from "cloudflare:workers";
 import { createGate } from "@dynamicagents/gates-core/worker";
 
-const gate = createGate({
+const gate = createGate<Env>({
   adapter: myAdapter,
   options: {
     adminChannelId: env.ADMIN_CHANNEL_ID,
@@ -86,19 +86,15 @@ export {
 } from "@dynamicagents/gates-core/worker";
 
 export default {
-  async fetch(request, env, ctx) {
-    return (
-      (await gate.handle(request, env, ctx)) ??
-      new Response("Not found", { status: 404 })
-    );
-  },
+  fetch: gate.fetch,
   scheduled: gate.scheduled
 } satisfies ExportedHandler<Env>;
 ```
 
-`gate.handle` serves the public JWKS, the agents' push callback
-(`/a2a/notifications`) and the adapter's built-in routes, and returns `null`
-for anything else, which is the adapter's ingress to route. `gate.scheduled`
+`gate.fetch` serves the public JWKS, the agents' push callback
+(`/a2a/notifications`), the built-in agents' routes and then the platform's
+webhooks, with a 404 for the rest. An entry module with routes of its own serves
+them before it calls `gate.fetch`. `gate.scheduled`
 runs the adapter's own cron hook, for an adapter that has one: core needs no cron.
 The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.ts)),
 and what the deployment decides is `GateOptions`
@@ -142,8 +138,8 @@ built-in agent the adapter declares, so a gate has no database to create, no
 schema to migrate and nothing to seed.
 
 `createGate` throws a `GateSetupError` for an adapter built against another
-contract version (naming both), an invalid option, or a second install in one
-isolate.
+contract version (naming both), an option core or the adapter refuses, or a second
+install in one isolate.
 
 ## Subpaths
 

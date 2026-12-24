@@ -6,6 +6,7 @@ import type {
 import type { JWK } from "jose";
 import type { ChannelRef, MessageRef, ReplyRef } from "./conversation.js";
 import type { GateEnv } from "./env.js";
+import type { GateOptions } from "./options.js";
 
 /**
  * The adapter contract: everything core asks of the messaging platform people
@@ -185,6 +186,22 @@ export interface GateAdapter<Env extends GateEnv = GateEnv> {
    * later, ever more rarely.
    */
   workEnded(message: MessageRef): Promise<void>;
+  /**
+   * Serves what the platform calls the gate on, its webhooks, or `null` for a
+   * request that is not one. Asked after core's own routes and the built-ins', so
+   * it can take the place of neither. The adapter authenticates each request itself.
+   */
+  routes?(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<Response | null>;
+  /**
+   * Throws a `GateSetupError` for an option this platform cannot work with, such
+   * as an `adminChannelId` that is not the shape of its ids. Called once, as the
+   * gate is installed and after core's own checks.
+   */
+  checkOptions?(options: GateOptions): void;
   /**
    * The adapter's own share of the deployment's cron, such as listing the
    * platform's channels for `saveChannelNames`. All the gate's `scheduled` runs,
