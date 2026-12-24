@@ -341,7 +341,8 @@ export class AgentTasks {
   setTaskId(token: string, taskId: string): boolean {
     const [row] = this.#sql<{ cancel_requested: number }>`
       UPDATE da_agent_tasks SET task_id = ${taskId}
-      WHERE token = ${token} AND status = 'pending'
+      WHERE token = ${token}
+        AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))
       RETURNING cancel_requested`;
     return row?.cancel_requested === 1;
   }
@@ -349,7 +350,8 @@ export class AgentTasks {
   markCancelRequested(token: string): MarkCancelResult {
     const [row] = this.#sql<{ task_id: string | null }>`
       UPDATE da_agent_tasks SET cancel_requested = 1
-      WHERE token = ${token} AND status = 'pending'
+      WHERE token = ${token}
+        AND status NOT IN (SELECT value FROM json_each(${TERMINAL}))
       RETURNING task_id`;
     return row
       ? { matched: true, taskId: row.task_id }
@@ -534,10 +536,11 @@ export async function getPendingAgentTasksWithDeadlinesByEventId(
  * Fill in the A2A Task id once the accept response is known, and atomically
  * report whether a stop was requested in the meantime. The row is written before
  * dispatch (with `taskId` null) to close the accept→record race, so this
- * backfills the id afterwards. Conditional on `pending` so a task the callback
- * already completed is untouched.
+ * backfills the id afterwards. A task the callback already completed is
+ * untouched; one it parked on a question is not over, and without its id no
+ * stop and no later message could reach it.
  *
- * Returns `true` iff the row was still pending **and** `cancel_requested` was
+ * Returns `true` iff the task was still open **and** `cancel_requested` was
  * already set — i.e. a 🛑 landed during the send and the caller must now honor it
  * by issuing `tasks/cancel`. This single atomic `UPDATE … RETURNING` pairs with
  * {@link markCancelRequested}: SQLite serializes the two, so whichever commits
@@ -552,7 +555,7 @@ export async function updateAgentTaskTaskId(
 
 /** Outcome of flagging a stop on a task row. */
 export interface MarkCancelResult {
-  /** A pending row was matched (false = already completed/purged — nothing to do). */
+  /** An open row was matched (false = already completed/purged — nothing to do). */
   matched: boolean;
   /** The task's A2A id if the accept already returned it (else null → intent recorded). */
   taskId: string | null;
@@ -560,11 +563,12 @@ export interface MarkCancelResult {
 
 /**
  * Flag that a stop was requested for a task, and atomically report the current
- * `taskId`. Conditional on `pending` so a completed/purged task is a no-op
- * (`matched: false`). Pairs with {@link updateAgentTaskTaskId} as the race
- * handshake (§ the two atomic statements): if this returns a non-null `taskId`,
- * the accept already committed and the caller cancels directly; if null, the
- * intent is now recorded and the dispatch's accept path honors it.
+ * `taskId`. A completed/purged task is a no-op (`matched: false`); one parked
+ * on a question is still open, and is stopped like any other. Pairs with
+ * {@link updateAgentTaskTaskId} as the race handshake (§ the two atomic
+ * statements): if this returns a non-null `taskId`, the accept already committed
+ * and the caller cancels directly; if null, the intent is now recorded and the
+ * dispatch's accept path honors it.
  */
 export async function markCancelRequested(
   token: string

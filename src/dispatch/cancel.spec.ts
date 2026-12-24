@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Task, TaskState } from "@a2a-js/sdk";
-import { cancelTaskRow } from "./cancel.js";
+import { cancelAndReconcile, cancelTaskRow } from "./cancel.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
+  suspendForInput,
+  updateAgentTaskTaskId,
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
@@ -22,17 +24,18 @@ import { makeTask } from "../../test/helpers/a2a.js";
 
 useStorageReset();
 
+const AGENT = {
+  name: "alpha",
+  kind: "remote",
+  a2aEndpoint: "https://agent.example.com/a2a",
+  tenantId: "main"
+} as const;
+
 beforeEach(async () => {
   installTestAdapter();
   await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
-  await registerAgent({
-    name: "alpha",
-    kind: "remote",
-    a2aEndpoint: "https://agent.example.com/a2a",
-    tenantId: "main",
-    notifyOn: "mention"
-  });
+  await registerAgent({ ...AGENT, notifyOn: "mention" });
 });
 
 afterEach(() => {
@@ -126,6 +129,27 @@ describe("cancelTaskRow", () => {
     expect(after?.status).toBe("pending");
     expect(after?.cancelRequested).toBe(1);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("stops a task that asked a question before its taskId was known", async () => {
+    let asked = 0;
+    stubAgent(() => {
+      asked += 1;
+      return CANCELED;
+    });
+    const row = await seedTask("tok-1", null);
+    await suspendForInput("tok-1");
+
+    await cancelTaskRow(row, USER_ORIGIN);
+    // The accept returns now, and the dispatch is told to carry the stop out.
+    expect(await updateAgentTaskTaskId("tok-1", "task-9")).toBe(true);
+    await cancelAndReconcile(AGENT, "task-9", "tok-1", "C1");
+
+    expect(asked).toBe(1);
+    expect(await getAgentTaskByToken("tok-1")).toMatchObject({
+      status: "canceled",
+      taskId: "task-9"
+    });
   });
 
   it("terminalizes even when the agent refuses to cancel (unsupported)", async () => {

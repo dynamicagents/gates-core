@@ -23,6 +23,7 @@ import {
 import type { TurnAuthor } from "./turn.js";
 import { IDENTITY_CLAIM } from "../auth/outbound.js";
 import { buildAgentCard } from "../a2a/card.js";
+import { InvalidEndpointError } from "../a2a/endpoint.js";
 import { HITL_TIMEOUT_TYPE } from "../hitl/protocol.js";
 import { dataPart, partsText, textPart } from "../a2a/parts.js";
 import { registerAgent } from "../storage/agents.js";
@@ -225,6 +226,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+/** What core said in the gate's own voice, oldest first. */
+function notices(): unknown[] {
+  return adapter.calls
+    .filter((c) => c.method === "notify")
+    .map((c) => c.args[1]);
+}
 
 /** The ledger nudges core sent the adapter, oldest first. */
 function ledgerSignals(): unknown[][] {
@@ -823,6 +831,23 @@ describe("timeoutAgentTask (remote continuation)", () => {
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("pending");
   });
 
+  it("tries an unreachable agent again, then parks the task and tells the thread", async () => {
+    // The prompt is expired for good, so this is the one chance to say so.
+    const fetchMock = vi.fn(async () => new Response("down", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const row = await setupParkedRow();
+
+    await timeoutAgentTask(row);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
+    expect(notices()).toEqual([
+      expect.stringContaining("Couldn't reach *alpha*")
+    ]);
+  });
+
   it("leaves the task parked and notifies the thread when the remote does not accept the continuation", async () => {
     const posts: RemotePost[] = [];
     stubRemoteContractViolation(posts);
@@ -993,6 +1018,62 @@ describe("joinAgentTask (remote)", () => {
     );
     return seen;
   }
+
+  describe("once the agent's domain is no longer approved", () => {
+    // The endpoint was approved when the agent was registered. Every call checks
+    // it again, so taking a domain off the list cuts off the agents under it.
+    let fetchMock: ReturnType<typeof vi.fn>;
+
+    beforeEach(async () => {
+      fetchMock = vi.fn(async () => new Response("reached", { status: 500 }));
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await setAllowedRemoteAgentDomains(["elsewhere.example.net"]);
+    });
+
+    afterEach(() => {
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("dispatches nothing to it", async () => {
+      await expect(
+        dispatchToAgent(AGENT, PAYLOAD, SENT_CONTEXT)
+      ).rejects.toBeInstanceOf(InvalidEndpointError);
+    });
+
+    it("joins nothing onto its open task", async () => {
+      await expect(
+        joinAgentTask(
+          AGENT,
+          { token: TOKEN, taskId: TASK_ID, contextId: TASK_CONTEXT },
+          PAYLOAD
+        )
+      ).rejects.toBeInstanceOf(InvalidEndpointError);
+    });
+
+    it("reports a stop it cannot pass on, rather than throwing", async () => {
+      expect(await cancelAgentTask(AGENT, TASK_ID, "C1")).toMatchObject({
+        kind: "error"
+      });
+    });
+
+    it("refuses an answer for good, saying why once", async () => {
+      await suspendForInput(TOKEN);
+      const form = await answerable("req-unapproved");
+
+      expect(
+        await resumeAgentTask(form, {
+          answers: { q1: { optionIds: ["q1.o1"] } },
+          answeredBy: "U1",
+          turn: ANSWER_TURN
+        })
+      ).toBe("refused");
+      expect(notices()).toEqual([
+        expect.stringContaining("rejected by the security policy")
+      ]);
+      expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
+    });
+  });
 
   it("wakes a parked task before its answer goes, on a fresh leg of its own", async () => {
     const posts: RemotePost[] = [];

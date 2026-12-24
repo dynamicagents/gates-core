@@ -12,7 +12,11 @@ import {
   type A2ARemoteTarget,
   type CancelOutcome
 } from "../a2a/client.js";
-import { audienceFor, validateRemoteEndpoint } from "../a2a/endpoint.js";
+import {
+  audienceFor,
+  InvalidEndpointError,
+  validateRemoteEndpoint
+} from "../a2a/endpoint.js";
 import { buildMessage, textPart } from "../a2a/parts.js";
 import { signGateToken, type RemoteIdentity } from "../auth/outbound.js";
 import type { ConversationRef } from "../contract/conversation.js";
@@ -747,11 +751,24 @@ async function sendTaskContinuation(
     });
     return { kind: "failed" };
   }
-  const { target, issuer } = await targetFor(
-    ref,
-    identity,
-    input.acceptTimeoutMs
-  );
+  let to: Awaited<ReturnType<typeof targetFor>>;
+  try {
+    to = await targetFor(ref, identity, input.acceptTimeoutMs);
+  } catch (err) {
+    // A verdict, as an agent's refusal is: the domain was unapproved since the
+    // task started, and sending again meets the same policy.
+    if (!(err instanceof InvalidEndpointError)) throw err;
+    console.warn("[hitl] continuation: agent endpoint rejected", {
+      agent: agent.name,
+      requestId: row.requestId,
+      err: err.message
+    });
+    return {
+      kind: "failed",
+      detail: `The endpoint of *${agent.name}* was rejected by the security policy: ${err.message}`
+    };
+  }
+  const { target, issuer } = to;
   const message = buildMessage({
     messageId: input.messageId,
     role: Role.ROLE_USER,
@@ -783,30 +800,31 @@ async function sendTaskContinuation(
 }
 
 /**
- * The pauses before the second and third attempt to hand an answer back.
+ * The pauses before the second and third attempt to continue a task.
  *
- * The whole ladder runs inside the platform interaction's `ctx.waitUntil`, which
- * the runtime cancels 30 seconds after the ack, and whatever runs after the
- * last attempt (re-opening the prompt) has to fit in that too, or the answer is
- * lost exactly as it was before there were retries. With
- * {@link RESUME_ACCEPT_TIMEOUT_MS} per attempt the worst case is 5 + 2 + 5 + 5 + 5
- * = 22 seconds.
+ * An answer's whole ladder runs inside the platform interaction's
+ * `ctx.waitUntil`, which the runtime cancels 30 seconds after the ack, and
+ * whatever runs after the last attempt (re-opening the prompt) has to fit in
+ * that too, or the answer is lost exactly as it was before there were retries.
+ * With {@link CONTINUE_ACCEPT_TIMEOUT_MS} per attempt the worst case is
+ * 5 + 2 + 5 + 5 + 5 = 22 seconds.
  */
-const RESUME_RETRY_DELAYS_MS = [2_000, 5_000] as const;
+const CONTINUE_RETRY_DELAYS_MS = [2_000, 5_000] as const;
 
 /**
- * An agent's accept timeout on an answer. Accepting one is recording it and
+ * An agent's accept timeout on a continuation. Accepting one is recording it and
  * waking the parked run, not generating, so this can be a sixth of a dispatch's,
- * and has to be, for three attempts to fit {@link RESUME_RETRY_DELAYS_MS}' budget.
+ * and has to be, for three attempts to fit {@link CONTINUE_RETRY_DELAYS_MS}' budget.
  */
-const RESUME_ACCEPT_TIMEOUT_MS = 5_000;
+const CONTINUE_ACCEPT_TIMEOUT_MS = 5_000;
 
 /**
  * How handing a human's answer back to its task ended.
  *
  * - `resumed`: the agent accepted it.
- * - `refused`: the agent gave a verdict retrying cannot change (or there is no
- *   agent or task to send it to). The thread has been told; the answer stands.
+ * - `refused`: a verdict retrying cannot change: the agent's, the endpoint
+ *   policy's, or that there is no agent or task to send it to. The thread has
+ *   been told; the answer stands.
  * - `undelivered`: every attempt failed without a verdict (network, timeout,
  *   5xx, `INTERNAL_ERROR`). Nothing has been told; the caller decides whether
  *   the question can be asked again.
@@ -819,7 +837,7 @@ export type ResumeOutcome = "resumed" | "refused" | "undelivered";
  * the answer goes in a `<turn>` naming whoever gave it, as every turn does.
  *
  * A failure that could be transient is retried after each of
- * {@link RESUME_RETRY_DELAYS_MS}. That is safe because the `messageId` is the same
+ * {@link CONTINUE_RETRY_DELAYS_MS}. That is safe because the `messageId` is the same
  * on every attempt and the agent takes the first answer to a question, so a
  * retry after an accept whose response was lost gets the task back and changes
  * nothing. A refusal is not retried: the same request earns the same verdict.
@@ -836,7 +854,7 @@ export async function resumeAgentTask(
   // Woken before it goes, as a join is, so the answer's turn finds the row
   // working, and its own leg starts afresh. Parked again if it is not taken.
   const woke = await wakeTask(row.token, true);
-  const outcome = await sendAnswer(row, parts, messageId);
+  const outcome = await continueTask(row, parts, messageId);
   if (outcome !== "resumed" && woke) await parkAgain(row.token);
   return outcome;
 }
@@ -847,7 +865,11 @@ async function parkAgain(token: string): Promise<void> {
   if (task) await parkTask(token, task.eventId);
 }
 
-async function sendAnswer(
+/**
+ * {@link sendTaskContinuation}, tried again while it fails without a verdict,
+ * and the thread told of one that is final.
+ */
+async function continueTask(
   row: HitlFormRow,
   parts: Message["parts"],
   messageId: string
@@ -858,10 +880,10 @@ async function sendAnswer(
       outcome = await sendTaskContinuation(row, {
         parts,
         messageId,
-        acceptTimeoutMs: RESUME_ACCEPT_TIMEOUT_MS
+        acceptTimeoutMs: CONTINUE_ACCEPT_TIMEOUT_MS
       });
     } catch (err) {
-      const delay: number | undefined = RESUME_RETRY_DELAYS_MS[attempt - 1];
+      const delay: number | undefined = CONTINUE_RETRY_DELAYS_MS[attempt - 1];
       console.error("[hitl] continuation attempt failed", {
         requestId: row.requestId,
         attempt,
@@ -884,17 +906,21 @@ async function sendAnswer(
  * agent can finalize gracefully. If the timeout signal can't be delivered (the
  * agent is unreachable), post a notice so the user learns the agent is down
  * and can fix it; the expiry note alone wouldn't reveal that.
+ *
+ * The prompt is expired for good by now, so no later sweep sends this again:
+ * a failure that could be transient is retried here, as an answer's is.
  */
 export async function timeoutAgentTask(row: HitlFormRow): Promise<void> {
   const woke = await wakeTask(row.token);
-  const outcome = await sendTaskContinuation(row, {
-    parts: buildHitlTimeoutParts(row.requestId),
-    messageId: `${row.token}:t:${row.requestId}`
-  });
-  if (outcome.kind === "failed") {
-    if (woke) await parkAgain(row.token);
-    await notifyHitlContinuationFailed(row, outcome.detail);
-  }
+  const outcome = await continueTask(
+    row,
+    buildHitlTimeoutParts(row.requestId),
+    `${row.token}:t:${row.requestId}`
+  );
+  if (outcome === "resumed") return;
+  if (woke) await parkAgain(row.token);
+  // A refusal has told the thread already.
+  if (outcome === "undelivered") await notifyHitlContinuationFailed(row);
 }
 
 /**
@@ -905,6 +931,9 @@ export async function timeoutAgentTask(row: HitlFormRow): Promise<void> {
  *
  * `channelId` is the channel the task was dispatched in, which is what names a
  * built-in's instance.
+ *
+ * An endpoint the policy now rejects is an `error`, not a throw: the agent can't
+ * be asked, now or on a retry, and whoever stopped the task has to hear so.
  */
 export async function cancelAgentTask(
   agent: DispatchAgentRef,
@@ -918,6 +947,12 @@ export async function cancelAgentTask(
       message: `no ${agent.tenantId} instance for channel ${channelId}`
     };
   }
-  const { target } = await targetFor(agent, identity);
+  let target: A2ARemoteTarget;
+  try {
+    ({ target } = await targetFor(agent, identity));
+  } catch (err) {
+    if (!(err instanceof InvalidEndpointError)) throw err;
+    return { kind: "error", message: err.message };
+  }
   return cancelA2ARemote(target, taskId);
 }

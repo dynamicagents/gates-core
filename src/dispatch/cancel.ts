@@ -40,6 +40,11 @@ export type CancelRowKind = "stopped" | "unsupported" | "error";
  *
  * The kind is still returned, because "we stopped it" and "it refused to stop"
  * are different things to *say*, even though the ledger treats them alike.
+ *
+ * Any prompt the task had open is closed with it: the run is over, so the
+ * pending question no longer stands. Here rather than at a caller, because a
+ * stop that landed before the task's id was known is carried out by the
+ * dispatch, and an agent may have asked by then.
  */
 export async function cancelAndReconcile(
   agent: DispatchAgentRef,
@@ -48,6 +53,7 @@ export async function cancelAndReconcile(
   channelId: string
 ): Promise<CancelRowKind> {
   await markAgentTaskCanceled(token);
+  await closeOpenHitlPrompts(token, "canceled");
   const outcome = await cancelAgentTask(agent, taskId, channelId);
   switch (outcome.kind) {
     case "canceled":
@@ -133,11 +139,5 @@ export async function cancelTaskRow(
   }
 
   const kind = await cancelAndReconcile(ref, taskId, row.token, row.channelId);
-
-  // Close any human-in-the-loop prompt the task had open (the stop supersedes
-  // it), and retire its now-dead controls. Independent of the cancel outcome:
-  // the run is over, so the pending question no longer stands.
-  await closeOpenHitlPrompts(row.token, "canceled");
-
   return { agentName: row.agentName, kind };
 }

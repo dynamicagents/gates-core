@@ -422,6 +422,18 @@ describe("agent-tasks model", () => {
       });
     });
 
+    it("both reach a task its agent parked before the accept returned", async () => {
+      // Parked is not over: without its id, no stop could reach the agent, and
+      // the next message would start a second task beside this one.
+      await createAgentTask(input("parked", { taskId: null }));
+      await suspendForInput("parked");
+      expect(await updateAgentTaskTaskId("parked", "task-p")).toBe(false);
+      expect(await markCancelRequested("parked")).toEqual({
+        matched: true,
+        taskId: "task-p"
+      });
+    });
+
     it("updateAgentTaskTaskId reports a stop that landed during the send", async () => {
       // No stop yet → backfills and reports false.
       await createAgentTask(input("upd-clean", { taskId: null }));
