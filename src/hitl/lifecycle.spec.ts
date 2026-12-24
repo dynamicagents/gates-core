@@ -1,6 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
-import { answerHumanPrompt, closeOpenHitlPrompts } from "./lifecycle.js";
+import { SendMessageRequest } from "@a2a-js/sdk";
+import {
+  MAX_MESSAGE_TEXT_BYTES,
+  type HitlAnswer
+} from "@dynamicagents/g2a-protocol";
+import { partsText } from "../a2a/parts.js";
+import { renderTurn } from "../dispatch/turn.js";
+import {
+  answerHumanPrompt,
+  answersFit,
+  closeOpenHitlPrompts
+} from "./lifecycle.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
 import {
@@ -17,13 +27,17 @@ import {
   type TestAdapter,
   useStorageReset
 } from "../testing/index.js";
-import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
+import { saveChannelNames } from "../storage/channels.js";
+import { choiceForm } from "../../test/helpers/hitl.js";
+import { accepted } from "../../test/helpers/turns.js";
 
 useStorageReset();
 
 const ANSWERS: Record<string, HitlAnswer> = {
   q1: { optionIds: ["approve"] }
 };
+
+const AUTHOR = { id: "U2", displayName: "Bea" };
 
 let adapter: TestAdapter;
 
@@ -70,6 +84,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** An agent that takes any answer: the words of each one it is sent. */
+function captureAnswers(): string[] {
+  const texts: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request =
+        input instanceof Request ? input : new Request(input, init);
+      const { id, params } = (await request.json()) as {
+        id: unknown;
+        params: unknown;
+      };
+      texts.push(partsText(SendMessageRequest.fromJSON(params).message!.parts));
+      return Response.json({ jsonrpc: "2.0", id, ...accepted("task-1") });
+    })
+  );
+  return texts;
+}
+
 function updates(): unknown[] {
   return adapter.calls
     .filter((c) => c.method === "updateHumanPrompt")
@@ -87,9 +120,8 @@ describe("answerHumanPrompt", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     const outcome = await answerHumanPrompt("req-1", {
-      answeredBy: "U2",
-      answers: ANSWERS,
-      turn: answerTurn("U2")
+      author: AUTHOR,
+      answers: ANSWERS
     });
 
     expect(outcome.kind).toBe("reopened");
@@ -98,19 +130,42 @@ describe("answerHumanPrompt", () => {
     expect(updates()).toEqual([]);
   });
 
-  it("refuses an answer whose turn names someone else, before claiming it", async () => {
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
+  it("sends it in a turn naming whoever answered, where, and when", async () => {
+    await saveChannelNames([{ channelId: "C1", name: "general" }]);
+    const texts = captureAnswers();
 
-    await expect(
-      answerHumanPrompt("req-1", {
-        answeredBy: "U2",
-        answers: ANSWERS,
-        turn: answerTurn("UBOSS")
-      })
-    ).rejects.toThrow(/turn naming UBOSS/);
+    const outcome = await answerHumanPrompt("req-1", {
+      author: AUTHOR,
+      answers: ANSWERS
+    });
 
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(outcome.kind).toBe("answered");
+    expect(texts).toEqual([
+      expect.stringMatching(
+        /^<turn from="Bea" id="U2" channel="general" at="[\d-]+T[\d:.]+Z">Approve<\/turn>$/
+      )
+    ]);
+    expect(await getHitlForm("req-1")).toMatchObject({
+      status: "answered",
+      answeredBy: "U2",
+      answersJson: ANSWERS
+    });
+  });
+
+  // The agent refuses either, and by then the question would be spent on it.
+  it.each<[string, Record<string, HitlAnswer>]>([
+    ["incomplete", {}],
+    ["incomplete", { q1: { text: "  " } }],
+    ["incomplete", { other: { text: "an answer to nothing asked" } }],
+    ["too-long", { q1: { text: "a".repeat(MAX_MESSAGE_TEXT_BYTES) } }]
+  ])("claims nothing for an %s answer", async (reason, answers) => {
+    const texts = captureAnswers();
+
+    expect(
+      await answerHumanPrompt("req-1", { author: AUTHOR, answers })
+    ).toMatchObject({ kind: "unsendable", reason });
+
+    expect(texts).toEqual([]);
     expect((await getHitlForm("req-1"))?.status).toBe("awaiting");
   });
 
@@ -120,9 +175,8 @@ describe("answerHumanPrompt", () => {
     vi.stubGlobal("fetch", fetchSpy);
 
     const outcome = await answerHumanPrompt("req-1", {
-      answeredBy: "U2",
-      answers: ANSWERS,
-      turn: answerTurn("U2")
+      author: AUTHOR,
+      answers: ANSWERS
     });
 
     expect(outcome.kind).toBe("not-open");
@@ -130,6 +184,54 @@ describe("answerHumanPrompt", () => {
       "canceled"
     );
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("answersFit", () => {
+  const fits = async (text: string) =>
+    answersFit((await getHitlForm("req-1"))!, {
+      author: AUTHOR,
+      answers: { q1: { text } }
+    });
+
+  /** What the `<turn>` around an answer by {@link AUTHOR} in C1 takes. */
+  const WRAPPER_BYTES = new TextEncoder().encode(
+    renderTurn("", {
+      author: AUTHOR,
+      channel: "C1",
+      at: new Date(0).toISOString()
+    })
+  ).byteLength;
+  const ROOM = MAX_MESSAGE_TEXT_BYTES - WRAPPER_BYTES;
+
+  it("holds the text as sent, its `<turn>` included, to the agent's bound", async () => {
+    expect(await fits("a".repeat(ROOM))).toBe(true);
+    expect(await fits("a".repeat(ROOM + 1))).toBe(false);
+  });
+
+  it("counts bytes, not characters", async () => {
+    expect(await fits("é".repeat(ROOM / 2 + 1))).toBe(false);
+  });
+
+  it("counts what the wrapper escapes", async () => {
+    // `<turn` goes as `&lt;turn`, three bytes longer than it was typed.
+    expect(await fits(`<turn ${"a".repeat(ROOM - 6)}`)).toBe(false);
+    expect(await fits(`<turn ${"a".repeat(ROOM - 9)}`)).toBe(true);
+  });
+
+  it("counts the headings several answers are sent under", async () => {
+    const form = (await getHitlForm("req-1"))!;
+    const [question] = choiceForm("req-1").questions;
+    const two = {
+      ...form,
+      requestJson: {
+        ...form.requestJson,
+        questions: [question, { ...question, id: "q2" }]
+      }
+    };
+    const text = "a".repeat(ROOM / 2 - 1);
+    const answers = { q1: { text }, q2: { text } };
+    expect(await answersFit(two, { author: AUTHOR, answers })).toBe(false);
   });
 });
 

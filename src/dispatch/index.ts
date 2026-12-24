@@ -19,7 +19,6 @@ export {
   type DispatchAgentRef,
   type DispatchPayload,
   type DispatchResult,
-  type HitlSubmission,
   type JoinOutcome,
   type ResumeOutcome
 } from "./dispatch.js";

@@ -21,7 +21,7 @@ import {
   notificationBody,
   taskEnvelope
 } from "../../test/helpers/a2a.js";
-import { answerTurn, choiceForm } from "../../test/helpers/hitl.js";
+import { choiceForm } from "../../test/helpers/hitl.js";
 import { dataPart, textPart } from "../a2a/parts.js";
 import type {
   AgentReply,
@@ -384,8 +384,8 @@ describe("a remote agent's task, end to end", () => {
     expect((await getAgentTaskByToken(token))?.status).toBe("awaiting-input");
 
     const answers: Record<string, HitlAnswer> = { q1: { optionIds: ["o0"] } };
-    const answer = { answeredBy: "U2", answers, turn: answerTurn("U2") };
-    const outcome = await answerHumanPrompt("req-ask", answer);
+    const author = { id: "U2", displayName: "Bea" };
+    const outcome = await answerHumanPrompt("req-ask", { author, answers });
 
     expect(outcome.kind).toBe("answered");
     expect(received.at(-1)?.message.messageId).toBe(`${token}:r:req-ask`);
@@ -400,14 +400,13 @@ describe("a remote agent's task, end to end", () => {
       promptId: "prompt-1",
       ref: { channelId: "C1", replyThreadId: "1700.1" },
       answeredBy: "U2",
-      answers: answer.answers
+      answers
     });
 
     // First answer wins: a second sends nothing.
     const again = await answerHumanPrompt("req-ask", {
-      ...answer,
-      answeredBy: "U3",
-      turn: answerTurn("U3")
+      author: { id: "U3", displayName: null },
+      answers
     });
     expect(again.kind).toBe("not-open");
     expect(

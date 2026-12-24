@@ -1,10 +1,12 @@
+import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
 import type { HitlPromptState, PostedHitlForm } from "../contract/adapter.js";
 import {
   resumeAgentTask,
   timeoutAgentTask,
-  type HitlSubmission,
   type ResumeOutcome
 } from "../dispatch/dispatch.js";
+import type { TurnAuthor, TurnContext } from "../dispatch/turn.js";
+import { getChannelName } from "../storage/channels.js";
 import {
   cancelHitlFormsByToken,
   claimHitlAnswer,
@@ -14,6 +16,7 @@ import {
   type HitlFormRow
 } from "../storage/hitl-forms.js";
 import { adapter } from "../worker/install.js";
+import { fitsMessage, isAnswered } from "./protocol.js";
 
 /**
  * A human-in-the-loop prompt after it was shown: answered (first answer wins),
@@ -87,11 +90,46 @@ export async function closeOpenHitlPrompts(
   }
 }
 
+/** A person's answers to a prompt, as the adapter captured them. */
+export interface HitlSubmission {
+  /** Whoever answered. */
+  author: TurnAuthor;
+  /** One per question id. */
+  answers: Record<string, HitlAnswer>;
+}
+
+/** The turn a person's answers are sent in: theirs, where the prompt is, now. */
+async function answerTurn(
+  { channelId }: HitlFormRow,
+  author: TurnAuthor
+): Promise<TurnContext> {
+  return {
+    author,
+    channel: (await getChannelName(channelId)) ?? channelId,
+    at: new Date().toISOString()
+  };
+}
+
+/**
+ * Whether the agent would take a message as long as these answers make it: all of
+ * a form's, or those given so far. {@link answerHumanPrompt} asks this too. An
+ * adapter asks it while the person can still shorten what they wrote.
+ */
+export async function answersFit(
+  form: HitlFormRow,
+  { author, answers }: HitlSubmission
+): Promise<boolean> {
+  const turn = await answerTurn(form, author);
+  return fitsMessage({ request: form.requestJson, answers, turn });
+}
+
 /**
  * How a person's answer to a prompt ended.
  *
  * - `not-open`: someone else's answer won, or the prompt expired or closed
  *   first (`form` says which), or no such prompt exists. Nothing was sent.
+ * - `unsendable`: a question is left unanswered, or the answers are longer than
+ *   the agent takes. Nothing was sent, and the prompt is open still.
  * - `reopened`: every attempt to hand the answer over failed without a
  *   verdict, so the claim was undone and the prompt is open again. The
  *   adapter should ask again.
@@ -101,6 +139,7 @@ export async function closeOpenHitlPrompts(
  */
 export type HumanAnswerOutcome =
   | { kind: "not-open"; form: HitlFormRow | null }
+  | { kind: "unsendable"; form: HitlFormRow; reason: "incomplete" | "too-long" }
   | { kind: "reopened"; form: HitlFormRow }
   | { kind: "answered"; form: HitlFormRow; resume: ResumeOutcome };
 
@@ -109,29 +148,37 @@ export type HumanAnswerOutcome =
  * wins through an atomic claim, so two people racing on one prompt, or a
  * platform redelivering one click, send exactly one answer.
  *
- * The adapter resolves the answer's `<turn>`, but who it names is core's to
- * hold: a built-in reads the speaker off that wrapper, so a turn naming anyone
- * but `answeredBy` is refused before the form is claimed.
+ * An answer the agent would refuse is found before the claim, which would spend
+ * the question on it.
  */
 export async function answerHumanPrompt(
   requestId: string,
-  submission: HitlSubmission
+  { author, answers }: HitlSubmission
 ): Promise<HumanAnswerOutcome> {
-  if (submission.turn.author.id !== submission.answeredBy) {
-    throw new Error(
-      `BUG: an answer by ${submission.answeredBy} came in a turn naming ` +
-        `${submission.turn.author.id}`
-    );
+  const form = await getHitlForm(requestId);
+  if (form?.status !== "awaiting") return { kind: "not-open", form };
+
+  const request = form.requestJson;
+  if (!isAnswered(request, answers)) {
+    return { kind: "unsendable", form, reason: "incomplete" };
   }
-  const claimed = await claimHitlAnswer(requestId, submission);
+  const turn = await answerTurn(form, author);
+  if (!fitsMessage({ request, answers, turn })) {
+    return { kind: "unsendable", form, reason: "too-long" };
+  }
+
+  const claimed = await claimHitlAnswer(requestId, {
+    answeredBy: author.id,
+    answers
+  });
   if (!claimed) {
     return { kind: "not-open", form: await getHitlForm(requestId) };
   }
 
-  const resume: ResumeOutcome = await resumeAgentTask(
-    claimed,
-    submission
-  ).catch((err: unknown) => {
+  const resume: ResumeOutcome = await resumeAgentTask(claimed, {
+    answers,
+    turn
+  }).catch((err: unknown) => {
     console.error("[hitl] resume failed before any verdict", {
       requestId,
       err: err instanceof Error ? err.message : String(err)

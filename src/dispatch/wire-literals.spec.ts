@@ -211,7 +211,6 @@ describe("wire literals", () => {
       expect(
         await resumeAgentTask(row, {
           answers: { q1: { optionIds: ["approve"] } },
-          answeredBy: "U0FIXED",
           turn: ANSWER_TURN
         })
       ).toBe("resumed");

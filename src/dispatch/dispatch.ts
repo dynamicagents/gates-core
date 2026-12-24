@@ -4,7 +4,7 @@ import {
   type TaskPushNotificationConfig
 } from "@a2a-js/sdk";
 import { A2A_ERROR_CODE } from "@a2a-js/sdk/errors";
-import { audienceFor, type HitlAnswer } from "@dynamicagents/g2a-protocol";
+import { audienceFor } from "@dynamicagents/g2a-protocol";
 import {
   cancelA2ARemote,
   sendA2ARemote,
@@ -20,7 +20,8 @@ import { signGateToken, type RemoteIdentity } from "../auth/outbound.js";
 import type { ConversationRef } from "../contract/conversation.js";
 import {
   buildHitlResponseParts,
-  buildHitlTimeoutParts
+  buildHitlTimeoutParts,
+  type HitlReply
 } from "../hitl/protocol.js";
 import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import {
@@ -38,7 +39,7 @@ import {
 import type { HitlFormRow } from "../storage/hitl-forms.js";
 import { gateEnv } from "../worker/env.js";
 import { adapter } from "../worker/install.js";
-import { renderTurn, type TurnAuthor, type TurnContext } from "./turn.js";
+import { renderTurn, type TurnAuthor } from "./turn.js";
 
 /** The subset of an agent registry row the dispatcher needs (Rpc-serializable). */
 export interface DispatchAgentRef {
@@ -620,20 +621,6 @@ export async function joinAgentTask(
   return "joined";
 }
 
-/** A person's answers to a HITL prompt, as the adapter captured them. */
-export interface HitlSubmission {
-  /** The platform's user id of whoever answered. */
-  answeredBy: string;
-  /** One per question id. */
-  answers: Record<string, HitlAnswer>;
-  /**
-   * The `<turn>` the answers are sent in: whoever answered, where the question
-   * was asked, and when. The adapter resolves it once, when it takes the
-   * answers, so a form is sent at the size it was checked at.
-   */
-  turn: TurnContext;
-}
-
 /**
  * Whether a parked task was successfully handed back to its agent. `failed`
  * covers every reason the continuation could not be delivered (agent gone, no
@@ -823,12 +810,9 @@ export type ResumeOutcome = "resumed" | "refused" | "undelivered";
  */
 export async function resumeAgentTask(
   row: HitlFormRow,
-  submission: HitlSubmission
+  reply: Pick<HitlReply, "answers" | "turn">
 ): Promise<ResumeOutcome> {
-  const parts = buildHitlResponseParts({
-    request: row.requestJson,
-    ...submission
-  });
+  const parts = buildHitlResponseParts({ request: row.requestJson, ...reply });
   const messageId = `${row.token}:r:${row.requestId}`;
   // Woken before it goes, as a join is, so the answer's turn finds the row
   // working, and its own leg starts afresh. Parked again if it is not taken.

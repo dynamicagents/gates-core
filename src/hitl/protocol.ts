@@ -6,6 +6,7 @@ import {
   HITL_REQUEST_TYPE,
   HITL_RESPONSE_TYPE,
   HITL_TIMEOUT_TYPE,
+  MAX_MESSAGE_TEXT_BYTES,
   type HitlAnswer,
   type HitlQuestion,
   type HitlRequestData,
@@ -197,31 +198,55 @@ export function answersText(
     .join("\n\n");
 }
 
+/** A form's answers, and the turn they are sent in: who answered, where, when. */
+export interface HitlReply {
+  request: HitlRequest;
+  answers: Record<string, HitlAnswer>;
+  turn: TurnContext;
+}
+
+/**
+ * The answers as the agent hands them to its model, as it does any message's
+ * text: in words, in the `<turn>` wrapper every turn gets, naming whoever
+ * answered. Anyone in the channel may, and that need not be whoever asked.
+ */
+function replyText({ request, answers, turn }: HitlReply): string {
+  return renderTurn(answersText(request, answers), turn);
+}
+
+/** Whether every question has a pick or words for its answer. */
+export function isAnswered(
+  request: HitlRequest,
+  answers: Record<string, HitlAnswer>
+): boolean {
+  const given = answeredQuestions(request, answers).filter(
+    ({ picked, text }) => picked.length > 0 || text?.trim()
+  );
+  return given.length === request.questions.length;
+}
+
+/**
+ * Whether the agent takes a message as long as these answers make it. It
+ * measures the text part, so the headings, the wrapper and what the wrapper
+ * escapes all count, in bytes.
+ */
+export function fitsMessage(reply: HitlReply): boolean {
+  const { byteLength } = new TextEncoder().encode(replyText(reply));
+  return byteLength <= MAX_MESSAGE_TEXT_BYTES;
+}
+
 /**
  * Build the parts of the resume message the gate sends back onto the task:
  * the answers in words and the structured answers.
- *
- * The words are the answer's turn, which the agent hands its model as it does
- * any message's text, so they go in the `<turn>` wrapper every turn gets,
- * naming whoever answered: anyone in the channel may, and that need not be
- * whoever asked.
  */
-export function buildHitlResponseParts(input: {
-  request: HitlRequest;
-  answeredBy: string;
-  answers: Record<string, HitlAnswer>;
-  turn: TurnContext;
-}): Part[] {
+export function buildHitlResponseParts(reply: HitlReply): Part[] {
   const data: HitlResponseData = {
     type: HITL_RESPONSE_TYPE,
-    requestId: input.request.requestId,
-    answeredBy: input.answeredBy,
-    answers: input.answers
+    requestId: reply.request.requestId,
+    answeredBy: reply.turn.author.id,
+    answers: reply.answers
   };
-  return [
-    textPart(renderTurn(answersText(input.request, input.answers), input.turn)),
-    dataPart(data)
-  ];
+  return [textPart(replyText(reply)), dataPart(data)];
 }
 
 /** Build the parts of the timeout message sent when a HITL prompt expires. */

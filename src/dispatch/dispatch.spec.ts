@@ -965,7 +965,6 @@ describe("joinAgentTask (remote)", () => {
 
     await resumeAgentTask(form, {
       answers: { q1: { optionIds: ["q1.o1"] } },
-      answeredBy: "U1",
       turn: ANSWER_TURN
     });
     // Whoever answered, where, and when, as the adapter resolved them: the
@@ -1049,7 +1048,6 @@ describe("joinAgentTask (remote)", () => {
       expect(
         await resumeAgentTask(form, {
           answers: { q1: { optionIds: ["q1.o1"] } },
-          answeredBy: "U1",
           turn: ANSWER_TURN
         })
       ).toBe("refused");
@@ -1071,7 +1069,6 @@ describe("joinAgentTask (remote)", () => {
     expect(
       await resumeAgentTask(form, {
         answers: { q1: { optionIds: ["q1.o1"] } },
-        answeredBy: "U1",
         turn: ANSWER_TURN
       })
     ).toBe("resumed");
@@ -1088,7 +1085,6 @@ describe("joinAgentTask (remote)", () => {
     expect(
       await resumeAgentTask(form, {
         answers: { q1: { optionIds: ["q1.o1"] } },
-        answeredBy: "U1",
         turn: ANSWER_TURN
       })
     ).toBe("refused");
@@ -1116,7 +1112,6 @@ describe("joinAgentTask (remote)", () => {
     expect(
       await resumeAgentTask(form!, {
         answers: { q1: { optionIds: ["q1.o1"] } },
-        answeredBy: "U1",
         turn: ANSWER_TURN
       })
     ).toBe("resumed");
