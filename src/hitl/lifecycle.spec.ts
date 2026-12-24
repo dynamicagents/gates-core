@@ -146,9 +146,7 @@ describe("answerHumanPrompt", () => {
 
   // The agent refuses either, and by then the question would be spent on it.
   it.each<[string, Record<string, HitlAnswer>]>([
-    ["incomplete", {}],
-    ["incomplete", { q1: { text: "  " } }],
-    ["incomplete", { other: { text: "an answer to nothing asked" } }],
+    ["invalid", {}],
     ["too-long", { q1: { text: "a".repeat(MAX_MESSAGE_TEXT_BYTES) } }]
   ])("claims nothing for an %s answer", async (reason, answers) => {
     const texts = captureAnswers();

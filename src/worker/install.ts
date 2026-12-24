@@ -38,14 +38,13 @@ const OPTION_KEYS = [
   "taskRetentionSeconds"
 ] as const satisfies readonly (keyof GateOptions)[];
 
-/** Whether `value` is a scheme and a host, and nothing else. */
+/**
+ * Whether `value` is `https://` and a host, and nothing else. Never `http`: an agent
+ * trusts a gate by its https origin alone, so none would take this one's tokens.
+ */
 function isOrigin(value: unknown): value is string {
   const url = typeof value === "string" ? URL.parse(value) : null;
-  return (
-    url !== null &&
-    (url.protocol === "https:" || url.protocol === "http:") &&
-    url.origin === value
-  );
+  return url !== null && url.protocol === "https:" && url.origin === value;
 }
 
 function assertOptions(options: GateOptions): void {

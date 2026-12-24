@@ -128,18 +128,20 @@ export async function answersFit(
  *
  * - `not-open`: someone else's answer won, or the prompt expired or closed
  *   first (`form` says which), or no such prompt exists. Nothing was sent.
- * - `unsendable`: a question is left unanswered, or the answers are longer than
- *   the agent takes. Nothing was sent, and the prompt is open still.
+ * - `unsendable`: the answers are not ones the form takes (`invalid`), a question
+ *   left out say, or are longer than the agent takes. Nothing was sent, and the
+ *   prompt is open still.
  * - `reopened`: every attempt to hand the answer over failed without a
  *   verdict, so the claim was undone and the prompt is open again. The
  *   adapter should ask again.
  * - `answered`: the answer stands. The agent took it, or refused it (the
  *   thread has been told), or it never arrived at a task that has since
- *   ended. The prompt has been updated to `answered`.
+ *   ended (`resume` is `undelivered`, and only the adapter can tell whoever
+ *   wrote it). The prompt has been updated to `answered`.
  */
 export type HumanAnswerOutcome =
   | { kind: "not-open"; form: HitlFormRow | null }
-  | { kind: "unsendable"; form: HitlFormRow; reason: "incomplete" | "too-long" }
+  | { kind: "unsendable"; form: HitlFormRow; reason: "invalid" | "too-long" }
   | { kind: "reopened"; form: HitlFormRow }
   | { kind: "answered"; form: HitlFormRow; resume: ResumeOutcome };
 
@@ -160,7 +162,7 @@ export async function answerHumanPrompt(
 
   const request = form.requestJson;
   if (!isAnswered(request, answers)) {
-    return { kind: "unsendable", form, reason: "incomplete" };
+    return { kind: "unsendable", form, reason: "invalid" };
   }
   const turn = await answerTurn(form, author);
   if (!fitsMessage({ request, answers, turn })) {

@@ -18,6 +18,7 @@ import {
   answersText,
   buildHitlResponseParts,
   buildHitlTimeoutParts,
+  isAnswered,
   parseHitlRequest,
   type HitlRequest
 } from "./protocol.js";
@@ -28,6 +29,11 @@ function msg(parts: Message["parts"]): Message {
   return buildMessage({ messageId: "m1", role: Role.ROLE_AGENT, parts });
 }
 
+const options = [
+  { id: "q1.o1", label: "Postgres" },
+  { id: "q1.o2", label: "SQLite" }
+];
+
 const form: HitlRequest = {
   type: HITL_REQUEST_TYPE,
   requestId: "req-form",
@@ -37,10 +43,7 @@ const form: HitlRequest = {
       id: "q1",
       prompt: "Which database?",
       header: "Database",
-      options: [
-        { id: "q1.o1", label: "Postgres" },
-        { id: "q1.o2", label: "SQLite" }
-      ]
+      options
     },
     { kind: "text", id: "q2", prompt: "What should it be called?" },
     {
@@ -139,6 +142,59 @@ describe("the answers in words", () => {
       questions: [{ kind: "text", id: "constructor", prompt: "Name it?" }]
     };
     expect(answeredQuestions(request, {})).toEqual([]);
+  });
+});
+
+describe("isAnswered", () => {
+  const multiple: HitlRequest = {
+    ...form,
+    questions: [
+      { kind: "choice", id: "q1", prompt: "Which?", options, multiple: true },
+      ...form.questions.slice(1)
+    ]
+  };
+  const whole: Record<string, HitlAnswer> = {
+    q1: { optionIds: ["q1.o1"] },
+    q2: { text: "ada" },
+    q3: { optionIds: ["approve"], text: "go ahead" }
+  };
+
+  it.each<[string, Record<string, unknown>, HitlRequest?]>([
+    ["a pick, words, and a pick with a comment", {}],
+    ["words in place of a pick", { q1: { text: "neither" } }],
+    ["a comment in place of a verdict", { q3: { text: "not yet" } }],
+    [
+      "two picks where it takes several",
+      { q1: { optionIds: ["q1.o1", "q1.o2"] } },
+      multiple
+    ]
+  ])("takes %s", (_what, changed, request = form) => {
+    const answers = { ...whole, ...changed } as Record<string, HitlAnswer>;
+    expect(isAnswered(request, answers)).toBe(true);
+  });
+
+  // Each of these an agent refuses, once the question has been used up on it.
+  it.each<[string, Record<string, unknown>]>([
+    ["a question left out", { q2: undefined }],
+    ["an answer to nothing asked", { q4: { text: "extra" } }],
+    ["one under another id", { q2: undefined, q4: { text: "ada" } }],
+    ["an answer with nothing in it", { q2: {} }],
+    ["only whitespace", { q2: { text: "  " } }],
+    ["no pick at all", { q1: { optionIds: [] } }],
+    ["no pick beside words", { q1: { optionIds: [], text: "neither" } }],
+    [
+      "a pick with an empty comment",
+      { q3: { optionIds: ["approve"], text: "" } }
+    ],
+    ["an option it never offered", { q1: { optionIds: ["q2.o1"] } }],
+    ["a verdict that is neither", { q3: { optionIds: ["maybe"] } }],
+    ["a pick where it asks for words", { q2: { optionIds: ["q1.o1"] } }],
+    ["two picks where it takes one", { q1: { optionIds: ["q1.o1", "q1.o2"] } }]
+  ])("refuses %s", (_what, changed) => {
+    const answers = Object.fromEntries(
+      Object.entries({ ...whole, ...changed }).filter(([, a]) => a)
+    ) as Record<string, HitlAnswer>;
+    expect(isAnswered(form, answers)).toBe(false);
   });
 });
 

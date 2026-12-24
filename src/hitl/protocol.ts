@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Message, Part } from "@a2a-js/sdk";
 import {
   HITL_APPROVE_OPTION_ID,
+  HITL_REJECT_OPTION_ID,
   HITL_REQUEST_TYPE,
   HITL_RESPONSE_TYPE,
   HITL_TIMEOUT_TYPE,
@@ -205,15 +206,45 @@ function replyText({ request, answers, turn }: HitlReply): string {
   return renderTurn(answersText(request, answers), turn);
 }
 
-/** Whether every question has a pick or words for its answer. */
+/** The option ids a question takes: an approval's are the protocol's pair. */
+function offeredOptions(question: HitlQuestion): string[] {
+  if (question.kind === "choice") return question.options.map(({ id }) => id);
+  return question.kind === "approval"
+    ? [HITL_APPROVE_OPTION_ID, HITL_REJECT_OPTION_ID]
+    : [];
+}
+
+/** Whether `answer` is a pick the question offers, words, or both. */
+function takesAnswer(question: HitlQuestion, answer: HitlAnswer): boolean {
+  const { optionIds, text } = answer;
+  if (optionIds ? optionIds.length === 0 : text === undefined) return false;
+  if (text !== undefined && !text.trim()) return false;
+  const picked: string[] = optionIds ?? [];
+  const offered = offeredOptions(question);
+  const many = question.kind === "choice" && question.multiple === true;
+  return (
+    picked.every((id) => offered.includes(id)) && (many || picked.length <= 1)
+  );
+}
+
+/**
+ * Whether these answer the form: every question, with what it takes, and nothing
+ * that was not asked. An agent holds an answer to the same, and one it refuses has
+ * used the question up.
+ */
 export function isAnswered(
   request: HitlRequest,
   answers: Record<string, HitlAnswer>
 ): boolean {
-  const given = answeredQuestions(request, answers).filter(
-    ({ picked, text }) => picked.length > 0 || text?.trim()
+  // Own keys only, as in `answeredQuestions`.
+  return (
+    Object.keys(answers).length === request.questions.length &&
+    request.questions.every(
+      (question) =>
+        Object.hasOwn(answers, question.id) &&
+        takesAnswer(question, answers[question.id])
+    )
   );
-  return given.length === request.questions.length;
 }
 
 /**

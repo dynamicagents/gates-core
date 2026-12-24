@@ -101,7 +101,7 @@ describe("createGate", () => {
     "https://gate.test?x=1",
     "https://user:pass@gate.test",
     "https://Gate.test",
-    "ftp://gate.test"
+    "http://gate.test"
   ])("refuses publicOrigin = %j, which is no bare origin", (publicOrigin) => {
     expect(() =>
       createGate({
