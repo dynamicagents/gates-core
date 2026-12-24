@@ -21,7 +21,7 @@ import {
   type DispatchPayload
 } from "./index.js";
 import type { TurnAuthor } from "./turn.js";
-import { IDENTITY_CLAIM } from "../auth/outbound.js";
+import { IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
 import { buildAgentCard } from "../a2a/card.js";
 import { InvalidEndpointError } from "../a2a/endpoint.js";
 import { HITL_TIMEOUT_TYPE } from "../hitl/protocol.js";

@@ -145,6 +145,18 @@ function rawCallbackRequest(
 }
 
 let key: TestKey;
+
+/** The token the remote signs its callbacks with. */
+function agentBearer(): Promise<string> {
+  return signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
+}
+
+/** Push `task` as the remote does: signed with its pinned key. */
+async function push(task: Task, token = NTOK): Promise<Response> {
+  stubFetch(key);
+  return handleAgentCallback(callbackRequest(await agentBearer(), token, task));
+}
+
 /** The built-ins' own signing key, which the adapter publishes as their callback key. */
 let builtinKey: TestKey;
 let adapter: TestAdapter;
@@ -195,12 +207,7 @@ afterEach(() => {
 
 describe("handleAgentCallback", () => {
   it("verifies the callback, delivers the reply, and completes the task", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, makeTask("Hello from the agent"))
-    );
+    const res = await push(makeTask("Hello from the agent"));
 
     expect(res.status).toBe(200);
     expect(posts()).toHaveLength(1);
@@ -212,12 +219,7 @@ describe("handleAgentCallback", () => {
   });
 
   it("delivers nothing for an empty reply but still completes (no-reply classification)", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, makeTask("   "))
-    );
+    const res = await push(makeTask("   "));
 
     expect(res.status).toBe(200);
     expect(posts()).toHaveLength(0);
@@ -229,13 +231,9 @@ describe("handleAgentCallback", () => {
     // here even if the agent runs on. Its eventual reply must not reach the
     // thread, and the 200 is deliberate: it retires the remote's retry ladder
     // rather than inviting it to keep re-posting a verdict that won't change.
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
     await markAgentTaskCanceled(NTOK);
 
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, makeTask("Too late — I finished anyway"))
-    );
+    const res = await push(makeTask("Too late — I finished anyway"));
 
     expect(res.status).toBe(200);
     expect(posts()).toHaveLength(0);
@@ -313,43 +311,26 @@ describe("handleAgentCallback", () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it("400s and records the reason when the body is not a task notification", async () => {
+  it.each([
+    ["a body that is no envelope", { notAnEnvelope: true }],
+    // Would crash on `status.state` if cast.
+    ["a task with no status", { task: { id: "task-1", contextId: "c1" } }],
+    // Advances no task lifecycle, so there is no snapshot to deliver.
+    [
+      "an artifactUpdate",
+      {
+        artifactUpdate: {
+          taskId: "task-1",
+          contextId: "c1",
+          artifact: { artifactId: "a1", parts: [{ text: "chunk" }] }
+        }
+      }
+    ]
+  ])("400s %s, recording why and delivering nothing", async (_what, body) => {
     stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const req = new Request(`${ISSUER}${NOTIFICATIONS_PATH}`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${bearer}`,
-        [NOTIFICATION_TOKEN_HEADER]: NTOK,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({ notAnEnvelope: true })
-    });
-
-    const res = await handleAgentCallback(req);
-
-    expect(res.status).toBe(400);
-    expect(posts()).toHaveLength(0);
-    const row = await getAgentTaskByToken(NTOK);
-    expect(row?.status).toBe("pending");
-    expect(row?.lastError).toContain("not a valid A2A task notification");
-  });
-
-  it("400s a task envelope missing status without reaching delivery", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const req = new Request(`${ISSUER}${NOTIFICATIONS_PATH}`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${bearer}`,
-        [NOTIFICATION_TOKEN_HEADER]: NTOK,
-        "content-type": "application/json"
-      },
-      // A task envelope with no status → would crash on `status.state` if cast.
-      body: JSON.stringify({ task: { id: "task-1", contextId: "c1" } })
-    });
-
-    const res = await handleAgentCallback(req);
+    const res = await handleAgentCallback(
+      rawCallbackRequest(await agentBearer(), NTOK, body)
+    );
 
     expect(res.status).toBe(400);
     expect(posts()).toHaveLength(0);
@@ -359,18 +340,11 @@ describe("handleAgentCallback", () => {
   });
 
   it("delivers an intermediate (non-terminal) update, keeps the task pending, and does not drain the event", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    const res = await handleAgentCallback(
-      callbackRequest(
-        bearer,
-        NTOK,
-        makeStatusTask("working on it", {
-          state: TaskState.TASK_STATE_WORKING,
-          messageId: "u1"
-        })
-      )
+    const res = await push(
+      makeStatusTask("working on it", {
+        state: TaskState.TASK_STATE_WORKING,
+        messageId: "u1"
+      })
     );
 
     expect(res.status).toBe(200);
@@ -383,14 +357,10 @@ describe("handleAgentCallback", () => {
   });
 
   it("400s a non-terminal update missing a messageId and records the reason", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
     // No status.message → no messageId to deduplicate an at-least-once retry on.
     const noIdTask = buildTask({ state: TaskState.TASK_STATE_WORKING });
 
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, noIdTask)
-    );
+    const res = await push(noIdTask);
 
     expect(res.status).toBe(400);
     expect(posts()).toHaveLength(0);
@@ -400,40 +370,25 @@ describe("handleAgentCallback", () => {
   });
 
   it("dedupes a replayed intermediate update by messageId but delivers distinct ones", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    await handleAgentCallback(
-      callbackRequest(
-        bearer,
-        NTOK,
-        makeStatusTask("step one", {
-          state: TaskState.TASK_STATE_WORKING,
-          messageId: "u1"
-        })
-      )
+    await push(
+      makeStatusTask("step one", {
+        state: TaskState.TASK_STATE_WORKING,
+        messageId: "u1"
+      })
     );
     // Same messageId again (at-least-once retry) → not re-posted.
-    await handleAgentCallback(
-      callbackRequest(
-        bearer,
-        NTOK,
-        makeStatusTask("step one", {
-          state: TaskState.TASK_STATE_WORKING,
-          messageId: "u1"
-        })
-      )
+    await push(
+      makeStatusTask("step one", {
+        state: TaskState.TASK_STATE_WORKING,
+        messageId: "u1"
+      })
     );
     // Distinct messageId → posted.
-    await handleAgentCallback(
-      callbackRequest(
-        bearer,
-        NTOK,
-        makeStatusTask("step two", {
-          state: TaskState.TASK_STATE_WORKING,
-          messageId: "u2"
-        })
-      )
+    await push(
+      makeStatusTask("step two", {
+        state: TaskState.TASK_STATE_WORKING,
+        messageId: "u2"
+      })
     );
 
     expect(posts().map((p) => p.text)).toEqual(["step one", "step two"]);
@@ -446,22 +401,13 @@ describe("handleAgentCallback", () => {
   });
 
   it("delivers intermediate updates then completes on the terminal Task", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    await handleAgentCallback(
-      callbackRequest(
-        bearer,
-        NTOK,
-        makeStatusTask("searching…", {
-          state: TaskState.TASK_STATE_WORKING,
-          messageId: "u1"
-        })
-      )
+    await push(
+      makeStatusTask("searching…", {
+        state: TaskState.TASK_STATE_WORKING,
+        messageId: "u1"
+      })
     );
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, makeTask("final answer"))
-    );
+    const res = await push(makeTask("final answer"));
 
     expect(res.status).toBe(200);
     expect(posts().map((p) => p.text)).toEqual(["searching…", "final answer"]);
@@ -507,163 +453,63 @@ describe("handleAgentCallback", () => {
     expect((await getAgentTaskByToken(NTOK))?.status).toBe("completed");
   });
 
-  it("ignores an artifactUpdate envelope, which advances no task lifecycle", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    const res = await handleAgentCallback(
-      rawCallbackRequest(bearer, NTOK, {
-        artifactUpdate: {
-          taskId: "task-1",
-          contextId: "c1",
-          artifact: { artifactId: "a1", parts: [{ text: "chunk" }] }
-        }
-      })
-    );
-
-    // Rejected rather than silently accepted: nothing about the task's state
-    // changed, so there is no snapshot to deliver and the row stays pending.
-    expect(res.status).toBe(400);
-    expect(posts()).toHaveLength(0);
-    expect((await getAgentTaskByToken(NTOK))?.status).toBe("pending");
-  });
-
-  it("surfaces a gate notice and completes on a terminal failure with no text", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const failed = buildTask({ state: TaskState.TASK_STATE_FAILED });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, failed)
-    );
-
-    expect(res.status).toBe(200);
-    expect(posts()).toHaveLength(1);
-    // Delivered as a failure with nothing to say: the adapter words the notice.
-    expect(posts()[0].text).toBe("");
-    expect(posts()[0].failure).toEqual({ state: "failed" });
-    expect((await getAgentTaskByToken(NTOK))?.status).toBe("completed");
-  });
-
-  it("marks a terminal failure that carries the agent's own text", async () => {
-    // A2A v1.0 gives a failing task no structured error, so its explanation is
-    // prose in `status.message` — shaped identically to a successful reply.
-    // Without the marker this renders as a normal answer.
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const failed = buildTask({
-      state: TaskState.TASK_STATE_FAILED,
-      text: "Sorry, I hit an unexpected error.",
-      messageId: "f1"
-    });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, failed)
-    );
+  // A2A v1.0 gives a failing task no structured error, so its explanation is
+  // prose shaped exactly like a reply: only the marker tells them apart. It must
+  // never leak onto a successful reply, however apologetic, nor onto a cancel,
+  // an outcome the user chose and the stop already said. A failure with nothing
+  // to say is still delivered, for the adapter to word.
+  const SORRY = "Sorry, I hit an unexpected error.";
+  it.each([
+    [
+      "a silent failure",
+      { state: TaskState.TASK_STATE_FAILED },
+      [{ text: "", failure: { state: "failed" } }]
+    ],
+    [
+      "a failure that explains itself",
+      { state: TaskState.TASK_STATE_FAILED, text: SORRY },
+      [{ text: SORRY, failure: { state: "failed" } }]
+    ],
+    [
+      "a rejection, told apart from a failure",
+      { state: TaskState.TASK_STATE_REJECTED, text: "I won't do that." },
+      [{ text: "I won't do that.", failure: { state: "rejected" } }]
+    ],
+    [
+      "a successful reply, unmarked",
+      { state: TaskState.TASK_STATE_COMPLETED, text: SORRY },
+      [{ text: SORRY, failure: undefined }]
+    ],
+    [
+      "a cancel that says something, unmarked",
+      { state: TaskState.TASK_STATE_CANCELED, text: "partial work" },
+      [{ text: "partial work", failure: undefined }]
+    ],
+    [
+      "a silent cancel, as nothing",
+      { state: TaskState.TASK_STATE_CANCELED },
+      []
+    ]
+  ])("ends the task and delivers %s", async (_what, status, delivered) => {
+    const res = await push(buildTask({ ...status, messageId: "end-1" }));
 
     expect(res.status).toBe(200);
-    expect(posts()).toHaveLength(1);
-    expect(posts()[0].failure).toEqual({ state: "failed" });
-    expect(posts()[0].text).toBe("Sorry, I hit an unexpected error.");
-    expect((await getAgentTaskByToken(NTOK))?.status).toBe("completed");
-  });
-
-  it("marks a terminal `rejected` distinctly from `failed`", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const rejected = buildTask({
-      state: TaskState.TASK_STATE_REJECTED,
-      text: "I won't do that.",
-      messageId: "r1"
-    });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, rejected)
+    expect(posts().map(({ text, failure }) => ({ text, failure }))).toEqual(
+      delivered
     );
-
-    expect(res.status).toBe(200);
-    expect(posts()[0].failure).toEqual({ state: "rejected" });
-    expect(posts()[0].text).toBe("I won't do that.");
-  });
-
-  it("leaves a successful reply completely unmarked", async () => {
-    // The regression that matters most: the marker must never leak onto the
-    // normal path, even for text that reads like an apology.
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const completed = buildTask({
-      state: TaskState.TASK_STATE_COMPLETED,
-      text: "Sorry, I hit an unexpected error.",
-      messageId: "c1"
-    });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, completed)
-    );
-
-    expect(res.status).toBe(200);
-    expect(posts()).toHaveLength(1);
-    expect(posts()[0].text).toBe("Sorry, I hit an unexpected error.");
-    expect(posts()[0].failure).toBeUndefined();
-  });
-
-  it("does not mark a `canceled` task that carries text", async () => {
-    // `canceled` is an outcome the user chose, not a failure to explain — the
-    // stop already said so in the thread.
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const canceled = buildTask({
-      state: TaskState.TASK_STATE_CANCELED,
-      text: "partial work",
-      messageId: "x1"
-    });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, canceled)
-    );
-
-    expect(res.status).toBe(200);
-    expect(posts()).toHaveLength(1);
-    expect(posts()[0].text).toBe("partial work");
-    expect(posts()[0].failure).toBeUndefined();
-  });
-
-  it("stays silent on a terminal `canceled` with no text", async () => {
-    // The counterpart of the failure notice above: a stop is an outcome the user
-    // chose, and the stop already said so in the thread. A notice here
-    // would contradict it. The row still completes so the event can drain.
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-    const canceled = buildTask({ state: TaskState.TASK_STATE_CANCELED });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, canceled)
-    );
-
-    expect(res.status).toBe(200);
-    expect(posts()).toHaveLength(0);
     expect((await getAgentTaskByToken(NTOK))?.status).toBe("completed");
   });
 
   it("404s an unknown notification token", async () => {
-    stubFetch(key);
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
-
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, "nope", makeTask("hi"))
-    );
+    const res = await push(makeTask("hi"), "nope");
     expect(res.status).toBe(404);
     expect(posts()).toHaveLength(0);
   });
 
   it("is a no-op on a task already completed (replay/duplicate callback)", async () => {
-    stubFetch(key);
     await completeAgentTask(NTOK); // pretend a prior callback already ran
-    const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleAgentCallback(
-      callbackRequest(bearer, NTOK, makeTask("hi"))
-    );
+    const res = await push(makeTask("hi"));
     expect(res.status).toBe(200);
     expect(posts()).toHaveLength(0);
   });

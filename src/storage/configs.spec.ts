@@ -3,7 +3,6 @@ import {
   getConfig,
   isAdminChannel,
   setConfig,
-  unsetConfig,
   getPublicUrl,
   recordVerifiedOrigin
 } from "./configs.js";
@@ -33,16 +32,6 @@ describe("the config store", () => {
     await setConfig("over_key", "v1");
     await setConfig("over_key", "v2");
     expect(await getConfig("over_key")).toBe("v2");
-  });
-
-  it("unsets a key (row deleted, get returns null)", async () => {
-    await setConfig("del_key", "delete_me");
-    await unsetConfig("del_key");
-    expect(await getConfig("del_key")).toBeNull();
-  });
-
-  it("unset is a no-op when the key is absent", async () => {
-    await expect(unsetConfig("never_set")).resolves.toBeUndefined();
   });
 
   it("answers isAdminChannel from the configured id, exactly", () => {

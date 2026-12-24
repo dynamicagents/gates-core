@@ -3,7 +3,7 @@ import type { AgentCard } from "@a2a-js/sdk";
 import { decodeJwt } from "jose";
 import { buildAgentCard } from "../a2a/card.js";
 import { validateRemoteEndpoint } from "../a2a/endpoint.js";
-import { IDENTITY_CLAIM } from "../auth/outbound.js";
+import { IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
 import {
   getAllowedRemoteAgentDomains,
   recordVerifiedOrigin,

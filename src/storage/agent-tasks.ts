@@ -4,24 +4,15 @@ import { registry } from "./stub.js";
 import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
- * What {@link AgentTaskRow.startedBy} holds when no person started the task.
- * Every row answers "who asked for this?", and these are the two ways the
- * answer is nobody:
+ * What {@link AgentTaskRow.startedBy} holds when no person started the task: the
+ * gate itself fed the turn in. A feed turn for an edited or deleted message
+ * carries the *authored* message's user rather than the actor's, so there is no
+ * one on it who asked for the work.
  *
- * - {@link STARTED_BY_PROCESS}: the gate itself fed the turn in. A feed turn for
- *   an edited or deleted message carries the *authored* message's user rather
- *   than the actor's, so there is no one on it who asked for the work.
- * - {@link STARTED_BY_UNKNOWN}: nobody was recorded. Only a row carried over
- *   from before a gate recorded who started a task reads so; no live write path
- *   produces it.
- *
- * Neither is shaped like a Slack user id (`U…`/`W…`, uppercase), which is what
- * makes them safe to store in a column read for a mention: the adapter only
- * mentions a value of that shape, so a sentinel can never ping anyone. Keep that
- * true of any value added here.
+ * It is not shaped like a platform's user id, which is what makes it safe in a
+ * column read for a mention: an adapter mentions a value of that shape only.
  */
 export const STARTED_BY_PROCESS = "process";
-export const STARTED_BY_UNKNOWN = "unknown";
 
 /**
  * One task an agent has: the correlation store for async A2A push notifications.
@@ -79,10 +70,9 @@ export interface AgentTaskRow {
    * dispatch, so a task continued by somebody else still mentions the person who
    * started it.
    *
-   * A task nobody started says so with a sentinel ({@link STARTED_BY_PROCESS} /
-   * {@link STARTED_BY_UNKNOWN}) rather than a null, and the column has no
-   * default: a write path that forgot who started the task fails instead of
-   * quietly storing `unknown`.
+   * A task nobody started says so with {@link STARTED_BY_PROCESS} rather than a
+   * null, and the column has no default: a write path that forgot who started the
+   * task fails instead of quietly storing nobody.
    */
   startedBy: string;
   /**

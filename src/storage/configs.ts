@@ -47,10 +47,6 @@ export class Configs {
     return rows[0]?.value ?? null;
   }
 
-  unset(key: string): void {
-    this.#sql`DELETE FROM da_configs WHERE key = ${key}`;
-  }
-
   // The approved domains are one value, changed here rather than read and
   // written by the caller, so two changes made at once both land.
 
@@ -119,9 +115,6 @@ export const SystemConfigKeys = {
 
 const DOMAINS_KEY = OperatorConfigKeys.REMOTE_AGENT_ALLOWED_DOMAINS;
 
-export type SystemConfigKey =
-  (typeof SystemConfigKeys)[keyof typeof SystemConfigKeys];
-
 // ---------------------------------------------------------------------------
 // CRUD
 // ---------------------------------------------------------------------------
@@ -142,14 +135,6 @@ export async function setConfig(key: string, value: string): Promise<void> {
  */
 export async function getConfig(key: string): Promise<string | null> {
   return registry().getConfig(key);
-}
-
-/**
- * Remove a config entry entirely (absence = unset).
- * No-op if the row does not exist.
- */
-export async function unsetConfig(key: string): Promise<void> {
-  await registry().unsetConfig(key);
 }
 
 // ---------------------------------------------------------------------------

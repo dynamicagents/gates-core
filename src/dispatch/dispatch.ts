@@ -4,7 +4,7 @@ import {
   type TaskPushNotificationConfig
 } from "@a2a-js/sdk";
 import { A2A_ERROR_CODE } from "@a2a-js/sdk/errors";
-import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
+import { audienceFor, type HitlAnswer } from "@dynamicagents/g2a-protocol";
 import {
   cancelA2ARemote,
   sendA2ARemote,
@@ -12,7 +12,6 @@ import {
   type A2ARemoteTarget
 } from "../a2a/client.js";
 import {
-  audienceFor,
   InvalidEndpointError,
   validateRemoteEndpoint
 } from "../a2a/endpoint.js";

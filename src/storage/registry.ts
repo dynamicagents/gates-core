@@ -163,10 +163,6 @@ export class GateRegistry extends DurableObject<GateEnv> {
     return this.#agents.forChannel(channelId);
   }
 
-  getAgentInChannel(channelId: string, agentName: string): AgentRow | null {
-    return this.#agents.inChannel(channelId, agentName);
-  }
-
   listChannelsForAgents(
     agentNames: string[]
   ): { agentName: string; channelId: string }[] {
@@ -387,9 +383,5 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   withdrawAgentDomain(domain: string): string[] {
     return this.#configs.withdrawAgentDomain(domain);
-  }
-
-  unsetConfig(key: string): void {
-    this.#configs.unset(key);
   }
 }

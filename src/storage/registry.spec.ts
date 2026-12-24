@@ -122,6 +122,94 @@ describe("the registry's table owners", () => {
   });
 });
 
+// Written out rather than read from the row types: a deployment that moves its
+// data in from elsewhere copies it column by column, so a renamed or dropped one
+// breaks that copy without failing anything here.
+describe("the registry's tables", () => {
+  const TIMES = ["created_at", "updated_at"];
+  const TABLES: Record<string, string[]> = {
+    da_channels: ["channel_id", "name", ...TIMES],
+    da_agents: [
+      "name",
+      "kind",
+      "display_name",
+      "icon_url",
+      "a2a_endpoint",
+      "tenant_id",
+      "card_signing_jku",
+      "card_signing_kid",
+      "enabled",
+      "notify_on",
+      "task_deadline_seconds",
+      "context_scope",
+      ...TIMES
+    ],
+    da_agent_channels: ["channel_id", "agent_name", "created_at"],
+    da_agent_tasks: [
+      "token",
+      "task_id",
+      "agent_name",
+      "channel_id",
+      "message_id",
+      "reply_thread_id",
+      "thread_key",
+      "event_id",
+      "started_by",
+      "context_id",
+      "status",
+      "last_error",
+      "error_due_at",
+      "deadline_seconds",
+      "expires_at",
+      "budget_left",
+      "received_message_ids",
+      "created_at",
+      "completed_at"
+    ],
+    da_hitl_forms: [
+      "request_id",
+      "token",
+      "task_id",
+      "context_id",
+      "agent_name",
+      "channel_id",
+      "reply_thread_id",
+      "prompt_message_id",
+      "prompt_claimed_at",
+      "request_json",
+      "status",
+      "answered_by",
+      "answers_json",
+      "drafts_json",
+      "created_at",
+      "deadline_at",
+      "answered_at"
+    ],
+    da_working_messages: ["channel_id", "message_id", "shown_at", "check_at"],
+    da_stops: ["channel_id", "message_id", "stopped_at"],
+    da_configs: ["key", "value", ...TIMES],
+    da_schema: ["owner", "version"]
+  };
+
+  it("are these, with these columns", async () => {
+    await deploy();
+    await listAgents();
+
+    const tables = await registrySql<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'da_*'"
+    );
+    const columns: Record<string, string[]> = {};
+    for (const { name } of tables) {
+      const rows = await registrySql<{ name: string }>(
+        "SELECT name FROM pragma_table_info(?)",
+        name
+      );
+      columns[name] = rows.map((column) => column.name);
+    }
+    expect(columns).toEqual(TABLES);
+  });
+});
+
 describe("unregistering an agent", () => {
   it("deletes what references it, and nothing of another agent's", async () => {
     await deploy();

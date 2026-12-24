@@ -22,15 +22,6 @@ import { gateEnv } from "../worker/env.js";
  * `GATE_JWT_PRIVATE_KEY` secret; its `kid` identifies the key for rotation.
  */
 
-/**
- * The claim names and the algorithm, re-exported from the protocol package — the
- * one artifact both sides can share, because **the gate must never import
- * `@dynamicagents/agents-core`**. Owning them in one place is also what makes a
- * namespace move a single deliberate edit rather than two copies kept in step
- * by a comment.
- */
-export { IDENTITY_CLAIM, TENANT_CLAIM } from "@dynamicagents/g2a-protocol";
-
 /** Token lifetime — short, since each dispatch mints a fresh one. */
 const TOKEN_TTL_SECONDS = 120;
 
@@ -48,7 +39,7 @@ export type { RemoteIdentity };
 interface SignGateTokenArgs {
   /**
    * Intended recipient — the remote agent's **exact endpoint**, not its origin.
-   * See `audienceFor` in {@link file://../a2a/endpoint.ts}.
+   * `audienceFor`, in the protocol package, derives it from the endpoint.
    */
   audience: string;
   /**
@@ -56,10 +47,10 @@ interface SignGateTokenArgs {
    * request and passed in here so Workflow context (no `Request`) can sign correctly.
    */
   issuer: string;
-  /** Stable gate-agent identity embedded under {@link IDENTITY_CLAIM}. */
+  /** Stable gate-agent identity embedded under `IDENTITY_CLAIM`. */
   identity: RemoteIdentity;
   /**
-   * Which agent at `audience` this token authorizes, under {@link TENANT_CLAIM}.
+   * Which agent at `audience` this token authorizes, under `TENANT_CLAIM`.
    *
    * Load-bearing rather than informational. A host serves several agents over
    * one endpoint, so they share an `aud` and the audience cannot tell them

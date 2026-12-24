@@ -231,18 +231,6 @@ export function validateRemoteEndpoint(
   return url;
 }
 
-/** The scheme+host origin of an endpoint. */
-export function originOf(endpoint: string): string {
-  return new URL(endpoint).origin;
-}
-
-/**
- * The `aud` a dispatch token carries: the agent's **exact endpoint**. Re-exported
- * from the protocol package, which both sides derive the audience from, so they
- * agree by construction rather than by two implementations happening to match.
- */
-export { audienceFor } from "@dynamicagents/g2a-protocol";
-
 /**
  * The card's JSONRPC interface — where to POST, and what the audience is built
  * from.

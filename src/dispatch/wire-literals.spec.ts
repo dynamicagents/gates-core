@@ -5,14 +5,14 @@ import {
   SendMessageResponse,
   TaskState
 } from "@a2a-js/sdk";
+import { buildAgentCard } from "../a2a/card.js";
 import {
   buildDispatchId,
+  contextIdFor,
   dispatchToAgent,
   resumeAgentTask,
   timeoutAgentTask
-} from "../../test/helpers/legacy-gate.js";
-import { buildAgentCard } from "../a2a/card.js";
-import { contextIdFor } from "./index.js";
+} from "./index.js";
 import { registerAgent } from "../storage/agents.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import {
@@ -21,12 +21,12 @@ import {
   type HitlFormRow
 } from "../storage/hitl-forms.js";
 import {
-  setAllowedRemoteAgentDomains,
-  setPublicUrl
-} from "../../test/helpers/legacy-gate.js";
+  recordVerifiedOrigin,
+  setAllowedRemoteAgentDomains
+} from "../storage/configs.js";
 import { makeTask } from "../../test/helpers/a2a.js";
 import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
-import { useStorageReset } from "../testing/index.js";
+import { installTestAdapter, useStorageReset } from "../testing/index.js";
 
 /**
  * The values the gate puts on the wire, written out as literals.
@@ -108,7 +108,8 @@ function stubRemote(sent: Sent[]): void {
 }
 
 beforeEach(async () => {
-  await setPublicUrl(ORIGIN);
+  installTestAdapter();
+  await recordVerifiedOrigin(ORIGIN);
   await setAllowedRemoteAgentDomains(["example.com"]);
 });
 
@@ -139,18 +140,22 @@ describe("wire literals", () => {
     const sent: Sent[] = [];
     stubRemote(sent);
 
-    await dispatchToAgent(AGENT, {
-      eventId: "Ev-fixed",
-      text: "hello",
+    const ref = {
       channelId: "C0FIXED",
-      channelName: "general",
-      threadTs: "1700000000.000100",
-      messageTs: "1700000000.000200",
-      user: {
-        slackUserId: "U0FIXED",
-        displayName: null
-      }
-    });
+      threadKey: "1700000000.000100",
+      messageId: "1700000000.000200"
+    };
+    await dispatchToAgent(
+      AGENT,
+      {
+        eventId: "Ev-fixed",
+        text: "hello",
+        ref,
+        channelName: "general",
+        author: { id: "U0FIXED", displayName: null }
+      },
+      await contextIdFor(AGENT, "thread", ref)
+    );
 
     expect(sent).toHaveLength(1);
     expect(sent[0].message.messageId).toBe("4ahmxfmv1nq3uxd45cz");

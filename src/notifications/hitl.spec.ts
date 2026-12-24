@@ -6,8 +6,7 @@ import {
   createAgentTask,
   getAgentTaskByToken,
   resumeFromInput,
-  STARTED_BY_PROCESS,
-  STARTED_BY_UNKNOWN
+  STARTED_BY_PROCESS
 } from "../storage/agent-tasks.js";
 import { claimHitlAnswer, getHitlForm } from "../storage/hitl-forms.js";
 import { deliverTask } from "./deliver.js";
@@ -422,50 +421,13 @@ describe("deliverTask: a prompt names whoever started the task", () => {
     expect((await getHitlForm(requestId))?.status).toBe("awaiting");
   });
 
-  /**
-   * Deliver `task` for a row nobody started, and assert the prompt is still
-   * asked, handing the adapter the row's sentinel, which names no person.
-   */
-  async function deliverUnstarted(
-    token: string,
-    requestId: string,
-    sentinel: string,
-    task: (requestId: string) => TaskSnapshot = approvalTask
-  ): Promise<void> {
-    const row = await getAgentTaskByToken(token);
-    // Never a null, whichever way nobody started it.
-    expect(row?.startedBy).toBe(sentinel);
-
-    const agent = await getAgent("remoteagent");
-    await deliverTask(row!, agent!, task(requestId));
-
-    expect(asked()).toHaveLength(1);
-    expect(asked()[0].form.requestId).toBe(requestId);
-    expect(asked()[0].form.startedBy).toBe(sentinel);
-    expect((await getHitlForm(requestId))?.status).toBe("awaiting");
-    expect((await getAgentTaskByToken(token))?.status).toBe("awaiting-input");
-  }
-
-  it("asks for a row from before the column, with its sentinel", async () => {
-    // A row as the gate's started-by rebuild left the ones written before
-    // the column: the sentinel it backfilled with, written here as raw SQL
-    // because the types make it unrepresentable through `createAgentTask`.
-    await registrySql(
-      `INSERT INTO da_agent_tasks (token, task_id, agent_name, channel_id, message_id, reply_thread_id, thread_key, event_id, started_by, context_id, deadline_seconds)
-       VALUES ('tok-legacy', 'task-1', 'remoteagent', 'C1', '1700.1', '1700.1', '1700.1', 'Ev-legacy', ?, 'ctx-1', 3600)`,
-      STARTED_BY_UNKNOWN
-    );
-
-    await deliverUnstarted("tok-legacy", "req-ap-legacy", STARTED_BY_UNKNOWN);
-  });
-
   it.each([
     ["the approval", approvalTask, "req-ap-feed"],
     ["an ask", hitlTask, "req-ask-feed"]
   ])(
-    "asks %s for a feed turn no person started",
+    "asks %s for a feed turn no person started, handing over the sentinel",
     async (_what, task, requestId) => {
-      await createAgentTask({
+      const row = await createAgentTask({
         token: "tok-feed",
         taskId: "task-1",
         agentName: "remoteagent",
@@ -478,7 +440,16 @@ describe("deliverTask: a prompt names whoever started the task", () => {
         contextId: "ctx-1"
       });
 
-      await deliverUnstarted("tok-feed", requestId, STARTED_BY_PROCESS, task);
+      const agent = await getAgent("remoteagent");
+      await deliverTask(row!, agent!, task(requestId));
+
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0].form.requestId).toBe(requestId);
+      expect(asked()[0].form.startedBy).toBe(STARTED_BY_PROCESS);
+      expect((await getHitlForm(requestId))?.status).toBe("awaiting");
+      expect((await getAgentTaskByToken("tok-feed"))?.status).toBe(
+        "awaiting-input"
+      );
     }
   );
 

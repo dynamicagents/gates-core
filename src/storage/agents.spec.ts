@@ -6,7 +6,6 @@ import {
   getAgent,
   listAgents,
   getAgentsForChannel,
-  getAgentInChannel,
   agentRenderIdentity,
   registerAgent,
   updateAgent
@@ -88,8 +87,7 @@ describe("agents", () => {
     );
     const all = await getAgentsForChannel("C_MAP");
     expect(all.map((a) => a.name)).toContain("custom-x");
-    expect(await getAgentInChannel("C_MAP", "custom-x")).not.toBeNull();
-    expect(await getAgentInChannel("C_UNMAPPED", "custom-x")).toBeNull();
+    expect(await getAgentsForChannel("C_UNMAPPED")).toEqual([]);
   });
 
   it("takes an agent out of one channel, and out of no other", async () => {

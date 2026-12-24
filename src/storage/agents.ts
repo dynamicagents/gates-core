@@ -220,15 +220,6 @@ export class Agents {
       WHERE c.channel_id = ${channelId} AND a.enabled = 1`.map(toAgentRow);
   }
 
-  inChannel(channelId: string, agentName: string): AgentRow | null {
-    const [row] = this.#sql<StoredAgent>`
-      SELECT a.* FROM da_agent_channels c
-      JOIN da_agents a ON a.name = c.agent_name
-      WHERE c.channel_id = ${channelId} AND c.agent_name = ${agentName}
-        AND a.enabled = 1`;
-    return row ? toAgentRow(row) : null;
-  }
-
   channelsOf(agentNames: string[]): { agentName: string; channelId: string }[] {
     return this.#sql<{ agentName: string; channelId: string }>`
       SELECT agent_name, channel_id FROM da_agent_channels
@@ -360,14 +351,6 @@ export async function getAgentsForChannel(
   channelId: string
 ): Promise<AgentRow[]> {
   return registry().getAgentsForChannel(channelId);
-}
-
-/** Check if a specific agent is configured and enabled for a channel. */
-export async function getAgentInChannel(
-  channelId: string,
-  agentName: string
-): Promise<AgentRow | null> {
-  return registry().getAgentInChannel(channelId, agentName);
 }
 
 /** Channel ids this agent is attached to. */

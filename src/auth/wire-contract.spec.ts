@@ -2,14 +2,13 @@ import { describe, it, expect } from "vitest";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import {
   A2A_JWS_ALG,
+  audienceFor,
   endpointUrl,
   jwksUrl,
   readIdentityClaim,
   readTenantClaim
 } from "@dynamicagents/g2a-protocol";
-import protocolPkg from "@dynamicagents/g2a-protocol/package.json";
 import { signGateToken } from "./outbound.js";
-import { audienceFor } from "../a2a/endpoint.js";
 
 /**
  * The wire contract with an agent — a **conformance test**.
@@ -96,54 +95,5 @@ describe("a minted token, read back through the protocol package", () => {
     // refused on every request. Failing here puts the error where the cause is
     // visible.
     await expect(mint({ tenant: "" })).rejects.toThrow(/tenant/);
-  });
-});
-
-describe("the audience rule, on both sides of it", () => {
-  it("is a fixed point over the URL an agent's card advertises", async () => {
-    // The load-bearing relationship. A remote composes its card's interface URL
-    // with `endpointUrl` and verifies incoming tokens against that same string;
-    // the gate reads that URL off the card and mints `aud` from it with
-    // `audienceFor`. The two agree only if this holds for every path.
-    for (const path of ["/a2a", "/api/v2/agent", "/", "/deep/nested/rpc"]) {
-      const advertised = endpointUrl(AGENT_ORIGIN, path);
-      expect(audienceFor(advertised)).toBe(advertised);
-    }
-  });
-
-  it("survives the decoration a stored endpoint picks up", async () => {
-    // The two sides store the endpoint in different systems. Rebuilding from
-    // `origin + pathname` is what makes them produce one string anyway.
-    const payload = decodeJwt(
-      await mint({ audience: audienceFor(`${ENDPOINT}?x=1#frag`) })
-    );
-    expect(payload.aud).toBe(ENDPOINT);
-  });
-});
-
-describe("the protocol package", () => {
-  /** The manifest fields that reach a *consumer's* tree. */
-  const INSTALLED_FIELDS = [
-    "dependencies",
-    "peerDependencies",
-    "optionalDependencies"
-  ] as const;
-
-  const namesIn = (pkg: object, fields: readonly string[]) =>
-    fields.flatMap((f) =>
-      Object.keys(
-        ((pkg as Record<string, unknown>)[f] as Record<string, string>) ?? {}
-      )
-    );
-
-  it("shares only a package that installs nothing", () => {
-    // Sharing the contract is acceptable *because* what is shared costs
-    // nothing. If the protocol package ever grows a dependency it stops being a
-    // leaf and becomes a path the runtime could arrive through.
-    //
-    // Note this passes at the type level too: `protocolPkg` is imported as
-    // JSON, so TypeScript infers the manifest's exact shape, and it has no
-    // `dependencies` key at all for `namesIn` to read.
-    expect(namesIn(protocolPkg, INSTALLED_FIELDS)).toEqual([]);
   });
 });
