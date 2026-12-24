@@ -19,6 +19,7 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
   const { eventId, ref } = turn;
   const targets = await resolveTargets({
     channelId: ref.channelId,
+    direct: turn.direct,
     text: turn.routingText ?? turn.text
   });
   if (targets.length === 0) {

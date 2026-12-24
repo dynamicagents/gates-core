@@ -38,7 +38,7 @@ import { choiceForm } from "../../test/helpers/hitl.js";
 
 useStorageReset();
 
-// The models read the installed gate: `sanitizeName` on every display-name
+// The models read the installed gate: `sanitize` on every display-name
 // write, and the default task deadline and retention from its options.
 beforeEach(() => {
   installTestAdapter();

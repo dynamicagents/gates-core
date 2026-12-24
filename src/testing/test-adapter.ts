@@ -3,7 +3,6 @@ import {
   type GateAdapter,
   type AdapterBuiltins
 } from "../contract/adapter.js";
-import type { ChannelRef } from "../contract/conversation.js";
 import type { GateOptions } from "../contract/options.js";
 import { installGate } from "../worker/install.js";
 
@@ -13,9 +12,9 @@ import { installGate } from "../worker/install.js";
  * every call core makes into it, in order, so a spec asserts on what core
  * delivered, asked or showed rather than on a platform's wire format.
  *
- * Its conventions are its own and deliberately plain: a channel id starting
- * with `D` is direct, and text is defanged of broadcast mentions the way a
- * chat platform would need. Nothing here is any real adapter's code.
+ * Its one convention is its own and deliberately plain: text is defanged of
+ * broadcast mentions the way a chat platform would need. Nothing here is any real
+ * adapter's code.
  */
 
 /** One call core made into the adapter. */
@@ -31,8 +30,6 @@ export type TestAdapterBuiltins = Pick<AdapterBuiltins, "agents"> &
 export interface TestAdapterOptions {
   /** Declare built-ins; omitted, the adapter has none. */
   builtins?: TestAdapterBuiltins;
-  /** Whether a channel is direct. Defaults to an id starting with `D`. */
-  isDirect?: (ref: ChannelRef) => boolean;
   /** The adapter's own cron work; omitted, the adapter declares none. */
   scheduled?: GateAdapter["scheduled"];
 }
@@ -106,19 +103,7 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
 
   const adapter = defineAdapter({
     name: "test",
-    isDirect(ref) {
-      return options.isDirect
-        ? options.isDirect(ref)
-        : ref.channelId.startsWith("D");
-    },
-    turnInstant(ref) {
-      record("turnInstant", [ref]);
-      return new Date(0).toISOString();
-    },
     sanitize: defuse,
-    sanitizeName(name) {
-      return defuse(name).replace(/\s+/g, " ").trim();
-    },
     async deliver(ref, reply) {
       record("deliver", [ref, reply]);
     },

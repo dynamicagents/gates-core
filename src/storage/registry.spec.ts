@@ -53,31 +53,19 @@ describe("the built-ins an adapter declares", () => {
     ]);
   });
 
-  it("take a changed wake rule, and keep what the registry decided", async () => {
+  it("keep what the registry decided when they are declared again", async () => {
     await deploy([ADMIN]);
-    await updateAgent("admin", {
+    expect(await getAgent("admin")).toMatchObject({ notifyOn: "mention" });
+    const decided = {
       displayName: "Ops",
+      notifyOn: "channel_messages",
       enabled: false,
       taskDeadlineSeconds: 60
-    });
+    } as const;
+    await updateAgent("admin", decided);
 
-    await deploy([
-      { name: "admin", displayName: "Operations", notifyOn: "mention" }
-    ]);
-    expect(await getAgent("admin")).toMatchObject({
-      displayName: "Ops",
-      notifyOn: "mention",
-      enabled: false,
-      taskDeadlineSeconds: 60
-    });
-  });
-
-  it("are not written again when nothing about them changed", async () => {
-    await deploy([ADMIN]);
-    await registrySql("UPDATE da_agents SET updated_at = 1");
-
-    await deploy([ADMIN]);
-    expect((await getAgent("admin"))?.updatedAt).toBe(1);
+    await deploy([{ name: "admin", displayName: "Operations" }]);
+    expect(await getAgent("admin")).toMatchObject(decided);
   });
 
   it("never take over a remote agent registered under the same name", async () => {

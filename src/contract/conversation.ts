@@ -27,7 +27,7 @@ export interface ConversationRef {
   threadKey: string;
   /** Where replies go. `null` posts at the channel's top level. */
   replyThreadId: string | null;
-  /** The message itself: its position in the conversation and its instant. */
+  /** The message itself. */
   messageId: string;
 }
 

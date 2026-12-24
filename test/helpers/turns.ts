@@ -147,8 +147,10 @@ export function turnOf(messageId: string, threadKey?: string): InboundTurn {
       replyThreadId: threadKey ?? null,
       messageId
     },
+    direct: false,
     text: `the words of ${messageId}`,
     author: { id: "U1", displayName: "Ada" },
+    at: "2026-01-01T00:00:00.000Z",
     startedBy: "U1"
   };
 }

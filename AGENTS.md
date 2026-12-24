@@ -105,9 +105,9 @@ what, so each of these stays here even where the adapter supplies an input:
 - **Sanitising before storage.** Every string an agent wrote passes through
   `sanitizeAgentReply` ([`src/a2a/client.ts`](src/a2a/client.ts)), the
   adapter's `sanitize` followed by core's length cap, before any emptiness
-  check and before it is stored, so what is stored is what is shown. Display
-  names pass through the adapter's `sanitizeName` on every write. An adapter's
-  `sanitize` must not cap length itself, or the cap applies twice.
+  check and before it is stored, so what is stored is what is shown. A display
+  name passes through `sanitize` too, on every write, and is put on one line. An
+  adapter's `sanitize` must not cap length itself, or the cap applies twice.
 
 ### The life of a turn is core's
 

@@ -130,7 +130,8 @@ function payloadFor(
     text: turn.text,
     ref: turn.ref,
     channelName: target.channelName,
-    author: turn.author
+    author: turn.author,
+    at: turn.at
   };
 }
 

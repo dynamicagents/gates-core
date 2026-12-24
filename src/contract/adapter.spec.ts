@@ -30,10 +30,7 @@ function inertAdapter(contractVersion?: number): GateAdapter {
   return defineAdapter({
     name: "inert",
     ...(contractVersion === undefined ? {} : { contractVersion }),
-    isDirect: () => false,
-    turnInstant: () => new Date(0).toISOString(),
     sanitize: (text) => text,
-    sanitizeName: (name) => name,
     deliver: unused,
     askHuman: unused,
     updateHumanPrompt: unused,

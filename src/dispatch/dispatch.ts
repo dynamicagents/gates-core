@@ -38,12 +38,7 @@ import {
 import type { HitlFormRow } from "../storage/hitl-forms.js";
 import { gateEnv } from "../worker/env.js";
 import { adapter } from "../worker/install.js";
-import {
-  renderTurn,
-  turnContextFromPayload,
-  type TurnAuthor,
-  type TurnContext
-} from "./turn.js";
+import { renderTurn, type TurnAuthor, type TurnContext } from "./turn.js";
 
 /** The subset of an agent registry row the dispatcher needs (Rpc-serializable). */
 export interface DispatchAgentRef {
@@ -71,15 +66,16 @@ export interface DispatchPayload {
   /** The turn's text, before the `<turn>` wrapper. */
   text: string;
   /**
-   * Where the turn happened: `channelId` and `threadKey` make the A2A
-   * `contextId`, `messageId` the turn's instant. Where replies go is the task
-   * row's, so it is not needed here.
+   * Where the turn happened, which makes the A2A `contextId`. Where replies go is
+   * the task row's, so it is not needed here.
    */
-  ref: Pick<ConversationRef, "channelId" | "threadKey" | "messageId">;
+  ref: Pick<ConversationRef, "channelId" | "threadKey">;
   /** Resolved human channel name (`general`), or null when unresolved / direct. */
   channelName: string | null;
   /** The person who wrote the turn. Only their name and id cross, inside the wrapper. */
   author: TurnAuthor;
+  /** When the turn was written, as ISO-8601. */
+  at: string;
 }
 
 /**
@@ -488,8 +484,15 @@ function dispatchResultFor(
 }
 
 /** The turn's text in its `<turn>` wrapper, the same for every agent. */
-function turnParts(payload: DispatchPayload): Message["parts"] {
-  return [textPart(renderTurn(payload.text, turnContextFromPayload(payload)))];
+function turnParts({
+  text,
+  author,
+  ref,
+  channelName,
+  at
+}: DispatchPayload): Message["parts"] {
+  const channel = channelName ?? ref.channelId;
+  return [textPart(renderTurn(text, { author, channel, at }))];
 }
 
 /**

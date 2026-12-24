@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
-import { resolveTargets } from "./resolve.js";
+import { resolveTargets, type ResolveInput } from "./resolve.js";
 import { attachAgentChannel, updateAgent } from "../storage/agents.js";
 import { saveChannelNames } from "../storage/channels.js";
 import {
@@ -12,12 +12,15 @@ import {
 
 useStorageReset();
 
-const names = (ts: Awaited<ReturnType<typeof resolveTargets>>) =>
+/** What a message in a channel wakes; one starting with `D` is direct here. */
+const resolve = (input: Omit<ResolveInput, "direct">) =>
+  resolveTargets({ ...input, direct: input.channelId.startsWith("D") });
+
+const names = (ts: Awaited<ReturnType<typeof resolve>>) =>
   ts.map((t) => t.agent.name).sort();
 
 beforeEach(async () => {
-  // The built-ins the Slack gate declares; `D…` is the test adapter's
-  // direct conversation.
+  // The built-ins the Slack gate declares.
   installTestAdapter({ builtins: { agents: BUILTIN_AGENTS } });
 
   // Custom agents: weather is mention-only, sales is a channel_messages co-worker.
@@ -45,7 +48,7 @@ beforeEach(async () => {
 
 describe("resolveTargets — built-in context routing", () => {
   it("the admin channel always includes the admin agent", async () => {
-    const t = await resolveTargets({ channelId: "C_ADMIN", text: "hi" });
+    const t = await resolve({ channelId: "C_ADMIN", text: "hi" });
     expect(t.map((x) => x.agent.name)).toContain("admin");
   });
 
@@ -53,7 +56,7 @@ describe("resolveTargets — built-in context routing", () => {
     // The first of the three checks that keep the admin's tools in its own
     // channel. A channel that merely has agents on it is not it.
     for (const channelId of ["C_MULTI", "C_WEATHER", "C_NOWHERE", "D999"]) {
-      const t = await resolveTargets({ channelId, text: "hi" });
+      const t = await resolve({ channelId, text: "hi" });
       expect(t.map((x) => x.agent.name)).not.toContain("admin");
     }
   });
@@ -61,7 +64,7 @@ describe("resolveTargets — built-in context routing", () => {
   it("wakes a built-in in another channel by the name it shows there", async () => {
     await attachAgentChannel({ agentName: "onboarding", channelId: "C_MULTI" });
     const woken = async (text: string) =>
-      names(await resolveTargets({ channelId: "C_MULTI", text }));
+      names(await resolve({ channelId: "C_MULTI", text }));
 
     // The declared name, which its row does not hold.
     expect(await woken("ask Onboarding Agent")).toContain("onboarding");
@@ -71,7 +74,7 @@ describe("resolveTargets — built-in context routing", () => {
   });
 
   it("a DM always includes onboarding (DM is an implicit mention)", async () => {
-    const t = await resolveTargets({ channelId: "D999", text: "hello" });
+    const t = await resolve({ channelId: "D999", text: "hello" });
     expect(names(t)).toEqual(["onboarding"]);
   });
 
@@ -81,7 +84,7 @@ describe("resolveTargets — built-in context routing", () => {
     await registrySql(
       "UPDATE da_agents SET tenant_id = 'other' WHERE name = 'onboarding'"
     );
-    expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
+    expect(await resolve({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
   it("wakes no built-in for an adapter that declares none", async () => {
@@ -89,33 +92,25 @@ describe("resolveTargets — built-in context routing", () => {
     // names them, so neither the admin channel nor a DM reaches one.
     __resetGateForTests();
     installTestAdapter();
-    expect(await resolveTargets({ channelId: "C_ADMIN", text: "hi" })).toEqual(
-      []
-    );
-    expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
+    expect(await resolve({ channelId: "C_ADMIN", text: "hi" })).toEqual([]);
+    expect(await resolve({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
-  it("asks the adapter whether a channel is direct", async () => {
-    __resetGateForTests();
-    installTestAdapter({
-      builtins: { agents: BUILTIN_AGENTS },
-      isDirect: (ref) => ref.channelId === "C_PRIVATE"
-    });
-    const t = await resolveTargets({ channelId: "C_PRIVATE", text: "hi" });
-    expect(names(t)).toEqual(["onboarding"]);
-    expect(
-      names(await resolveTargets({ channelId: "D999", text: "hi" }))
-    ).toEqual([]);
+  it("takes the adapter's word for whether a channel is direct", async () => {
+    const inside = (direct: boolean) =>
+      resolveTargets({ channelId: "C_PRIVATE", direct, text: "hi" });
+    expect(names(await inside(true))).toEqual(["onboarding"]);
+    expect(await inside(false)).toEqual([]);
   });
 });
 
 describe("resolveTargets — the channel's name", () => {
   it("is the saved one, or null for a channel that has none", async () => {
     await saveChannelNames([{ channelId: "C_MULTI", name: "sales-floor" }]);
-    const [named] = await resolveTargets({ channelId: "C_MULTI", text: "hi" });
+    const [named] = await resolve({ channelId: "C_MULTI", text: "hi" });
     expect(named.channelName).toBe("sales-floor");
 
-    const [direct] = await resolveTargets({ channelId: "D999", text: "hi" });
+    const [direct] = await resolve({ channelId: "D999", text: "hi" });
     expect(direct.channelName).toBeNull();
   });
 
@@ -124,23 +119,23 @@ describe("resolveTargets — the channel's name", () => {
       { channelId: "C_ADMIN", name: "renamed" },
       { channelId: "C_MULTI", name: "da-agents-admin" }
     ]);
-    expect(
-      names(await resolveTargets({ channelId: "C_MULTI", text: "hi" }))
-    ).toEqual(["sales"]);
-    expect(
-      names(await resolveTargets({ channelId: "C_ADMIN", text: "hi" }))
-    ).toEqual(["admin"]);
+    expect(names(await resolve({ channelId: "C_MULTI", text: "hi" }))).toEqual([
+      "sales"
+    ]);
+    expect(names(await resolve({ channelId: "C_ADMIN", text: "hi" }))).toEqual([
+      "admin"
+    ]);
   });
 });
 
 describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
   it("channel_messages agents are always included; mention agents are not", async () => {
-    const t = await resolveTargets({ channelId: "C_MULTI", text: "help" });
+    const t = await resolve({ channelId: "C_MULTI", text: "help" });
     expect(names(t)).toEqual(["sales"]); // weather is mention-only, not named
   });
 
   it("a named mention agent is added alongside proactive agents", async () => {
-    const t = await resolveTargets({
+    const t = await resolve({
       channelId: "C_MULTI",
       text: "weather forecast"
     });
@@ -148,7 +143,7 @@ describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
   });
 
   it("mention-only agent stays silent without a mention", async () => {
-    const t = await resolveTargets({
+    const t = await resolve({
       channelId: "C_WEATHER",
       text: "forecast"
     });
@@ -156,7 +151,7 @@ describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
   });
 
   it("mention-only agent fires when named", async () => {
-    const t = await resolveTargets({
+    const t = await resolve({
       channelId: "C_WEATHER",
       text: "weather what is the forecast?"
     });
@@ -164,7 +159,7 @@ describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
   });
 
   it("returns empty for an unconfigured channel", async () => {
-    const t = await resolveTargets({ channelId: "C_NOWHERE", text: "?" });
+    const t = await resolve({ channelId: "C_NOWHERE", text: "?" });
     expect(t).toHaveLength(0);
   });
 
@@ -172,7 +167,7 @@ describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
     await registrySql(
       "INSERT OR IGNORE INTO da_agent_channels (channel_id, agent_name) VALUES ('C_OFF','off')"
     );
-    const t = await resolveTargets({ channelId: "C_OFF", text: "hi" });
+    const t = await resolve({ channelId: "C_OFF", text: "hi" });
     expect(t).toHaveLength(0);
   });
 
@@ -180,7 +175,7 @@ describe("resolveTargets — fan-out (mention vs channel_messages)", () => {
     await registrySql(
       "UPDATE da_agents SET display_name = 'Forecast Service' WHERE name = 'weather'"
     );
-    const t = await resolveTargets({
+    const t = await resolve({
       channelId: "C_MULTI",
       text: "Forecast Service what's up"
     });

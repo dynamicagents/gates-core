@@ -21,6 +21,8 @@ export interface ResolvedTarget {
 
 export interface ResolveInput {
   channelId: string;
+  /** Whether it is a direct conversation with one person. */
+  direct: boolean;
   text: string;
 }
 
@@ -40,7 +42,7 @@ const ADMIN_AGENT_NAME = "admin";
  * Selection:
  *   - `channel_messages` agents on the channel → always.
  *   - `mention` agents on the channel → only when named (machine or display name).
- *   - The admin channel → the `admin` built-in (always; it's a channel_messages agent).
+ *   - The admin channel → the `admin` built-in (always).
  *   - Direct channels   → every other built-in the installed adapter declares
  *                         (always; a DM is an implicit mention).
  * Returns an empty list when nothing applies — the caller stays silent.
@@ -51,7 +53,6 @@ export async function resolveTargets(
   const text = input.text;
   const channelEntries = await getAgentsForChannel(input.channelId);
   const isAdmin = isAdminChannel(input.channelId);
-  const isDm = adapter().isDirect({ channelId: input.channelId });
   const channelName = await getChannelName(input.channelId);
 
   const byName = new Map<string, ResolvedTarget>();
@@ -93,7 +94,7 @@ export async function resolveTargets(
   // both a registry row's name and its tenant id, which is what dispatch checks,
   // so a row that differs is not woken here only to be refused there.
   for (const { name } of adapter().builtins?.agents ?? []) {
-    const wakes = name === ADMIN_AGENT_NAME ? isAdmin : isDm;
+    const wakes = name === ADMIN_AGENT_NAME ? isAdmin : input.direct;
     if (!wakes) continue;
     const builtin = await getAgent(name);
     if (builtin?.enabled && builtin.tenantId === name) add(builtin);

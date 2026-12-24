@@ -1,6 +1,3 @@
-import type { ConversationRef } from "../contract/conversation.js";
-import { adapter } from "../worker/install.js";
-
 /**
  * The `<turn>` wrapper: who / where / when, inlined by the gate into the
  * text of every turn it sends, built-in and remote alike: a message, one that
@@ -41,7 +38,7 @@ export interface TurnContext {
   author: TurnAuthor;
   /** WHERE: resolved channel name (e.g. `general`), or the channel id as a fallback. Never null. */
   channel: string;
-  /** WHEN: the turn instant as ISO-8601, from the adapter's `turnInstant`. */
+  /** WHEN: the turn's instant, as ISO-8601. */
   at: string;
 }
 
@@ -130,17 +127,4 @@ function unescAttr(value: string): string {
     /&(amp|lt|gt|quot);/g,
     (_, e: string) => ATTR_UNESCAPES[e]
   );
-}
-
-/** Build the {@link TurnContext} the gate wraps each outbound turn with. */
-export function turnContextFromPayload(p: {
-  author: TurnAuthor;
-  ref: Pick<ConversationRef, "channelId" | "messageId">;
-  channelName: string | null;
-}): TurnContext {
-  return {
-    author: p.author,
-    channel: p.channelName ?? p.ref.channelId,
-    at: adapter().turnInstant({ messageId: p.ref.messageId })
-  };
 }

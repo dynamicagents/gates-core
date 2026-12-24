@@ -183,6 +183,7 @@ describe("a stop that lands before the message has a task", () => {
     const receivedAt = Date.now();
     const targets = await resolveTargets({
       channelId: CHANNEL,
+      direct: turn.direct,
       text: turn.text
     });
     await receiveStop(STOP);

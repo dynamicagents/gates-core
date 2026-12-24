@@ -303,7 +303,11 @@ describe("a message no agent gets", () => {
   it("is quiet about an agent unregistered since it was routed", async () => {
     await using flows = await watchWorkflows();
     const turn = turnOf("1.1");
-    const targets = await resolveTargets({ channelId: CHANNEL, text: "hi" });
+    const targets = await resolveTargets({
+      channelId: CHANNEL,
+      direct: false,
+      text: "hi"
+    });
     await unregisterAgent("alpha");
 
     await env.MESSAGE_WORKFLOW.create({
@@ -319,9 +323,10 @@ describe("a message no agent gets", () => {
 
 describe("a built-in nothing can serve, beside an agent that can be", () => {
   // The declared `admin` row, attached to the channel like any agent.
-  beforeEach(() =>
-    attachAgentChannel({ agentName: "admin", channelId: CHANNEL })
-  );
+  beforeEach(async () => {
+    await updateAgent("admin", { notifyOn: "channel_messages" });
+    await attachAgentChannel({ agentName: "admin", channelId: CHANNEL });
+  });
 
   it.each([
     {

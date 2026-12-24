@@ -176,9 +176,10 @@ function payload(
   return {
     eventId,
     text,
-    ref: { channelId, threadKey: "1700.1", messageId: "1700.1" },
+    ref: { channelId, threadKey: "1700.1" },
     channelName: null,
-    author: { id: "U1", displayName: "Ada" }
+    author: { id: "U1", displayName: "Ada" },
+    at: "2026-01-01T00:00:00.000Z"
   };
 }
 

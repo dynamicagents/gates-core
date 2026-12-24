@@ -5,14 +5,24 @@ import type { AgentTaskRow } from "../storage/agent-tasks.js";
 
 /** A message as the adapter hands it to core: what was said, where, by whom. */
 export interface InboundTurn {
-  /** The platform's id for this delivery: a redelivery of it is dropped. */
+  /**
+   * The message's id: core takes one id once, so a redelivery of it is dropped.
+   * A platform that tells of one message by several events gives them all one id.
+   */
   eventId: string;
   ref: ConversationRef;
+  /**
+   * Whether the channel is a direct conversation with one person, which wakes the
+   * adapter's built-ins. Whether it is the admin channel is core's to say.
+   */
+  direct: boolean;
   /** The text the agents read, before the `<turn>` wrapper. */
   text: string;
   /** The text agents' names are looked for in, when it is not `text`. */
   routingText?: string;
   author: TurnAuthor;
+  /** When it was written, as ISO-8601. */
+  at: string;
   /**
    * Whom a question the turn's task asks should mention: its author, or
    * `STARTED_BY_PROCESS` for a turn no person asked for, an edit say.

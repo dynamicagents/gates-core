@@ -142,8 +142,7 @@ describe("wire literals", () => {
 
     const ref = {
       channelId: "C0FIXED",
-      threadKey: "1700000000.000100",
-      messageId: "1700000000.000200"
+      threadKey: "1700000000.000100"
     };
     await dispatchToAgent(
       AGENT,
@@ -152,7 +151,8 @@ describe("wire literals", () => {
         text: "hello",
         ref,
         channelName: "general",
-        author: { id: "U0FIXED", displayName: null }
+        author: { id: "U0FIXED", displayName: null },
+        at: "2026-01-01T00:00:00.000Z"
       },
       await contextIdFor(AGENT, "thread", ref)
     );

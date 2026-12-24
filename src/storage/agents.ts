@@ -169,30 +169,26 @@ export class Agents {
   }
 
   /**
-   * Give each built-in the adapter declares a row, and follow its declared
-   * `notify_on`. The other columns are the registry's once written, so an admin
-   * who disabled a built-in, renamed it or changed its deadline keeps that.
-   *
-   * Only `local` rows are touched: a remote agent already registered under a
-   * built-in's name stays what it is, and never becomes in-process.
+   * Give each built-in the adapter declares a row. It is the registry's once
+   * written, so an admin who disabled a built-in, renamed it or changed its
+   * deadline keeps that. In a channel it is attached to, it waits to be named
+   * until an admin says otherwise. A remote agent already registered under a
+   * built-in's name stays what it is too, and never becomes in-process.
    */
   declareBuiltins(
     builtins: readonly BuiltinAgent[],
     defaults: Pick<AgentRow, "taskDeadlineSeconds" | "contextScope">
   ): void {
-    for (const { name, notifyOn } of builtins) {
+    for (const { name } of builtins) {
       this.#sql`
         INSERT INTO da_agents (
           name, kind, a2a_endpoint, tenant_id, notify_on,
           task_deadline_seconds, context_scope
         ) VALUES (
-          ${name}, 'local', ${`http://${name}.local`}, ${name}, ${notifyOn},
+          ${name}, 'local', ${`http://${name}.local`}, ${name}, 'mention',
           ${defaults.taskDeadlineSeconds}, ${defaults.contextScope}
         )
-        ON CONFLICT (name) DO UPDATE SET
-          notify_on = excluded.notify_on,
-          updated_at = unixepoch()
-        WHERE kind = 'local' AND notify_on <> excluded.notify_on`;
+        ON CONFLICT (name) DO NOTHING`;
     }
   }
 
@@ -271,13 +267,26 @@ function definedFields(patch: UpdateAgentPatch): UpdateAgentPatch {
 }
 
 /**
+ * A display name as it is stored: defanged as an agent's words are, on one line,
+ * and `null` when nothing of it is left to show.
+ */
+function safeName(name: string | null | undefined): string | null {
+  return (
+    adapter()
+      .sanitize(name ?? "")
+      .replace(/\s+/g, " ")
+      .trim() || null
+  );
+}
+
+/**
  * Insert a new agent row. Caller is responsible for uniqueness checks.
  *
- * `displayName` is sanitized here, at the write, so no unsafe name can enter the
- * table in the first place, through the installed adapter's `sanitizeName`. This is the last
- * writer in the path, and the admin tools reject a *human-chosen* name outright
- * rather than silently rewriting it; sanitizing here covers the names the gate
- * does not control (a remote agent's own A2A card).
+ * `displayName` is made safe here, at the write ({@link safeName}), so no unsafe
+ * name can enter the table in the first place. This is the last writer in the
+ * path, and the admin tools reject a *human-chosen* name outright rather than
+ * silently rewriting it; doing it here covers the names the gate does not control
+ * (a remote agent's own A2A card).
  *
  * The platform is the only sink this makes a name safe for. A built-in also
  * reads the name, in a tool result, where it is data rather than a speaker: a
@@ -290,7 +299,7 @@ export async function registerAgent(
   return registry().registerAgent({
     name: input.name.trim().toLowerCase(),
     kind: input.kind,
-    displayName: adapter().sanitizeName(input.displayName ?? "") || null,
+    displayName: safeName(input.displayName),
     iconUrl: input.iconUrl?.trim() || null,
     a2aEndpoint: input.a2aEndpoint,
     tenantId: input.tenantId,
@@ -369,7 +378,7 @@ export async function listChannelsForAgents(
 
 /**
  * Update mutable fields of an agent. Only provided patch fields are written.
- * `displayName` is sanitized on the way in for the same reason as in
+ * `displayName` is made safe on the way in for the same reason as in
  * {@link registerAgent}.
  */
 export async function updateAgent(
@@ -379,7 +388,7 @@ export async function updateAgent(
   return registry().updateAgent(name, {
     ...patch,
     ...(patch.displayName !== undefined
-      ? { displayName: adapter().sanitizeName(patch.displayName ?? "") || null }
+      ? { displayName: safeName(patch.displayName) }
       : {}),
     ...(patch.iconUrl !== undefined
       ? { iconUrl: patch.iconUrl?.trim() || null }

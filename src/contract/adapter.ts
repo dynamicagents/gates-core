@@ -4,12 +4,7 @@ import type {
   RemoteIdentity
 } from "@dynamicagents/g2a-protocol";
 import type { JWK } from "jose";
-import type {
-  ChannelRef,
-  ConversationRef,
-  MessageRef,
-  ReplyRef
-} from "./conversation.js";
+import type { ChannelRef, MessageRef, ReplyRef } from "./conversation.js";
 import type { GateEnv } from "./env.js";
 
 /**
@@ -37,7 +32,7 @@ export const ADAPTER_CONTRACT_VERSION = 1;
 
 /** Who a reply or a prompt is shown as: the agent, under its registered look. */
 export interface AgentAuthor {
-  /** Already passed through {@link GateAdapter.sanitizeName} when stored. */
+  /** Already passed through {@link GateAdapter.sanitize}, on one line, when stored. */
   displayName: string;
   iconUrl: string | null;
 }
@@ -114,8 +109,6 @@ export interface BuiltinAgent {
   name: string;
   /** The name it shows until it is given one of its own (`updateAgent`). */
   displayName: string;
-  /** When it is woken in a channel it is attached to. */
-  notifyOn: "mention" | "channel_messages";
 }
 
 /**
@@ -158,19 +151,11 @@ export interface GateAdapter<Env extends GateEnv = GateEnv> {
    */
   contractVersion: number;
   /**
-   * Whether the channel is a direct conversation with one person. Whether it
-   * is the admin channel is core's decision, not the adapter's.
-   */
-  isDirect(ref: ChannelRef): boolean;
-  /** The message's instant as ISO-8601, for the turn's provenance. */
-  turnInstant(ref: Pick<ConversationRef, "messageId">): string;
-  /**
-   * Defang agent-written text for this platform. Core calls it before any
-   * emptiness check and before storage, so what is stored is what is shown.
+   * Defang text for this platform: what an agent wrote, and the name it shows.
+   * Core calls it before any emptiness check and before storage, so what is
+   * stored is what is shown.
    */
   sanitize(text: string): string;
-  /** Defang a display name. Core calls it on every write of one. */
-  sanitizeName(name: string): string;
   /** Post an agent's reply. Throws on failure, so the delivery is retried. */
   deliver(ref: ReplyRef, reply: AgentReply): Promise<void>;
   /**

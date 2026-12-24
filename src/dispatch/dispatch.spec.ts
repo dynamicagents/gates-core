@@ -305,22 +305,22 @@ describe("dispatchToAgent (remote)", () => {
       text: "first",
       ref: {
         channelId: "C_SHARED",
-        threadKey: "171813.100",
-        messageId: "171813.100"
+        threadKey: "171813.100"
       },
       channelName: "general",
-      author: author("U1")
+      author: author("U1"),
+      at: AT
     };
     const betaPayload: DispatchPayload = {
       eventId: "Ev-beta",
       text: "second",
       ref: {
         channelId: "C_SHARED",
-        threadKey: "171813.100",
-        messageId: "171813.200"
+        threadKey: "171813.100"
       },
       channelName: null,
-      author: { ...author("U2"), displayName: "Grace" }
+      author: { ...author("U2"), displayName: "Grace" },
+      at: AT
     };
     // Decided before the dispatch, as the adapter's workflow does.
     const alphaContext = await contextIdFor(alpha, "channel", alphaPayload.ref);
@@ -416,11 +416,11 @@ describe("dispatchToAgent (remote)", () => {
         text: "hello",
         ref: {
           channelId: "C1",
-          threadKey: "171813.100",
-          messageId: "171813.100"
+          threadKey: "171813.100"
         },
         channelName: "general",
-        author: author("U1")
+        author: author("U1"),
+        at: "2026-01-01T00:00:00.000Z"
       },
       SENT_CONTEXT
     );
@@ -445,11 +445,11 @@ describe("dispatchToAgent (remote)", () => {
         text: "hello",
         ref: {
           channelId: "C1",
-          threadKey: "171813.100",
-          messageId: "171813.100"
+          threadKey: "171813.100"
         },
         channelName: "general",
-        author: author("U1")
+        author: author("U1"),
+        at: "2026-01-01T00:00:00.000Z"
       },
       SENT_CONTEXT
     );
@@ -539,9 +539,10 @@ describe("dispatchToAgent (tenant)", () => {
       {
         eventId: "Ev-tenant",
         text: "hello",
-        ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
+        ref: { channelId: "C1", threadKey: "1.1" },
         channelName: "general",
-        author: author("U1")
+        author: author("U1"),
+        at: "2026-01-01T00:00:00.000Z"
       },
       SENT_CONTEXT
     );
@@ -609,9 +610,10 @@ describe("dispatchToAgent (tenant)", () => {
       {
         eventId: "Ev-path",
         text: "hello",
-        ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
+        ref: { channelId: "C1", threadKey: "1.1" },
         channelName: "general",
-        author: author("U1")
+        author: author("U1"),
+        at: "2026-01-01T00:00:00.000Z"
       },
       SENT_CONTEXT
     );
@@ -645,9 +647,10 @@ describe("dispatchToAgent (tenant)", () => {
       {
         eventId: "Ev-nofetch",
         text: "hello",
-        ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
+        ref: { channelId: "C1", threadKey: "1.1" },
         channelName: "general",
-        author: author("U1")
+        author: author("U1"),
+        at: "2026-01-01T00:00:00.000Z"
       },
       SENT_CONTEXT
     );
@@ -857,9 +860,10 @@ describe("joinAgentTask (remote)", () => {
   const PAYLOAD = {
     eventId: "Ev-join",
     text: "one more thing",
-    ref: { channelId: "C1", threadKey: "1700.1", messageId: "1700.2" },
+    ref: { channelId: "C1", threadKey: "1700.1" },
     channelName: "general",
-    author: author("U1")
+    author: author("U1"),
+    at: "2026-01-01T00:00:00.000Z"
   };
 
   beforeEach(async () => {
