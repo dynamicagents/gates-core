@@ -18,7 +18,7 @@ import { installTestChannel } from "../../src/testing/index.js";
  * else should import it.
  *
  * Every mapping is one-to-one: the Slack thread ts is the conversation's
- * `threadKey`, the message ts its `messageId`, the Slack user id the caller's
+ * `threadKey`, the message ts its `messageId`, the Slack user id the author's
  * `id`. A mapping that changed a value would change what the literals see, so
  * it would fail them, not hide a break.
  */
@@ -44,8 +44,6 @@ export interface LegacyDispatchPayload {
   user: {
     slackUserId: string;
     displayName: string | null;
-    isPrimaryOwner?: boolean;
-    isOrgAdmin?: boolean;
   };
   metadata: DispatchMetadata;
 }
@@ -71,7 +69,7 @@ export async function dispatchToAgent(
       text: p.text,
       ref,
       channelName: p.channelName,
-      caller: { id: p.user.slackUserId, displayName: p.user.displayName },
+      author: { id: p.user.slackUserId, displayName: p.user.displayName },
       metadata: p.metadata
     },
     await contextIdFor(agent, "thread", ref)

@@ -101,14 +101,13 @@ export const SystemConfigKeys = {
    */
   PUBLIC_URL: "public_url",
   /**
-   * Slack channel id of the one admin channel — the channel named by
-   * `ADMIN_CHANNEL_NAME` in the deploying gate, resolved to an id by reconcile.
-   * Membership of it is the admin permission, so this row is what every
-   * admin-channel check reads (see {@link isAdminChannel}).
+   * The id of the one admin channel, in the channel package's own terms; it is
+   * what finds the channel and writes this. Being able to post there is the
+   * admin permission, so this row is what every admin-channel check reads (see
+   * {@link isAdminChannel}).
    *
-   * Stored as an id rather than resolved by name per request: a channel keeps
-   * its id through a Slack rename, so the pointer survives one, and the hot path
-   * costs a single keyed read.
+   * Stored as an id rather than resolved by name per request, so the pointer
+   * survives a rename and the hot path costs a single keyed read.
    */
   ADMIN_CHANNEL_ID: "admin_channel_id"
 } as const;

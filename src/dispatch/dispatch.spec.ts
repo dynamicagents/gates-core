@@ -20,7 +20,7 @@ import {
   type DispatchAgentRef,
   type DispatchPayload
 } from "./index.js";
-import type { CallerContext } from "./turn.js";
+import type { TurnAuthor } from "./turn.js";
 import { IDENTITY_CLAIM } from "../auth/outbound.js";
 import { buildAgentCard } from "../a2a/card.js";
 import { HITL_TIMEOUT_TYPE } from "../hitl/protocol.js";
@@ -57,7 +57,7 @@ import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
 
 useStorageReset();
 
-const caller = (id: string): CallerContext => ({ id, displayName: null });
+const author = (id: string): TurnAuthor => ({ id, displayName: null });
 
 /**
  * The `contextId` a spec hands `dispatchToAgent`, where which one it is does
@@ -307,7 +307,7 @@ describe("dispatchToAgent (remote)", () => {
         messageId: "171813.100"
       },
       channelName: "general",
-      caller: caller("U1"),
+      author: author("U1"),
       metadata: { agentKind: "remote", tenant: "main" }
     };
     const betaPayload: DispatchPayload = {
@@ -319,7 +319,7 @@ describe("dispatchToAgent (remote)", () => {
         messageId: "171813.200"
       },
       channelName: null,
-      caller: { ...caller("U2"), displayName: "Grace" },
+      author: { ...author("U2"), displayName: "Grace" },
       metadata: { agentKind: "remote", tenant: "main" }
     };
     // Decided before the dispatch, as the channel's workflow does.
@@ -420,7 +420,7 @@ describe("dispatchToAgent (remote)", () => {
           messageId: "171813.100"
         },
         channelName: "general",
-        caller: caller("U1"),
+        author: author("U1"),
         metadata: {
           agentKind: "remote",
           tenant: "main"
@@ -453,7 +453,7 @@ describe("dispatchToAgent (remote)", () => {
           messageId: "171813.100"
         },
         channelName: "general",
-        caller: caller("U1"),
+        author: author("U1"),
         metadata: {
           agentKind: "remote",
           tenant: "main"
@@ -549,7 +549,7 @@ describe("dispatchToAgent (tenant)", () => {
         text: "hello",
         ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
         channelName: "general",
-        caller: caller("U1"),
+        author: author("U1"),
         metadata: {
           agentKind: "remote",
           tenant: "main"
@@ -623,7 +623,7 @@ describe("dispatchToAgent (tenant)", () => {
         text: "hello",
         ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
         channelName: "general",
-        caller: caller("U1"),
+        author: author("U1"),
         metadata: {
           agentKind: "remote",
           tenant: "main"
@@ -663,7 +663,7 @@ describe("dispatchToAgent (tenant)", () => {
         text: "hello",
         ref: { channelId: "C1", threadKey: "1.1", messageId: "1.1" },
         channelName: "general",
-        caller: caller("U1"),
+        author: author("U1"),
         metadata: {
           agentKind: "remote",
           tenant: "main"
@@ -677,7 +677,7 @@ describe("dispatchToAgent (tenant)", () => {
   });
 
   it("dispatches a custom agent over HTTP even when its tenant names a built-in", async () => {
-    // The escalation guard. `tenantId` is typed by an org admin at
+    // The escalation guard. `tenantId` is typed in the admin channel at
     // registration, so if it alone decided local-vs-remote, registering a
     // remote agent as tenant `admin` would route the call into this gate's
     // own AdminAgent Durable Object — with the gate's own tools and
@@ -861,7 +861,7 @@ describe("joinAgentTask (remote)", () => {
     text: "one more thing",
     ref: { channelId: "C1", threadKey: "1700.1", messageId: "1700.2" },
     channelName: "general",
-    caller: caller("U1"),
+    author: author("U1"),
     metadata: { agentKind: "remote" as const, tenant: "main" }
   };
 

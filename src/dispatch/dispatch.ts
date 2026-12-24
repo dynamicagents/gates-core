@@ -39,7 +39,7 @@ import { parkTask, wakeTask } from "./ledger.js";
 import {
   renderTurn,
   turnContextFromPayload,
-  type CallerContext,
+  type TurnAuthor,
   type TurnContext
 } from "./turn.js";
 
@@ -89,7 +89,7 @@ export interface DispatchPayload {
   /** Resolved human channel name (`general`), or null when unresolved / direct. */
   channelName: string | null;
   /** The person who wrote the turn. Only their name and id cross, inside the wrapper. */
-  caller: CallerContext;
+  author: TurnAuthor;
   /** The wire metadata. */
   metadata: DispatchMetadata;
 }

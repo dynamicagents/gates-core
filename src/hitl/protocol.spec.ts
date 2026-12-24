@@ -142,7 +142,7 @@ describe("the answers in words", () => {
 
 describe("buildHitlResponseParts", () => {
   const turn = {
-    author: { id: "U2", label: "Bob" },
+    author: { id: "U2", displayName: "Bob" },
     channel: "general",
     at: "2026-01-01T00:00:00.000Z"
   };

@@ -13,14 +13,22 @@ import { channel } from "../worker/install.js";
  */
 
 /**
- * Who authored a turn. Used to attribute "who said what" in multi-actor
- * channels (e.g. the admin channel) where a flat `role: "user"` is ambiguous.
+ * The person who wrote a turn, as the channel identifies them. Used to say "who
+ * said what" in a channel where several people talk (the admin channel, say)
+ * and a flat `role: "user"` is ambiguous.
+ *
+ * It is context and never a permission: being able to post in the channel is
+ * what let them write the turn, and nothing here is checked to allow or refuse
+ * it.
  */
 export interface TurnAuthor {
-  /** Stable actor key: the channel's own user id. */
+  /** The channel's user id: stable, and what the wrapper's `id` carries. */
   id: string;
-  /** Human-readable name, falling back to the raw user id. */
-  label: string;
+  /**
+   * Their display name, or `null` when the channel has none for them. The
+   * wrapper then names them by their id.
+   */
+  displayName: string | null;
 }
 
 /**
@@ -35,14 +43,6 @@ export interface TurnContext {
   channel: string;
   /** WHEN: the turn instant as ISO-8601, from the channel's `turnInstant`. */
   at: string;
-}
-
-/** The person whose message a turn carries, as the channel identifies them. */
-export interface CallerContext {
-  /** The channel's user id: stable, and what the wrapper's `id` carries. */
-  id: string;
-  /** Their display name, or `null` when the channel has none for them. */
-  displayName: string | null;
 }
 
 const ATTR_ESCAPES: Record<string, string> = {
@@ -98,7 +98,7 @@ function sanitizeBody(text: string): string {
  */
 export function renderTurn(text: string, ctx: TurnContext): string {
   return (
-    `<turn from="${escAttr(ctx.author.label)}"` +
+    `<turn from="${escAttr(ctx.author.displayName ?? ctx.author.id)}"` +
     ` id="${escAttr(ctx.author.id)}"` +
     ` channel="${escAttr(ctx.channel)}"` +
     ` at="${escAttr(ctx.at)}">` +
@@ -134,15 +134,12 @@ function unescAttr(value: string): string {
 
 /** Build the {@link TurnContext} the gate wraps each outbound turn with. */
 export function turnContextFromPayload(p: {
-  caller: CallerContext;
+  author: TurnAuthor;
   ref: Pick<ConversationRef, "channelId" | "messageId">;
   channelName: string | null;
 }): TurnContext {
   return {
-    author: {
-      id: p.caller.id,
-      label: p.caller.displayName ?? p.caller.id
-    },
+    author: p.author,
     channel: p.channelName ?? p.ref.channelId,
     at: channel().turnInstant({ messageId: p.ref.messageId })
   };

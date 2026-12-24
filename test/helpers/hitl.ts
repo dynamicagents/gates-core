@@ -11,7 +11,7 @@ import type { TurnContext } from "../../src/dispatch/turn.js";
  */
 export function answerTurn(id: string): TurnContext {
   return {
-    author: { id, label: "Bea" },
+    author: { id, displayName: "Bea" },
     channel: "general",
     at: "2026-01-01T00:00:00.000Z"
   };

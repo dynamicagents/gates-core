@@ -8,7 +8,7 @@ import {
 import { installTestChannel } from "../testing/index.js";
 
 const ctx: TurnContext = {
-  author: { id: "U123", label: "Ada" },
+  author: { id: "U123", displayName: "Ada" },
   channel: "general",
   at: "2024-06-25T16:10:00.000Z"
 };
@@ -75,17 +75,23 @@ describe("renderTurn", () => {
     );
   });
 
+  it("names an author with no display name by their id", () => {
+    expect(
+      renderTurn("hello", { ...ctx, author: { id: "U7", displayName: null } })
+    ).toMatch(/^<turn from="U7" id="U7" /);
+  });
+
   it("escapes attribute values", () => {
     const out = renderTurn("hi", {
       ...ctx,
-      author: { id: "U1", label: 'A "quoted" <name> & co' }
+      author: { id: "U1", displayName: 'A "quoted" <name> & co' }
     });
     expect(out).toContain('from="A &quot;quoted&quot; &lt;name&gt; &amp; co"');
   });
 
   // The other half of "exactly one wrapper, the gate's". A Slack display name
   // is the author's to choose, and it is rendered one attribute ahead of the
-  // `id` that authorizes them, so it is the body's problem in a different
+  // `id` that says who they are, so it is the body's problem in a different
   // place: escaping the quote is what stops a crafted name from closing
   // `from="…"` early and declaring an `id` of its own.
   //
@@ -107,7 +113,7 @@ describe("renderTurn", () => {
       const out = renderTurn(
         "hello",
         turnContextFromPayload({
-          caller: { id: "U123", displayName },
+          author: { id: "U123", displayName },
           ref: { channelId: "C1", messageId: "1719331800.123456" },
           channelName: "general"
         })
@@ -197,15 +203,15 @@ describe("turnAuthorId", () => {
 });
 
 describe("turnContextFromPayload", () => {
-  it("falls back to the user id and channel id when names are unknown", () => {
+  it("falls back to the channel id when its name is unknown", () => {
     const channel = installTestChannel();
     const c = turnContextFromPayload({
-      caller: { id: "U7", displayName: null },
+      author: { id: "U7", displayName: null },
       ref: { channelId: "C7", messageId: "1719331800.123456" },
       channelName: null
     });
     expect(c).toEqual({
-      author: { id: "U7", label: "U7" },
+      author: { id: "U7", displayName: null },
       channel: "C7",
       at: new Date(0).toISOString()
     });
@@ -215,14 +221,14 @@ describe("turnContextFromPayload", () => {
     ]);
   });
 
-  it("labels the author with their display name and the channel with its name", () => {
+  it("carries the author as given and the channel by its name", () => {
     installTestChannel();
     const c = turnContextFromPayload({
-      caller: { id: "U7", displayName: "Grace" },
+      author: { id: "U7", displayName: "Grace" },
       ref: { channelId: "C7", messageId: "1.1" },
       channelName: "general"
     });
-    expect(c.author).toEqual({ id: "U7", label: "Grace" });
+    expect(c.author).toEqual({ id: "U7", displayName: "Grace" });
     expect(c.channel).toBe("general");
   });
 });

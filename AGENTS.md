@@ -59,6 +59,13 @@ wrong.
 The adapter answers questions about its channel. It never decides who may do
 what, so each of these stays here even where the adapter supplies an input:
 
+- **The channel is the permission.** A gate controls channels, not people:
+  whoever can post in one may use the agents in it, answer their questions and
+  stop their tasks, and whoever can post in the admin channel administers the
+  gate. So core has no user table, no roles and no per-user check. A user is an
+  id and a display name, kept as context: who the `<turn>` wrapper
+  ([`src/dispatch/turn.ts`](src/dispatch/turn.ts)) says is speaking, whom a
+  question mentions, who answered. Never allow or refuse anything by one.
 - **The admin-channel check.** `isAdminChannel`
   ([`src/storage/configs.ts`](src/storage/configs.ts)) is applied by routing
   ([`src/routing/resolve.ts`](src/routing/resolve.ts)) and again by dispatch
@@ -221,9 +228,3 @@ Each is a design of its own, recorded so it is not rediscovered:
   home for the registry's ledgers other than a Durable Object, and a Node answer
   for the SSRF policy outbound agent endpoints are checked against
   ([`src/a2a/endpoint.ts`](src/a2a/endpoint.ts)).
-- **Per-user authorization.** An agent learns who started a turn only from the
-  turn wrapper core writes into the message text
-  ([`src/dispatch/turn.ts`](src/dispatch/turn.ts)), not from a signed claim, so
-  it has nothing to authorize a person against. A signed user claim on the
-  gate token is a later design, and a wire change through
-  `@dynamicagents/g2a-protocol` when it comes.

@@ -154,9 +154,7 @@ describe("wire literals", () => {
       messageTs: "1700000000.000200",
       user: {
         slackUserId: "U0FIXED",
-        displayName: null,
-        isPrimaryOwner: false,
-        isOrgAdmin: false
+        displayName: null
       },
       metadata: { agentKind: "remote", tenant: "main" }
     });

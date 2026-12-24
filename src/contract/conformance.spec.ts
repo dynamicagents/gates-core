@@ -182,7 +182,7 @@ function payload(
     text,
     ref: { channelId, threadKey: "1700.1", messageId: "1700.1" },
     channelName: null,
-    caller: { id: "U1", displayName: "Ada" },
+    author: { id: "U1", displayName: "Ada" },
     metadata: { agentKind: "remote", tenant: "main" }
   };
 }

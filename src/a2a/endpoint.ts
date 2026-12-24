@@ -21,9 +21,9 @@ const JSONRPC_BINDING = "JSONRPC";
  *    if present in the org's approved-domains list — any third-party can deploy
  *    under these domains and would pass A2A key verification. Account-level
  *    subdomains (e.g. `myorg.workers.dev`) are allowed.
- *  - Required explicit org-approved domain list (org admin-managed). Each entry
- *    covers that domain and all its subdomains (subdomain-aware matching). An
- *    empty list means no remote agents are approved — deny all.
+ *  - Required explicit org-approved domain list (managed in the admin channel).
+ *    Each entry covers that domain and all its subdomains (subdomain-aware
+ *    matching). An empty list means no remote agents are approved — deny all.
  *
  * Residual risk: DNS rebinding. Workers cannot cheaply pre-resolve a hostname to
  * inspect the address it will actually connect to, so a public name that
@@ -167,7 +167,7 @@ export function validateRemoteEndpoint(
   if (allowedDomains.length === 0) {
     throw new InvalidEndpointError(
       `No remote agent domains are approved by your organization. ` +
-        `The org admin must add at least one approved domain via the admin agent ` +
+        `Someone in the admin channel must ask the admin agent to add one ` +
         `before custom agents can be registered or dispatched to.`
     );
   }
@@ -178,8 +178,8 @@ export function validateRemoteEndpoint(
   if (!approved) {
     throw new InvalidEndpointError(
       `Host '${host}' is not covered by any of your organization's approved ` +
-        `remote agent domains. Ask your org admin to add an approved domain via ` +
-        `the admin agent. Only domains your organization fully controls ` +
+        `remote agent domains. Someone in the admin channel can ask the admin ` +
+        `agent to add one. Only domains your organization fully controls ` +
         `(including all subdomains) should be approved.`
     );
   }
