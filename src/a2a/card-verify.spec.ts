@@ -1,15 +1,13 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { FlattenedSign } from "jose";
-import type { AgentCard } from "@a2a-js/sdk";
+import { canonicalizeAgentCard, type AgentCard } from "@a2a-js/sdk";
 import { buildAgentCard } from "./card.js";
+import { AgentCardVerificationError, fetchJson } from "./fetch-json.js";
 import {
-  AgentCardVerificationError,
-  canonicalCardPayload,
-  clearJwksCache,
-  fetchAgentCard,
   verifyAgentCardSignature,
   verifyRemoteAgentEndpoint
 } from "./card-verify.js";
+import { clearJwksCache } from "./signing-keys.js";
 import { makeKey, stubJwks, type TestKey } from "../../test/helpers/auth.js";
 
 const JKU = "https://agent.example.com/.well-known/jwks.json";
@@ -27,7 +25,7 @@ async function signCard(
   key: TestKey,
   jku = JKU
 ): Promise<AgentCard> {
-  const payload = new TextEncoder().encode(canonicalCardPayload(card));
+  const payload = new TextEncoder().encode(canonicalizeAgentCard(card));
   const jws = await new FlattenedSign(payload)
     // v1.0 requires `typ` alongside `alg`/`kid` in the protected header.
     .setProtectedHeader({
@@ -65,7 +63,7 @@ describe("response size cap", () => {
    * A body that would be ~64 MB if fully drained, emitting 16 KB at a time and
    * counting how many chunks the reader actually pulled.
    */
-  function hugeBody(pulls: { count: number }, declareLength = false) {
+  function hugeBody(pulls: { count: number }) {
     const chunk = new Uint8Array(CHUNK).fill(0x20); // spaces: valid UTF-8
     const total = 4096;
     const stream = new ReadableStream<Uint8Array>({
@@ -78,9 +76,7 @@ describe("response size cap", () => {
         controller.enqueue(chunk);
       }
     });
-    return new Response(stream, {
-      headers: declareLength ? { "content-length": String(CHUNK * total) } : {}
-    });
+    return new Response(stream);
   }
 
   it("stops pulling a card body once it passes the cap", async () => {
@@ -90,64 +86,29 @@ describe("response size cap", () => {
       vi.fn(async () => hugeBody(pulls))
     );
 
-    await expect(
-      fetchAgentCard("https://agent.example.com/a2a", ["agent.example.com"])
-    ).rejects.toThrow(/exceeds the \d+-byte limit/);
+    await expect(fetchJson("https://agent.example.com/a2a")).rejects.toThrow(
+      /exceeds the \d+-byte limit/
+    );
 
     // Roughly cap/chunk pulls, not the 4096 a full drain would take. The bound
     // is generous — the point is that it is bounded by the cap at all.
     expect(pulls.count).toBeLessThan(CAP / CHUNK + 4);
   });
 
-  it("refuses without reading the body when content-length declares it", async () => {
-    // The cheap path for an honest sender: the header alone is disqualifying,
-    // so the implementation never reaches `res.body`.
-    const pulls = { count: 0 };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => hugeBody(pulls, true))
-    );
-
-    await expect(
-      fetchAgentCard("https://agent.example.com/a2a", ["agent.example.com"])
-    ).rejects.toThrow(/exceeds the \d+-byte limit/);
-
-    // At most the one chunk a ReadableStream pulls to prime its own queue when
-    // the Response is constructed — that happens before anything reads it, and
-    // is the fixture's doing rather than the code under test.
-    expect(pulls.count).toBeLessThanOrEqual(1);
-  });
-
   it("still accepts a body that fits", async () => {
     // The cap must not truncate or reject a legitimate card — including one
     // whose multi-byte characters straddle a chunk boundary, which is why the
-    // reader concatenates bytes before decoding rather than decoding per chunk.
+    // decoder is given each chunk with `stream: true`.
     const card = { ...baseCard(), description: "é".repeat(20_000) };
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json(card))
     );
 
-    const fetched = await fetchAgentCard("https://agent.example.com/a2a", [
-      "agent.example.com"
-    ]);
+    const fetched = (await fetchJson(
+      "https://agent.example.com/a2a"
+    )) as AgentCard;
     expect(fetched.description).toBe("é".repeat(20_000));
-  });
-});
-
-describe("canonicalCardPayload", () => {
-  it("strips signatures and canonicalizes keys deterministically (JCS)", () => {
-    const a = canonicalCardPayload({
-      name: "x",
-      version: "1",
-      signatures: [{ protected: "p", signature: "s", header: undefined }]
-    } as unknown as AgentCard);
-    const b = canonicalCardPayload({
-      version: "1",
-      name: "x"
-    } as unknown as AgentCard);
-    expect(a).toBe(b);
-    expect(a).toBe('{"name":"x","version":"1"}');
   });
 });
 
@@ -157,17 +118,13 @@ describe("verifyAgentCardSignature", () => {
     stubJwks(JKU, [key.publicJwk]);
     const card = await signCard(baseCard(), key);
 
-    const pin = await verifyAgentCardSignature(card, {
-      allowedDomains: ["agent.example.com"]
-    });
+    const pin = await verifyAgentCardSignature(card, ["agent.example.com"]);
     expect(pin).toEqual({ cardSigningJku: JKU, cardSigningKid: "k1" });
   });
 
   it("rejects an unsigned card", async () => {
     await expect(
-      verifyAgentCardSignature(baseCard(), {
-        allowedDomains: ["agent.example.com"]
-      })
+      verifyAgentCardSignature(baseCard(), ["agent.example.com"])
     ).rejects.toThrow(AgentCardVerificationError);
   });
 
@@ -179,9 +136,7 @@ describe("verifyAgentCardSignature", () => {
     const tampered = { ...card, description: "evil" } as AgentCard;
 
     await expect(
-      verifyAgentCardSignature(tampered, {
-        allowedDomains: ["agent.example.com"]
-      })
+      verifyAgentCardSignature(tampered, ["agent.example.com"])
     ).rejects.toThrow(AgentCardVerificationError);
   });
 
@@ -193,9 +148,7 @@ describe("verifyAgentCardSignature", () => {
     const card = await signCard(baseCard(), signer);
 
     await expect(
-      verifyAgentCardSignature(card, {
-        allowedDomains: ["agent.example.com"]
-      })
+      verifyAgentCardSignature(card, ["agent.example.com"])
     ).rejects.toThrow(AgentCardVerificationError);
   });
 
@@ -203,7 +156,7 @@ describe("verifyAgentCardSignature", () => {
     const key = await makeKey("k1");
     stubJwks(JKU, [key.publicJwk]);
     const card = baseCard();
-    const payload = new TextEncoder().encode(canonicalCardPayload(card));
+    const payload = new TextEncoder().encode(canonicalizeAgentCard(card));
     // Forge an HS256-style header (alg the verifier must refuse).
     const forged = {
       ...card,
@@ -220,9 +173,7 @@ describe("verifyAgentCardSignature", () => {
     } as unknown as AgentCard;
 
     await expect(
-      verifyAgentCardSignature(forged, {
-        allowedDomains: ["agent.example.com"]
-      })
+      verifyAgentCardSignature(forged, ["agent.example.com"])
     ).rejects.toThrow(AgentCardVerificationError);
   });
 });

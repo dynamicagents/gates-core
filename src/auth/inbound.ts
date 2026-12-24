@@ -1,12 +1,12 @@
 import {
-  importJWK,
   jwtVerify,
   decodeProtectedHeader,
+  type CryptoKey,
   type JWK,
   type JWTPayload
 } from "jose";
 import { A2A_JWS_ALG } from "@dynamicagents/g2a-protocol";
-import { resolveSigningKey } from "../a2a/card-verify.js";
+import { resolveSigningKey } from "../a2a/signing-keys.js";
 
 /** The pinned signing identity of a remote agent, from its registry row. */
 export interface CallbackVerifyPin {
@@ -70,9 +70,9 @@ export async function verifyAgentCallbackToken(args: {
     );
   }
 
-  let jwk: JWK;
+  let key: JWK | CryptoKey;
   try {
-    jwk =
+    key =
       args.key ??
       (await resolveSigningKey(
         pin.cardSigningJku,
@@ -85,7 +85,6 @@ export async function verifyAgentCallbackToken(args: {
     );
   }
 
-  const key = await importJWK(jwk, A2A_JWS_ALG);
   try {
     const { payload } = await jwtVerify(token, key, {
       algorithms: [A2A_JWS_ALG],

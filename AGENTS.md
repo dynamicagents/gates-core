@@ -263,7 +263,7 @@ Each is a design of its own, recorded so it is not rediscovered:
   channel the prompt was shown in. Scoping the form to its task's token, and
   checking the answering channel, closes both.
 - **local-gatekeeper on gates-core.** Core runs only inside a Worker. Running
-  it on Node needs `waitUntil` injected rather than taken from the runtime, a
-  home for the registry's ledgers and its alarm other than a Durable Object, durable
-  steps other than Workflows, and a Node answer for the SSRF policy outbound agent
-  endpoints are checked against ([`src/a2a/endpoint.ts`](src/a2a/endpoint.ts)).
+  it on Node needs a home for the registry's ledgers and its alarm other than a
+  Durable Object, durable steps other than Workflows, and a Node answer for the
+  SSRF policy outbound agent endpoints are checked against
+  ([`src/a2a/endpoint.ts`](src/a2a/endpoint.ts)).

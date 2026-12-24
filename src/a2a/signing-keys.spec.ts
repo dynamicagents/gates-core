@@ -1,12 +1,9 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { FlattenedSign, type JWK } from "jose";
-import type { AgentCard } from "@a2a-js/sdk";
+import { exportJWK, FlattenedSign, type CryptoKey, type JWK } from "jose";
+import { canonicalizeAgentCard, type AgentCard } from "@a2a-js/sdk";
 import { buildAgentCard } from "./card.js";
-import {
-  canonicalCardPayload,
-  resolveSigningKey,
-  verifyRemoteAgentEndpoint
-} from "./card-verify.js";
+import { verifyRemoteAgentEndpoint } from "./card-verify.js";
+import { resolveSigningKey } from "./signing-keys.js";
 import { InvalidEndpointError } from "./endpoint.js";
 import { makeKey, type TestKey } from "../../test/helpers/auth.js";
 
@@ -45,12 +42,9 @@ function clockAt(ms: number): void {
   vi.spyOn(Date, "now").mockReturnValue(ms);
 }
 
-/**
- * Let a not-awaited background refresh finish. Stale-while-revalidate returns
- * before its fetch does, deliberately, so the test has to yield for it.
- */
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 10));
+/** The public point of a resolved key. */
+async function pointOf(key: CryptoKey): Promise<string | undefined> {
+  return (await exportJWK(key)).x;
 }
 
 interface JwksServer {
@@ -93,21 +87,7 @@ describe("JWKS cache", () => {
     const second = await resolveSigningKey(JKU, "k1", DOMAINS);
 
     expect(server.calls).toBe(1);
-    expect(second.x).toBe(first.x);
-  });
-
-  it("coalesces concurrent cold-cache resolves into one fetch", async () => {
-    clockAt(T0);
-    const key = await makeKey("k1");
-    const server = stubJwksServer([key.publicJwk]);
-
-    // The stampede a cold isolate sees when a task's callbacks arrive together.
-    const resolved = await Promise.all(
-      Array.from({ length: 8 }, () => resolveSigningKey(JKU, "k1", DOMAINS))
-    );
-
-    expect(server.calls).toBe(1);
-    expect(resolved.every((k) => k.x === key.publicJwk.x)).toBe(true);
+    expect(await pointOf(second)).toBe(await pointOf(first));
   });
 
   it("picks up a rotated key immediately instead of waiting out the TTL", async () => {
@@ -125,7 +105,7 @@ describe("JWKS cache", () => {
     server.keys = [first.publicJwk, rotated.publicJwk];
     const key = await resolveSigningKey(JKU, "k2", DOMAINS);
 
-    expect(key.x).toBe(rotated.publicJwk.x);
+    expect(await pointOf(key)).toBe(rotated.publicJwk.x);
     expect(server.calls).toBe(2);
 
     // …and the refreshed set is what is cached now, so the new key is free too.
@@ -140,7 +120,7 @@ describe("JWKS cache", () => {
     await resolveSigningKey(JKU, "k1", DOMAINS);
 
     await expect(resolveSigningKey(JKU, "ghost", DOMAINS)).rejects.toThrow(
-      /signing key 'ghost' not found in JWKS/
+      /no applicable key found/
     );
 
     // One forced refresh, then the same refusal as before the cache existed —
@@ -148,50 +128,7 @@ describe("JWKS cache", () => {
     expect(server.calls).toBe(2);
   });
 
-  it("serves a stale entry past the TTL while it refreshes behind it", async () => {
-    clockAt(T0);
-    const original = await makeKey("k1");
-    const replaced = await makeKey("k1"); // same kid, new key material
-    const server = stubJwksServer([original.publicJwk]);
-
-    await resolveSigningKey(JKU, "k1", DOMAINS);
-    server.keys = [replaced.publicJwk];
-
-    clockAt(T0 + 6 * MINUTE);
-    const stale = await resolveSigningKey(JKU, "k1", DOMAINS);
-
-    // Answered from the stale copy — the caller did not wait on the refresh.
-    expect(stale.x).toBe(original.publicJwk.x);
-    expect(server.calls).toBe(2);
-
-    await settle();
-    const refreshed = await resolveSigningKey(JKU, "k1", DOMAINS);
-    expect(refreshed.x).toBe(replaced.publicJwk.x);
-    expect(server.calls).toBe(2); // the refresh re-armed the TTL
-  });
-
-  it("keeps serving the stale entry when the refresh fails", async () => {
-    // A JWKS endpoint that is briefly down must not take the remote's callbacks
-    // down with it: a key that verified a minute ago did not stop being valid
-    // because its server stopped answering.
-    clockAt(T0);
-    const key = await makeKey("k1");
-    const server = stubJwksServer([key.publicJwk]);
-    await resolveSigningKey(JKU, "k1", DOMAINS);
-
-    server.fail = true;
-    clockAt(T0 + 6 * MINUTE);
-    const stale = await resolveSigningKey(JKU, "k1", DOMAINS);
-    await settle();
-
-    expect(stale.x).toBe(key.publicJwk.x);
-    // The failure is not cached, so the entry stands and the next call retries.
-    const again = await resolveSigningKey(JKU, "k1", DOMAINS);
-    await settle();
-    expect(again.x).toBe(key.publicJwk.x);
-  });
-
-  it("stops serving an entry once it is stale beyond the outage window", async () => {
+  it("fetches the set again once it is five minutes old", async () => {
     clockAt(T0);
     const original = await makeKey("k1");
     const replaced = await makeKey("k1");
@@ -199,12 +136,10 @@ describe("JWKS cache", () => {
     await resolveSigningKey(JKU, "k1", DOMAINS);
     server.keys = [replaced.publicJwk];
 
-    clockAt(T0 + 61 * MINUTE);
+    clockAt(T0 + 6 * MINUTE);
     const key = await resolveSigningKey(JKU, "k1", DOMAINS);
 
-    // Past an hour the caller waits for the real answer rather than getting a
-    // guess, so this is the fetched key, not the expired one.
-    expect(key.x).toBe(replaced.publicJwk.x);
+    expect(await pointOf(key)).toBe(replaced.publicJwk.x);
     expect(server.calls).toBe(2);
   });
 
@@ -214,15 +149,14 @@ describe("JWKS cache", () => {
     server.fail = true;
 
     await expect(resolveSigningKey(JKU, "k1", DOMAINS)).rejects.toThrow(
-      /returned HTTP 503/
+      /HTTP 503/
     );
     expect(server.calls).toBe(1);
   });
 
   it("re-runs the SSRF allowlist on every call, cached or not", async () => {
-    // The cache is keyed by URL and shared across orgs; approval is neither. A
-    // hit that skipped this check would be a way to read a JWKS from a domain
-    // the caller's org never approved.
+    // A hit that skipped this check would go on trusting the keys of a domain
+    // whose approval was withdrawn.
     clockAt(T0);
     const key = await makeKey("k1");
     const server = stubJwksServer([key.publicJwk]);
@@ -256,12 +190,9 @@ describe("JWKS cache", () => {
     ).rejects.toThrow(InvalidEndpointError);
   });
 
-  it("evicts the least recently used entry rather than growing forever", async () => {
-    // An approved provider chooses the `jku` *path*, so the key space is not
-    // bounded by the number of registered agents. Past the bound the
-    // least-recently-used entry is dropped, which costs a re-fetch and nothing
-    // else. Nothing is re-used here, so use-order is fetch-order and the first
-    // URL is the one that goes.
+  it("holds a bounded number of key sets", async () => {
+    // An approved provider chooses the `jku` path, so the key space is not
+    // bounded by the number of registered agents.
     clockAt(T0);
     const key = await makeKey("k1");
     const calls = new Map<string, number>();
@@ -275,62 +206,13 @@ describe("JWKS cache", () => {
     );
 
     const at = (n: number) => `https://agent.example.com/jwks/${n}.json`;
-    // One past the 64-entry bound, so the first URL is the one evicted.
     for (let n = 0; n <= 64; n += 1) {
       await resolveSigningKey(at(n), "k1", DOMAINS);
     }
-
     await resolveSigningKey(at(0), "k1", DOMAINS);
     expect(calls.get(at(0))).toBe(2);
-
-    // The survivors are still hits — eviction is bounded, not a flush.
     await resolveSigningKey(at(64), "k1", DOMAINS);
     expect(calls.get(at(64))).toBe(1);
-  });
-
-  it("keeps a repeatedly used entry and evicts an idle one instead", async () => {
-    // The distinction the bound exists to draw: a `jku` every callback hits is
-    // the *last* thing worth dropping, and it is exactly what a cache ordered by
-    // when-it-was-fetched drops first. A hit has to re-seat the entry, or the
-    // busiest remote in the isolate is evicted on the schedule of the one time
-    // it was fetched — and pays for a round-trip it had already paid for.
-    clockAt(T0);
-    const key = await makeKey("k1");
-    const calls = new Map<string, number>();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = input instanceof Request ? input.url : String(input);
-        calls.set(url, (calls.get(url) ?? 0) + 1);
-        return Response.json({ keys: [key.publicJwk] });
-      })
-    );
-
-    const at = (n: number) => `https://agent.example.com/jwks/${n}.json`;
-    // Exactly the bound: 0 is the oldest fetch, and nothing has been evicted.
-    for (let n = 0; n < 64; n += 1) {
-      await resolveSigningKey(at(n), "k1", DOMAINS);
-    }
-    expect(calls.get(at(0))).toBe(1);
-
-    // Hit the oldest entry inside its fresh window, the way a task's callbacks
-    // do. The clock never moves, so these are hits and not refreshes — `calls`
-    // proves it.
-    for (let i = 0; i < 3; i += 1) {
-      await resolveSigningKey(at(0), "k1", DOMAINS);
-    }
-    expect(calls.get(at(0))).toBe(1);
-
-    // Two arrivals, two evictions — which must be the two idlest entries, 1
-    // and 2, rather than 0 and 1.
-    await resolveSigningKey(at(64), "k1", DOMAINS);
-    await resolveSigningKey(at(65), "k1", DOMAINS);
-
-    await resolveSigningKey(at(0), "k1", DOMAINS);
-    expect(calls.get(at(0))).toBe(1); // survived: still one fetch, ever
-
-    await resolveSigningKey(at(1), "k1", DOMAINS);
-    expect(calls.get(at(1))).toBe(2); // evicted in its place
   });
 });
 
@@ -353,7 +235,7 @@ describe("registration fetch count", () => {
   }
 
   async function signCard(card: AgentCard, key: TestKey): Promise<AgentCard> {
-    const payload = new TextEncoder().encode(canonicalCardPayload(card));
+    const payload = new TextEncoder().encode(canonicalizeAgentCard(card));
     const jws = await new FlattenedSign(payload)
       .setProtectedHeader({
         alg: "EdDSA",

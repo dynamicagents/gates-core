@@ -7,11 +7,9 @@
  */
 
 export * from "./card.js";
+export { AgentCardVerificationError } from "./fetch-json.js";
+export { resolveSigningKey } from "./signing-keys.js";
 export {
-  AgentCardVerificationError,
-  canonicalCardPayload,
-  fetchAgentCard,
-  resolveSigningKey,
   verifyAgentCardSignature,
   verifyRemoteAgentEndpoint,
   type CardSigningPin,
