@@ -298,6 +298,27 @@ describe("handleAgentCallback", () => {
     expect(row?.lastError).toContain("signature could not be verified");
   });
 
+  it("goes by the gate's recorded address, not the host a callback arrived on", async () => {
+    stubFetch(key);
+    const elsewhere = `https://other-host.example.com${NOTIFICATIONS_PATH}`;
+    const arriveElsewhere = async (aud: string) =>
+      handleAgentCallback(
+        new Request(
+          elsewhere,
+          callbackRequest(
+            await signJwt(key, { jku: JKU, sub: SUB, aud }),
+            NTOK,
+            makeTask("hi")
+          )
+        )
+      );
+
+    expect((await arriveElsewhere(elsewhere)).status).toBe(401);
+    expect(posts()).toHaveLength(0);
+    expect((await arriveElsewhere(AUD)).status).toBe(200);
+    expect(posts()).toHaveLength(1);
+  });
+
   it("rejects a callback signed by a key other than the pinned one", async () => {
     const attacker = await makeKey(KID); // same kid, different key material
     stubFetch(key); // JWKS still serves the real pinned key
