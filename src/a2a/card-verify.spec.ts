@@ -479,6 +479,24 @@ describe("verifyRemoteAgentEndpoint", () => {
     );
   });
 
+  it.each([
+    ["no card at all", null],
+    ["a card with no name", { ...baseCard(), name: "" }],
+    // The SDK's decoder throws a TypeError of its own on these.
+    ["a null skill", { ...baseCard(), skills: [null] }],
+    ["a null signature", { ...baseCard(), signatures: [null] }]
+  ])("says a card is invalid when it is %s", async (_what, broken) => {
+    const key = await makeKey("k1");
+    stubbedKeys = [key.publicJwk];
+    const good = await signCard(baseCard(), key);
+    const bad = broken as AgentCard;
+
+    stubHost({ stub: bad, extended: good });
+    await expect(verify("generic")).rejects.toThrow(AgentCardVerificationError);
+    stubHost({ stub: good, extended: { ...bad } });
+    await expect(verify("generic")).rejects.toThrow(AgentCardVerificationError);
+  });
+
   it("surfaces the agent's refusal for an unknown tenant", async () => {
     // JSON-RPC transports errors at HTTP 200, so this is the real failure path.
     const key = await makeKey("k1");

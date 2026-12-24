@@ -55,11 +55,16 @@ export interface VerifiedAgentCard {
  * omitted defaults into the typed card.
  */
 function parseCard(raw: unknown, from: string): AgentCard {
-  if (raw && typeof raw === "object") {
+  let why = "it has no name";
+  try {
     const card = AgentCard.fromJSON(raw);
     if (card.name) return card;
+  } catch (err) {
+    why = (err as Error).message;
   }
-  throw new AgentCardVerificationError(`invalid AgentCard from ${from}`);
+  throw new AgentCardVerificationError(
+    `invalid AgentCard from ${from}: ${why}`
+  );
 }
 
 /** The stub card at the well-known path, which describes the origin. */

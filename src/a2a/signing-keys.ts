@@ -27,8 +27,9 @@ export function clearJwksCache(): void {
  * The domain policy runs on every call, before the cache is read: a domain
  * whose approval was withdrawn stops verifying at once. `jose` keeps the set
  * for {@link KEYS_FRESH_MS}, fetches it again at once for a `kid` it does not
- * hold (`cooldownDuration: 0`), so a rotated key works immediately, and refuses
- * a key of any other type.
+ * hold (`cooldownDuration: 0`), so a rotated key works immediately. It refuses a
+ * key of any other type, one whose own `alg` is not {@link A2A_JWS_ALG}, and a
+ * `kid` the set holds twice.
  */
 export async function resolveSigningKey(
   jku: string,
