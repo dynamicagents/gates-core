@@ -1,0 +1,3 @@
+# `npm run types` writes this file, so GitHub folds it in a diff and leaves it out of
+# the repository's language count.
+worker-configuration.d.ts linguist-generated

@@ -78,7 +78,7 @@ export async function deliverTask(
     }
     const hitl = parseHitlRequest(snapshot.statusMessage);
     if (hitl) {
-      await deliverHitlRequest(token, row, agent, snapshot, hitl);
+      await deliverHitlRequest(row, agent, snapshot, hitl);
     } else if (isNew && text) {
       await adapter().deliver(ref, reply());
     }

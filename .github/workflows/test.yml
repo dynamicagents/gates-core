@@ -39,15 +39,11 @@ jobs:
 
       # `npm test` alone would pass on code that neither typechecks nor formats:
       # vitest transpiles specs without checking them, and the type-aware
-      # `no-deprecated` rule only runs here. `check` also builds, which the
-      # export gate below reads.
+      # `no-deprecated` rule only runs here. It ends with the export check, for the
+      # defects that only fail at a consumer: a subpath resolving to a file that
+      # never emitted, a relative import missing its `.js`, a runtime subpath able
+      # to reach `node:*` or `cloudflare:test`.
       - run: npm run check
 
       # Inside real workerd, with no credentials and no network.
       - run: npm test
-
-      # The defects that only fail at a consumer: a subpath resolving to a file
-      # that never emitted, a relative import missing its `.js`, a runtime
-      # subpath able to reach `node:*` or `cloudflare:test`. `prepack` runs this
-      # too, but by then the mistake is already on its way to npm.
-      - run: npm run verify:exports

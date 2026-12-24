@@ -76,7 +76,6 @@ function sanitizeQuestion(question: HitlQuestion): HitlQuestion {
  * records the id it returns for later updates.
  */
 export async function deliverHitlRequest(
-  token: string,
   row: AgentTaskRow,
   agent: AgentRow,
   snapshot: TaskSnapshot,
@@ -92,7 +91,7 @@ export async function deliverHitlRequest(
   // same input-required update returns `created: false` and skips re-posting.
   const created = await createHitlForm({
     requestId: req.requestId,
-    token,
+    token: row.token,
     taskId: snapshot.taskId,
     contextId: snapshot.contextId,
     agentName: row.agentName,
@@ -136,7 +135,7 @@ export async function deliverHitlRequest(
   // would send a timeout for a question nobody was shown, so this form alone is
   // closed: a finished task's other prompts were closed by the delivery that
   // finished it.
-  const current = await getAgentTaskByToken(token);
+  const current = await getAgentTaskByToken(row.token);
   if (!current || isTerminalTaskStatus(current.status)) {
     if (created) await cancelHitlForm(req.requestId);
     return;
@@ -172,7 +171,7 @@ export async function deliverHitlRequest(
   // a message to update, so it is closed here instead, controls and all (a
   // prompt with no id has none to update, and its form is closed all the same).
   const posted = await getHitlForm(req.requestId);
-  const task = await getAgentTaskByToken(token);
+  const task = await getAgentTaskByToken(row.token);
   if (
     posted &&
     (posted.status !== "awaiting" || !task || isTerminalTaskStatus(task.status))
