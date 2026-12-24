@@ -1,11 +1,15 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { exportJWK, FlattenedSign, type CryptoKey, type JWK } from "jose";
-import { canonicalizeAgentCard, type AgentCard } from "@a2a-js/sdk";
+import { exportJWK, type CryptoKey, type JWK } from "jose";
+import type { AgentCard } from "@a2a-js/sdk";
 import { buildAgentCard } from "./card.js";
 import { verifyRemoteAgentEndpoint } from "./card-verify.js";
 import { resolveSigningKey } from "./signing-keys.js";
 import { InvalidEndpointError } from "./endpoint.js";
-import { makeKey, type TestKey } from "../../test/helpers/auth.js";
+import {
+  makeKey,
+  signCard as signWith,
+  type TestKey
+} from "../../test/helpers/auth.js";
 
 /**
  * The JWKS cache in front of {@link resolveSigningKey}.
@@ -234,21 +238,7 @@ describe("registration fetch count", () => {
     });
   }
 
-  async function signCard(card: AgentCard, key: TestKey): Promise<AgentCard> {
-    const payload = new TextEncoder().encode(canonicalizeAgentCard(card));
-    const jws = await new FlattenedSign(payload)
-      .setProtectedHeader({
-        alg: "EdDSA",
-        kid: key.publicJwk.kid as string,
-        typ: "JOSE",
-        jku: JKU
-      })
-      .sign(key.privateKey);
-    return {
-      ...card,
-      signatures: [{ protected: jws.protected, signature: jws.signature }]
-    } as AgentCard;
-  }
+  const signCard = (card: AgentCard, key: TestKey) => signWith(card, key, JKU);
 
   const tenantCard = (tenant: string): AgentCard => ({
     ...baseCard(),

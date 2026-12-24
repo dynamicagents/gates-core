@@ -1,3 +1,4 @@
+import { hostOf } from "../a2a/endpoint.js";
 import { adapter, gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
@@ -50,6 +51,36 @@ export class Configs {
   unset(key: string): void {
     this.#sql`DELETE FROM da_configs WHERE key = ${key}`;
   }
+
+  // The approved domains are one value, changed here rather than read and
+  // written by the caller, so two changes made at once both land.
+
+  approveAgentDomain(domain: string): string[] {
+    const domains = parseDomains(this.get(DOMAINS_KEY));
+    if (domains.includes(domain)) return domains;
+    return this.#setDomains([...domains, domain]);
+  }
+
+  withdrawAgentDomain(domain: string): string[] {
+    const domains = parseDomains(this.get(DOMAINS_KEY));
+    // By host, so an entry stored in another spelling comes off too.
+    return this.#setDomains(domains.filter((d) => hostOf(d) !== domain));
+  }
+
+  #setDomains(domains: string[]): string[] {
+    this.set(DOMAINS_KEY, JSON.stringify(domains));
+    return domains;
+  }
+}
+
+/** The stored list of approved domains; anything unreadable approves nothing. */
+function parseDomains(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -64,8 +95,8 @@ const OperatorConfigKeys = {
   /**
    * JSON array of approved domain patterns for remote (custom) A2A agents.
    * Each entry covers that domain and all its subdomains. An absent or empty
-   * array means no remote agents are approved (deny-all). Managed via the
-   * `agents_domains_add` / `agents_domains_remove` admin tools.
+   * array means no remote agents are approved (deny-all). Changed through
+   * `approveAgentDomain` / `withdrawAgentDomain` (`./agents`).
    */
   REMOTE_AGENT_ALLOWED_DOMAINS: "remote_agent_allowed_domains",
   /**
@@ -100,6 +131,8 @@ export const SystemConfigKeys = {
    */
   PUBLIC_URL: "public_url"
 } as const;
+
+const DOMAINS_KEY = OperatorConfigKeys.REMOTE_AGENT_ALLOWED_DOMAINS;
 
 export type SystemConfigKey =
   (typeof SystemConfigKeys)[keyof typeof SystemConfigKeys];
@@ -202,23 +235,13 @@ export function isAdminChannel(channelId: string): boolean {
  * enforced in `validateRemoteEndpoint`).
  */
 export async function getAllowedRemoteAgentDomains(): Promise<string[]> {
-  const raw = await getConfig(OperatorConfigKeys.REMOTE_AGENT_ALLOWED_DOMAINS);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch {
-    return [];
-  }
+  return parseDomains(await getConfig(DOMAINS_KEY));
 }
 
 export async function setAllowedRemoteAgentDomains(
   domains: string[]
 ): Promise<void> {
-  return setConfig(
-    OperatorConfigKeys.REMOTE_AGENT_ALLOWED_DOMAINS,
-    JSON.stringify(domains)
-  );
+  return setConfig(DOMAINS_KEY, JSON.stringify(domains));
 }
 
 /** Read the admin agent's avatar URL (null = use the default bot icon). */

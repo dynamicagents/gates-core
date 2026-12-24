@@ -1,5 +1,4 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { FlattenedSign } from "jose";
 import { canonicalizeAgentCard, type AgentCard } from "@a2a-js/sdk";
 import { buildAgentCard } from "./card.js";
 import { AgentCardVerificationError, fetchJson } from "./fetch-json.js";
@@ -8,7 +7,12 @@ import {
   verifyRemoteAgentEndpoint
 } from "./card-verify.js";
 import { clearJwksCache } from "./signing-keys.js";
-import { makeKey, stubJwks, type TestKey } from "../../test/helpers/auth.js";
+import {
+  makeKey,
+  signCard as signWith,
+  stubJwks,
+  type TestKey
+} from "../../test/helpers/auth.js";
 
 const JKU = "https://agent.example.com/.well-known/jwks.json";
 
@@ -20,26 +24,7 @@ function baseCard(): AgentCard {
   });
 }
 
-async function signCard(
-  card: AgentCard,
-  key: TestKey,
-  jku = JKU
-): Promise<AgentCard> {
-  const payload = new TextEncoder().encode(canonicalizeAgentCard(card));
-  const jws = await new FlattenedSign(payload)
-    // v1.0 requires `typ` alongside `alg`/`kid` in the protected header.
-    .setProtectedHeader({
-      alg: "EdDSA",
-      kid: key.publicJwk.kid as string,
-      typ: "JOSE",
-      jku
-    })
-    .sign(key.privateKey);
-  return {
-    ...card,
-    signatures: [{ protected: jws.protected, signature: jws.signature }]
-  } as AgentCard;
-}
+const signCard = (card: AgentCard, key: TestKey) => signWith(card, key, JKU);
 
 afterEach(() => {
   vi.unstubAllGlobals();

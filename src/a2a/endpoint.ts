@@ -51,7 +51,8 @@ const BLOCKED_SUFFIXES = [".local", ".internal", ".localhost"];
  * Account-level subdomains (e.g. `myorg.workers.dev`) are fine because
  * the account owner controls all subdomains under their namespace.
  *
- * Exported so the admin tool can reuse this set for add-time validation.
+ * {@link approvableDomain} refuses them when a domain is approved, and
+ * {@link validateRemoteEndpoint} on every use.
  */
 export const SHARED_INFRA_ROOTS = new Set([
   "workers.dev",
@@ -124,6 +125,47 @@ function isBlockedHost(host: string): boolean {
 }
 
 /**
+ * The host a domain or a URL names, in the one spelling hosts are compared in:
+ * lowercase, and without the trailing dot, which names the same host and would
+ * hide it from every rule here.
+ */
+export function hostOf(domainOrUrl: string): string {
+  const text = domainOrUrl.trim().toLowerCase();
+  const url = text.includes("://") ? text : `https://${text}`;
+  const host = URL.canParse(url) ? new URL(url).hostname : text;
+  return host.replace(/\.+$/, "");
+}
+
+/** Dot-separated labels, two at least. No wildcard: an entry covers its subdomains. */
+const DOMAIN = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/;
+
+/**
+ * The domain an admin asked to approve, as the list stores it. Refuses one that
+ * no agent could be reached on, or that anyone can deploy under.
+ */
+export function approvableDomain(raw: string): string {
+  const domain = hostOf(raw);
+  if (!DOMAIN.test(domain) || isBlockedHost(domain)) {
+    throw new InvalidEndpointError(
+      `'${raw}' is not a public domain, such as 'agents.example.com'`
+    );
+  }
+  refuseSharedRoot(domain);
+  return domain;
+}
+
+/** Refuse a domain any third party can deploy under, whatever the list says. */
+function refuseSharedRoot(host: string): void {
+  if (!SHARED_INFRA_ROOTS.has(host)) return;
+  throw new InvalidEndpointError(
+    `'${host}' is a shared infrastructure root domain — any third-party ` +
+      `can deploy under it and forge agent identities in A2A key verification. ` +
+      `Add a specific account-level subdomain you control instead ` +
+      `(e.g. 'myorg.${host}').`
+  );
+}
+
+/**
  * Validate a remote A2A endpoint against the SSRF policy and org-approved
  * domain list. Returns the parsed `URL` on success; throws
  * {@link InvalidEndpointError} otherwise.
@@ -151,18 +193,8 @@ export function validateRemoteEndpoint(
     );
   }
 
-  const host = url.hostname.toLowerCase();
-
-  // Shared-infra root domains are permanently blocked regardless of the
-  // approved-domains list — any third-party can deploy under these roots.
-  if (SHARED_INFRA_ROOTS.has(host)) {
-    throw new InvalidEndpointError(
-      `'${host}' is a shared infrastructure root domain — any third-party ` +
-        `can deploy under it and forge agent identities in A2A key verification. ` +
-        `Add a specific account-level subdomain you control instead ` +
-        `(e.g. 'myorg.${host}').`
-    );
-  }
+  const host = hostOf(url.href);
+  refuseSharedRoot(host);
 
   if (allowedDomains.length === 0) {
     throw new InvalidEndpointError(
@@ -172,9 +204,14 @@ export function validateRemoteEndpoint(
     );
   }
 
-  const approved = allowedDomains.some(
-    (d) => host === d || host.endsWith(`.${d}`)
-  );
+  // A shared root on the list, stored before it was one, approves nothing:
+  // matching its subdomains would approve everyone who deploys there.
+  const approved = allowedDomains
+    .map(hostOf)
+    .some(
+      (d) =>
+        !SHARED_INFRA_ROOTS.has(d) && (host === d || host.endsWith(`.${d}`))
+    );
   if (!approved) {
     throw new InvalidEndpointError(
       `Host '${host}' is not covered by any of your organization's approved ` +

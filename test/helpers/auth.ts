@@ -1,5 +1,13 @@
 import { vi } from "vitest";
-import { SignJWT, exportJWK, generateKeyPair, importJWK, type JWK } from "jose";
+import { canonicalizeAgentCard, type AgentCard } from "@a2a-js/sdk";
+import {
+  FlattenedSign,
+  SignJWT,
+  exportJWK,
+  generateKeyPair,
+  importJWK,
+  type JWK
+} from "jose";
 import { getPublicJwks } from "../../src/auth/outbound.js";
 
 export interface TestKey {
@@ -35,6 +43,28 @@ export function stubJwks(jku: string, keys: JWK[]) {
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
+}
+
+/** Signs an agent's card the way a conformant agent does. */
+export async function signCard(
+  card: AgentCard,
+  key: TestKey,
+  jku: string
+): Promise<AgentCard> {
+  const payload = new TextEncoder().encode(canonicalizeAgentCard(card));
+  const { protected: header, signature } = await new FlattenedSign(payload)
+    // v1.0 requires `typ` alongside `alg`/`kid` in the protected header.
+    .setProtectedHeader({
+      alg: "EdDSA",
+      kid: key.publicJwk.kid as string,
+      typ: "JOSE",
+      jku
+    })
+    .sign(key.privateKey);
+  return {
+    ...card,
+    signatures: [{ protected: header as string, signature, header: undefined }]
+  };
 }
 
 /** Signs an EdDSA JWT with the given key and claim/header values. */

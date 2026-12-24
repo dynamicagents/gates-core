@@ -91,6 +91,12 @@ what, so each of these stays here even where the adapter supplies an input:
   remote row whose tenant names a built-in therefore goes over the network as a
   remote agent and never reaches the built-in's tools. The conformance spec has
   the case.
+- **Which agents may be registered.** `verifyAgent`
+  ([`src/agents/register.ts`](src/agents/register.ts)) refuses the gate's own host,
+  where the built-ins live, and holds an agent to the key it was first registered
+  with. The approved domains are checked again on every call to an agent and every
+  key lookup, so withdrawing one takes effect at once. An admin's tools call these
+  and decide none of it.
 - **The verified-origin write of `public_url`.** The gate's public origin
   is the issuer of every token core mints, and the only writer is
   `recordVerifiedOrigin` (`src/storage/configs.ts`). An adapter calls it only

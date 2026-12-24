@@ -154,6 +154,7 @@ isolate.
 | `./turns`         | `receiveTurn` and `receiveStop`: what an adapter's ingress hands a message or a stop to          |
 | `./auth`          | the gate's tokens and public JWKS, and the push-callback check                                   |
 | `./a2a`           | agent cards, endpoint and card verification, the A2A client, task views                          |
+| `./agents`        | registering a remote agent: `verifyAgent`, and the domains one may live on                       |
 | `./dispatch`      | what core sends an agent about a task: a turn, an answer, a stop, a prompt's expiry              |
 | `./notifications` | the push callback and the delivery of a task's updates to the channel                            |
 | `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire)           |

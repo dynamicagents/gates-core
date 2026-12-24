@@ -396,6 +396,14 @@ export class GateRegistry extends DurableObject<GateEnv> {
     return this.#configs.get(key);
   }
 
+  approveAgentDomain(domain: string): string[] {
+    return this.#configs.approveAgentDomain(domain);
+  }
+
+  withdrawAgentDomain(domain: string): string[] {
+    return this.#configs.withdrawAgentDomain(domain);
+  }
+
   unsetConfig(key: string): void {
     this.#configs.unset(key);
   }

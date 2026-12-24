@@ -266,12 +266,12 @@ async function builtinIdentity(
 }
 
 /** The gate's public origin, which every token and callback is minted against. */
-async function requireIssuer(): Promise<string> {
+export async function requireIssuer(): Promise<string> {
   const issuer = await resolveIssuer();
   if (!issuer) {
     throw new Error(
       "Gate public URL has not been discovered yet. " +
-        "Ensure the worker has received at least one authenticated platform request before dispatching to agents."
+        "Ensure the worker has received at least one authenticated platform request before it calls an agent."
     );
   }
   return issuer;
