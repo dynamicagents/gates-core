@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { InvalidEndpointError, validateRemoteEndpoint } from "./endpoint.js";
+import {
+  InvalidEndpointError,
+  SHARED_INFRA_ROOTS,
+  validateRemoteEndpoint
+} from "./endpoint.js";
 
 describe("validateRemoteEndpoint — format / protocol", () => {
   it("rejects a non-URL string", () => {
@@ -30,6 +34,17 @@ describe("validateRemoteEndpoint — empty approved-domains list (deny-all)", ()
       validateRemoteEndpoint("https://agent.example.com", [])
     ).toThrow(InvalidEndpointError);
   });
+});
+
+describe("validateRemoteEndpoint — shared-infra root domain rejection", () => {
+  for (const root of SHARED_INFRA_ROOTS) {
+    it(`permanently blocks the bare root '${root}'`, () => {
+      // Should be blocked even if somehow present in the approved list.
+      expect(() =>
+        validateRemoteEndpoint(`https://${root}/a2a`, [root])
+      ).toThrow(InvalidEndpointError);
+    });
+  }
 });
 
 describe("validateRemoteEndpoint — approved-domain matching", () => {
@@ -77,6 +92,19 @@ describe("validateRemoteEndpoint — approved-domain matching", () => {
     expect(() =>
       validateRemoteEndpoint("https://notexample.com", ["example.com"])
     ).toThrow(InvalidEndpointError);
+  });
+
+  it("accepts account-level subdomains of shared-infra roots", () => {
+    expect(
+      validateRemoteEndpoint("https://myorg.workers.dev/a2a", [
+        "myorg.workers.dev"
+      ])
+    ).toBeInstanceOf(URL);
+    expect(
+      validateRemoteEndpoint("https://cool-agent.myorg.workers.dev/a2a", [
+        "myorg.workers.dev"
+      ])
+    ).toBeInstanceOf(URL);
   });
 });
 
