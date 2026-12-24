@@ -1,4 +1,4 @@
-import { settleMessage, showWorking } from "../dispatch/ledger.js";
+import { showWorking } from "../dispatch/ledger.js";
 import { resolveTargets } from "../routing/resolve.js";
 import {
   getOpenAgentTaskInThread,
@@ -27,8 +27,8 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
   }
 
   // An agent with a task open in the thread takes the message onto it, so only
-  // a message that starts a task shows work of its own. Shown now rather than
-  // after the Workflow's cold start, which decides for good. A lookup that fails
+  // a message that starts a task shows work of its own. Shown from here rather
+  // than after the Workflow's cold start, which decides for good. A lookup that fails
   // reads as no task open.
   const open = await Promise.all(
     targets.map(({ agent }) =>
@@ -45,17 +45,16 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
     )
   );
   const shown = open.some((task) => !task);
-  const [started] = await Promise.all([
-    startWorkflow(gateEnv().MESSAGE_WORKFLOW, eventId, {
-      turn,
-      receivedAt,
-      targets,
-      shown
-    }),
-    shown ? showWorking(ref) : undefined
-  ]);
-  if (started) return;
-  await settleMessage(ref);
+  const start = await startWorkflow(gateEnv().MESSAGE_WORKFLOW, eventId, {
+    turn,
+    receivedAt,
+    targets,
+    shown
+  });
+  // Only by the delivery that started it: one that comes again later may find the
+  // work over, with nothing left to take off what it would show.
+  if (start === "created" && shown) await showWorking(ref);
+  if (start) return;
   await adapter().notify(
     ref,
     "⚠️ This message didn't reach its agents: the gate couldn't start handling it. Please send it again."

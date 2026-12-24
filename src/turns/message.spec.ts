@@ -15,6 +15,7 @@ import {
   watchWorkflows,
   type StubbedAgents
 } from "../../test/helpers/turns.js";
+import { settleMessage } from "../dispatch/ledger.js";
 import { resolveTargets } from "../routing/resolve.js";
 import {
   completeAgentTask,
@@ -132,6 +133,20 @@ describe("a message", () => {
 
     expect(await flows.messages.get()).toHaveLength(1);
     expect(agents.calls).toHaveLength(1);
+  });
+
+  it("shows no work when it is delivered again after its work is over", async () => {
+    await using flows = await watchWorkflows();
+    const turn = turnOf("1.1");
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const task = await taskOf(turn, "alpha");
+    await completeAgentTask(task!.token);
+    await settleMessage(turn.ref);
+
+    await receiveTurn(turn);
+
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
   });
 
   it("takes an event id no Workflow instance could have", async () => {
@@ -267,7 +282,7 @@ describe("a message no agent gets", () => {
     expect(noticesOf(adapter)).toEqual([
       expect.stringContaining("didn't reach its agents")
     ]);
-    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
+    expect(shownOn(adapter)).toEqual([]);
   });
 
   it("counts a start whose answer was lost, and says nothing", async () => {

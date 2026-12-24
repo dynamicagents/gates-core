@@ -27,23 +27,25 @@ async function instanceIdFor(eventId: string): Promise<string> {
 /**
  * Start the one Workflow instance an event has, so a redelivery starts none.
  * Whoever calls has been acked, or is never called again for it, so a create
- * that fails is retried here. Returns whether the event has its instance.
+ * that fails is retried here. Returns whether this call created the instance or
+ * found it there, and `null` when the event has none.
  */
 export async function startWorkflow<Params>(
   workflow: Workflow<Params>,
   eventId: string,
   params: Params
-): Promise<boolean> {
+): Promise<"created" | "existing" | null> {
   const id = await instanceIdFor(eventId);
   for (let attempt = 1; ; attempt++) {
     try {
       await workflow.create({ id, params });
-      return true;
+      return "created";
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (/already exists/i.test(message)) {
         console.log("[gate] already has its workflow instance", { eventId });
-        return true;
+        // Found on a retry, it is this call's own, whose answer was lost.
+        return attempt === 1 ? "existing" : "created";
       }
       const delay: number | undefined = CREATE_RETRY_DELAYS_MS[attempt - 1];
       console.error("[gate] failed to create workflow instance", {
@@ -52,7 +54,7 @@ export async function startWorkflow<Params>(
         lastAttempt: delay === undefined,
         err: message
       });
-      if (delay === undefined) return false;
+      if (delay === undefined) return null;
       await scheduler.wait(delay);
     }
   }
