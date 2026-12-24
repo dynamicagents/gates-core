@@ -50,7 +50,8 @@ export async function cancelTaskRow(
 ): Promise<CancelRowResult | null> {
   // The write's own answer first: its task id and the dispatch's backfill of
   // it are serialized, so only one of the two asks the agent. A task that was
-  // over already is one stopped before this call, or one that finished.
+  // over already is one that finished, or one stopped before this call: there both
+  // may ask, and an agent asked twice says the task is over.
   const row =
     (await markAgentTaskCanceled(task.token)) ??
     (await getAgentTaskByToken(task.token));

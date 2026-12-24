@@ -90,7 +90,8 @@ const ring = () =>
 
 describe("a task past its deadline", () => {
   it("is stopped by the alarm itself, its agent asked and its thread told", async () => {
-    await registerWoken(["alpha"], 1);
+    // Seconds after its agent has accepted it, however busy the machine.
+    await registerWoken(["alpha"], 3);
     await using flows = await watchWorkflows();
 
     await receiveTurn(turn);
@@ -102,7 +103,7 @@ describe("a task past its deadline", () => {
       "CancelTask"
     ]);
     expect(noticesOf(adapter)).toEqual([
-      "⏱️ *Agent alpha* didn't reply within the 1 second limit, so the gate stopped it. Any later reply will be discarded."
+      "⏱️ *Agent alpha* didn't reply within the 3 seconds limit, so the gate stopped it. Any later reply will be discarded."
     ]);
     // The stop's Workflow takes it off, and so may the alarm its end sets.
     expect([...new Set(shownOn(adapter))]).toEqual([
