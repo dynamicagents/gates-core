@@ -6,7 +6,7 @@ import type { GateEnv } from "../contract/env.js";
 import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
 
 /**
- * The installed gate: one channel and one timing policy per isolate.
+ * The installed gate: one channel and one set of options per isolate.
  *
  * A module-level slot rather than a value threaded through every call, because
  * core's callers include Workflow and Durable Object entrypoints the runtime
@@ -39,6 +39,18 @@ const OPTION_KEYS = [
 ] as const satisfies readonly (keyof GateOptions)[];
 
 function assertOptions(options: GateOptions): void {
+  const adminChannelId: unknown = options.adminChannelId;
+  if (
+    typeof adminChannelId !== "string" ||
+    adminChannelId === "" ||
+    adminChannelId !== adminChannelId.trim()
+  ) {
+    // Compared as it is on every message, so padding would match no channel.
+    throw new GateSetupError(
+      "gate option adminChannelId must be the id of the admin channel, " +
+        `with no space around it, got ${JSON.stringify(adminChannelId)}`
+    );
+  }
   for (const key of OPTION_KEYS) {
     const value: unknown = options[key];
     if (
@@ -122,7 +134,7 @@ export function channel(): ChannelAdapter<GateEnv> {
   return requireInstalled().channel;
 }
 
-/** The installed timing policy. Throws before `createGate` has run. */
+/** The installed options. Throws before `createGate` has run. */
 export function gateOptions(): GateOptions {
   return requireInstalled().options;
 }

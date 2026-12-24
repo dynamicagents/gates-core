@@ -7,6 +7,7 @@
  */
 
 export { CONTEXT_SCOPES, type ContextScope } from "../contract/options.js";
+export * from "./channels.js";
 export * from "./agents.js";
 export * from "./agent-tasks.js";
 export * from "./hitl-forms.js";

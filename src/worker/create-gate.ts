@@ -8,7 +8,7 @@ import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import { installGate } from "./install.js";
 import { MaintenanceWorkflow } from "./maintenance.js";
 
-/** What a deploying gate hands core: its channel and its timing policy. */
+/** What a deploying gate hands core: its channel and its options. */
 export interface GateConfig<Env extends GateEnv = GateEnv> {
   channel: ChannelAdapter<Env>;
   options: GateOptions;

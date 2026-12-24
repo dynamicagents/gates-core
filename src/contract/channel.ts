@@ -167,8 +167,6 @@ export interface ChannelAdapter<Env extends GateEnv = GateEnv> {
    * is the admin channel is core's decision, not the adapter's.
    */
   isDirect(ref: ChannelRef): boolean;
-  /** The channel's human-readable name, or `null` when it has none. */
-  channelName(ref: ChannelRef): Promise<string | null>;
   /** The message's instant as ISO-8601, for the turn's provenance. */
   turnInstant(ref: Pick<ConversationRef, "messageId">): string;
   /**
@@ -203,8 +201,8 @@ export interface ChannelAdapter<Env extends GateEnv = GateEnv> {
    */
   taskLedgerChanged(eventId: string, change?: TaskLedgerChange): Promise<void>;
   /**
-   * The channel's own share of the deployment's cron, such as reconciling its
-   * directory against the channel. Called by the gate's `scheduled` before it
+   * The channel's own share of the deployment's cron, such as listing its
+   * channels for `saveChannelNames`. Called by the gate's `scheduled` before it
    * starts core's maintenance; a throw is logged and does not stop it.
    */
   scheduled?(controller: ScheduledController, env: Env): Promise<void>;

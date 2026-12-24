@@ -14,6 +14,7 @@ import {
   type NewAgent,
   type UpdateAgentPatch
 } from "./agents.js";
+import { Channels, type ChannelName } from "./channels.js";
 import { Configs } from "./configs.js";
 import {
   HitlForms,
@@ -24,8 +25,8 @@ import {
 } from "./hitl-forms.js";
 
 /**
- * The gate's registry: its agents, their tasks and prompts, and its
- * configuration, on one Durable Object's SQLite. One object per gate
+ * The gate's registry: its channels' names, its agents, their tasks and prompts,
+ * and its configuration, on one Durable Object's SQLite. One object per gate
  * (`src/storage/stub.ts` names it), because the tables are joined and one gate
  * serves one workspace, a few indexed statements per message.
  *
@@ -41,6 +42,7 @@ import {
  *   the old one, for a while.
  */
 export class GateRegistry extends DurableObject<GateEnv> {
+  readonly #channels: Channels;
   readonly #agents: Agents;
   readonly #tasks: AgentTasks;
   readonly #forms: HitlForms;
@@ -48,6 +50,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   constructor(ctx: DurableObjectState, env: GateEnv) {
     super(ctx, env);
+    this.#channels = new Channels(ctx.storage);
     this.#agents = new Agents(ctx.storage);
     this.#tasks = new AgentTasks(ctx.storage);
     this.#forms = new HitlForms(ctx.storage);
@@ -73,6 +76,16 @@ export class GateRegistry extends DurableObject<GateEnv> {
         contextScope: options.defaultContextScope
       }
     );
+  }
+
+  // Channels: src/storage/channels.ts
+
+  saveChannelNames(channels: ChannelName[]): void {
+    this.#channels.save(channels);
+  }
+
+  getChannelName(channelId: string): string | null {
+    return this.#channels.name(channelId);
   }
 
   // Agents: src/storage/agents.ts

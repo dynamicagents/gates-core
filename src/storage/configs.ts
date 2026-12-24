@@ -1,12 +1,12 @@
-import { channel } from "../worker/install.js";
+import { channel, gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The deployment's key/value configuration store, in one scope because there is
  * one deployment: a Worker is bound to a single channel workspace for good. It
- * holds the public URL, the admin channel, the approved agent domains, and the
- * admin agent's own name and avatar.
+ * holds the public URL, the approved agent domains, and the admin agent's own
+ * name and avatar.
  *
  * Core owns the generic keys. A channel package keeps its own keys (Slack's
  * team anchor, `slack_team_id`) in the same table through {@link getConfig} /
@@ -85,8 +85,7 @@ const OperatorConfigKeys = {
 } as const;
 
 /**
- * Keys written only by internal system code (reconcile, first-request
- * discovery). Not exposed through admin tools: writing one through
+ * Keys written only by internal system code (first-request discovery). Not exposed through admin tools: writing one through
  * {@link setConfig} is an intentional operator override, not routine
  * configuration. Keep custom keys out of this namespace to avoid colliding with
  * them.
@@ -99,17 +98,7 @@ export const SystemConfigKeys = {
    * (which has no `Request` in scope) can read it for JWT signing. Updates
    * automatically when Cloudflare recycles isolates after a domain change.
    */
-  PUBLIC_URL: "public_url",
-  /**
-   * The id of the one admin channel, in the channel package's own terms; it is
-   * what finds the channel and writes this. Being able to post there is the
-   * admin permission, so this row is what every admin-channel check reads (see
-   * {@link isAdminChannel}).
-   *
-   * Stored as an id rather than resolved by name per request, so the pointer
-   * survives a rename and the hot path costs a single keyed read.
-   */
-  ADMIN_CHANNEL_ID: "admin_channel_id"
+  PUBLIC_URL: "public_url"
 } as const;
 
 export type SystemConfigKey =
@@ -188,14 +177,6 @@ export async function recordVerifiedOrigin(origin: string): Promise<void> {
   return setPublicUrl(origin);
 }
 
-export async function getAdminChannelId(): Promise<string | null> {
-  return getConfig(SystemConfigKeys.ADMIN_CHANNEL_ID);
-}
-
-export async function setAdminChannelId(channelId: string): Promise<void> {
-  return setConfig(SystemConfigKeys.ADMIN_CHANNEL_ID, channelId);
-}
-
 /**
  * Whether `channelId` is the admin channel — the question behind every
  * admin-channel check, in one place so there is one answer.
@@ -203,13 +184,12 @@ export async function setAdminChannelId(channelId: string): Promise<void> {
  * The admin tools have no permission check of their own: being able to post in
  * this channel is the permission (see the admin agent's tools). So this
  * decides who administers every agent, and it is deliberately an equality test
- * against a stored id and nothing else — no name matching, no prefix, and
- * `false` while the pointer is unset, which leaves the admin unreachable rather
- * than reachable from somewhere unintended.
+ * against the id the deployment configures (`GateOptions.adminChannelId`) and
+ * nothing else: no name matching, no prefix. It is not stored, so nothing at
+ * runtime can move the admin channel.
  */
-export async function isAdminChannel(channelId: string): Promise<boolean> {
-  const adminChannelId = await getAdminChannelId();
-  return adminChannelId !== null && adminChannelId === channelId;
+export function isAdminChannel(channelId: string): boolean {
+  return channelId === gateOptions().adminChannelId;
 }
 
 // ---------------------------------------------------------------------------

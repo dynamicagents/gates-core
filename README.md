@@ -46,11 +46,13 @@ module, so Workflow and Durable Object isolates that load the same module have
 it too:
 
 ```ts
+import { env } from "cloudflare:workers";
 import { createGate } from "@dynamicagents/gates-core/worker";
 
 const gate = createGate({
   channel: myChannel,
   options: {
+    adminChannelId: env.ADMIN_CHANNEL_ID,
     hitlTtlSeconds: 7 * 24 * 60 * 60,
     defaultTaskDeadlineSeconds: 60 * 60,
     taskRetentionSeconds: 30 * 24 * 60 * 60,
@@ -83,11 +85,22 @@ for anything else, which is the channel's ingress to route. `gate.scheduled`
 runs the channel's own cron hook, then starts the Maintenance Workflow, which
 the deployment binds as `MAINTENANCE_WORKFLOW` to class `MaintenanceWorkflow`.
 The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.ts)),
-and the timing policy is `GateOptions`
+and what the deployment decides is `GateOptions`
 ([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
 
-The gate keeps its agents, tasks, prompts and configuration in one Durable
-Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY`:
+`adminChannelId` is the id of the channel whose members administer the gate, as
+the installed channel spells its ids. Create that channel before the first
+deploy. Core never looks it up by name, so a rename does not move it and nothing
+at runtime can: changing it is a deploy. The example reads it from a variable of
+the Worker, so each environment can have its own:
+
+```jsonc
+// wrangler.jsonc
+"vars": { "ADMIN_CHANNEL_ID": "C0123456789" }
+```
+
+The gate keeps its channels' names, agents, tasks, prompts and configuration in
+one Durable Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY`:
 
 ```jsonc
 // wrangler.jsonc
@@ -122,6 +135,10 @@ isolate.
 
 `recordVerifiedOrigin` pins the gate's public origin, the issuer of every token
 core mints; call it only from a request the channel has already authenticated.
+
+Core keeps the name of each channel, which only the channel package can list: it
+passes them to `saveChannelNames`, usually from its `scheduled` hook. A channel
+with no name saved is shown to agents by its id.
 
 A channel that keeps tables of its own keeps them in a Durable Object of its own,
 and `applySteps` is how that object creates and changes them: an ordered list of

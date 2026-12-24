@@ -1,5 +1,6 @@
 import type { AgentRow } from "../storage/agents.js";
 import { getAgent, getAgentsForChannel } from "../storage/agents.js";
+import { getChannelName } from "../storage/channels.js";
 import { isAdminChannel } from "../storage/configs.js";
 import { channel } from "../worker/install.js";
 import { findAllAgentNameMentions } from "./parse.js";
@@ -21,7 +22,7 @@ export interface ResolveInput {
 
 /**
  * The built-in woken in the admin channel. Core decides which channel that is
- * (an equality test against the stored admin channel id), so core names the
+ * (an equality test against the configured admin channel id), so core names the
  * agent it wakes there too; every other built-in the channel declares is woken
  * in a direct conversation instead.
  */
@@ -45,10 +46,9 @@ export async function resolveTargets(
 ): Promise<ResolvedTarget[]> {
   const text = input.text;
   const channelEntries = await getAgentsForChannel(input.channelId);
-  const isAdmin = await isAdminChannel(input.channelId);
-  const ref = { channelId: input.channelId };
-  const isDm = channel().isDirect(ref);
-  const channelName = await channel().channelName(ref);
+  const isAdmin = isAdminChannel(input.channelId);
+  const isDm = channel().isDirect({ channelId: input.channelId });
+  const channelName = await getChannelName(input.channelId);
 
   const byName = new Map<string, ResolvedTarget>();
   const add = (agent: AgentRow) => {

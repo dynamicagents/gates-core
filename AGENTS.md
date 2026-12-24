@@ -66,8 +66,12 @@ what, so each of these stays here even where the adapter supplies an input:
   id and a display name, kept as context: who the `<turn>` wrapper
   ([`src/dispatch/turn.ts`](src/dispatch/turn.ts)) says is speaking, whom a
   question mentions, who answered. Never allow or refuse anything by one.
-- **The admin-channel check.** `isAdminChannel`
-  ([`src/storage/configs.ts`](src/storage/configs.ts)) is applied by routing
+- **The admin-channel check.** The deploying gate configures the admin channel by
+  id (`GateOptions.adminChannelId`), and `isAdminChannel`
+  ([`src/storage/configs.ts`](src/storage/configs.ts)) compares against that and
+  nothing else. Never find it by name and never store it: a name can be taken by
+  another channel, and a stored id is one something at runtime can move. The
+  check is applied by routing
   ([`src/routing/resolve.ts`](src/routing/resolve.ts)) and again by dispatch
   before it asks the adapter for the admin's identity. A continuation or a
   cancel aimed at the admin from another channel is refused here, whatever the
@@ -138,8 +142,12 @@ migration a deployment runs.
 - **A storage call is not retried here.** Many answer whether this caller was the
   one to make the write, and a retry of one that had committed answers no.
   [`src/storage/stub.ts`](src/storage/stub.ts) has the rest.
-- **A channel's tables are the channel's**, in a Durable Object of its own that
-  uses the same `applySteps`. Core never learns them.
+- **Core keeps what every channel has: an id and, for most, a name.** The names are
+  [`src/storage/channels.ts`](src/storage/channels.ts), saved by the channel
+  package, which is the one that can list them. A name is a label, so nothing is
+  found by one, and a channel without one is shown by its id.
+- **Any other table a channel needs is the channel's**, in a Durable Object of its
+  own that uses the same `applySteps`. Core never learns it.
 
 One object is one thread. That is enough because a gate serves one workspace and
 each call is a few indexed statements. A gate that outgrew it would move tasks

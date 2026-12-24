@@ -1,13 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { resolveTargets } from "./resolve.js";
-import {
-  SystemConfigKeys,
-  setAdminChannelId,
-  setAdminIconUrl,
-  setAdminDisplayName,
-  unsetConfig
-} from "../storage/configs.js";
+import { saveChannelNames } from "../storage/channels.js";
+import { setAdminIconUrl, setAdminDisplayName } from "../storage/configs.js";
 import {
   __resetGateForTests,
   installTestChannel,
@@ -24,7 +19,6 @@ beforeEach(async () => {
   // The built-ins the Slack gate declares; `D…` is the test channel's
   // direct conversation.
   installTestChannel({ builtins: { agents: BUILTIN_AGENTS } });
-  await setAdminChannelId("C_ADMIN");
 
   // Custom agents: weather is mention-only, sales is a channel_messages co-worker.
   await registrySql(
@@ -64,12 +58,6 @@ describe("resolveTargets — built-in context routing", () => {
     }
   });
 
-  it("does not wake the admin while no admin channel is configured", async () => {
-    await unsetConfig(SystemConfigKeys.ADMIN_CHANNEL_ID);
-    const t = await resolveTargets({ channelId: "C_ADMIN", text: "hi" });
-    expect(t.map((x) => x.agent.name)).not.toContain("admin");
-  });
-
   // Routing resolves WHICH agent runs, not how it renders — the admin's
   // avatar/display name are layered on at delivery time by
   // `agentRenderIdentity` (see src/storage/agents.spec.ts).
@@ -107,19 +95,41 @@ describe("resolveTargets — built-in context routing", () => {
     expect(await resolveTargets({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
-  it("asks the channel whether it is direct, and for its name", async () => {
+  it("asks the channel whether it is direct", async () => {
     __resetGateForTests();
     installTestChannel({
       builtins: { agents: BUILTIN_AGENTS },
-      isDirect: (ref) => ref.channelId === "C_PRIVATE",
-      channelNames: { C_PRIVATE: "private-chat" }
+      isDirect: (ref) => ref.channelId === "C_PRIVATE"
     });
     const t = await resolveTargets({ channelId: "C_PRIVATE", text: "hi" });
     expect(names(t)).toEqual(["onboarding"]);
-    expect(t[0].channelName).toBe("private-chat");
     expect(
       names(await resolveTargets({ channelId: "D999", text: "hi" }))
     ).toEqual([]);
+  });
+});
+
+describe("resolveTargets — the channel's name", () => {
+  it("is the saved one, or null for a channel that has none", async () => {
+    await saveChannelNames([{ channelId: "C_MULTI", name: "sales-floor" }]);
+    const [named] = await resolveTargets({ channelId: "C_MULTI", text: "hi" });
+    expect(named.channelName).toBe("sales-floor");
+
+    const [direct] = await resolveTargets({ channelId: "D999", text: "hi" });
+    expect(direct.channelName).toBeNull();
+  });
+
+  it("does not make a channel the admin channel", async () => {
+    await saveChannelNames([
+      { channelId: "C_ADMIN", name: "renamed" },
+      { channelId: "C_MULTI", name: "da-agents-admin" }
+    ]);
+    expect(
+      names(await resolveTargets({ channelId: "C_MULTI", text: "hi" }))
+    ).toEqual(["sales"]);
+    expect(
+      names(await resolveTargets({ channelId: "C_ADMIN", text: "hi" }))
+    ).toEqual(["admin"]);
   });
 });
 

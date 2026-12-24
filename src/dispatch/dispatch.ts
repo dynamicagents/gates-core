@@ -270,7 +270,7 @@ async function builtinIdentity(
     return null;
   }
   if (!builtins.agents.some(({ name }) => name === agent.tenantId)) return null;
-  if (agent.tenantId === ADMIN_TENANT && !(await isAdminChannel(channelId))) {
+  if (agent.tenantId === ADMIN_TENANT && !isAdminChannel(channelId)) {
     return null;
   }
   return builtins.identityFor(agent.tenantId, { channelId });

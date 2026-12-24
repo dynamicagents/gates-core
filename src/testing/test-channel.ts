@@ -36,8 +36,6 @@ export interface TestChannelOptions {
   builtins?: TestChannelBuiltins;
   /** Whether a channel is direct. Defaults to an id starting with `D`. */
   isDirect?: (ref: ChannelRef) => boolean;
-  /** Channel names by id; an id not listed has no name. */
-  channelNames?: Readonly<Record<string, string>>;
   /** The channel's own cron work; omitted, the channel declares none. */
   scheduled?: ChannelAdapter["scheduled"];
 }
@@ -111,9 +109,6 @@ export function testChannel(options: TestChannelOptions = {}): TestChannel {
         ? options.isDirect(ref)
         : ref.channelId.startsWith("D");
     },
-    async channelName(ref) {
-      return options.channelNames?.[ref.channelId] ?? null;
-    },
     turnInstant(ref) {
       record("turnInstant", [ref]);
       return new Date(0).toISOString();
@@ -155,10 +150,11 @@ export function testChannel(options: TestChannelOptions = {}): TestChannel {
 }
 
 /**
- * The timing policy specs install with: the values the Slack gate
- * deploys, so a spec's defaults match production's.
+ * The options specs install with: an admin channel of the specs' own, and the
+ * timing the Slack gate deploys, so a spec's defaults match production's.
  */
 export const TEST_GATE_OPTIONS: GateOptions = {
+  adminChannelId: "C_ADMIN",
   hitlTtlSeconds: 7 * 24 * 60 * 60,
   defaultTaskDeadlineSeconds: 60 * 60,
   taskRetentionSeconds: 30 * 24 * 60 * 60,

@@ -48,7 +48,6 @@ import {
   getHitlForm,
   recordVerifiedOrigin,
   registerAgent,
-  setAdminChannelId,
   setAllowedRemoteAgentDomains
 } from "../storage/index.js";
 import {
@@ -84,7 +83,7 @@ const AGENT_JKU = "https://agent.example.com/.well-known/jwks.json";
 const AGENT_KID = "agent-key-1";
 const BUILTIN_ENDPOINT = `${ORIGIN}/agents/a2a`;
 const BUILTIN_JKU = `${ORIGIN}/agents/jwks.json`;
-const ADMIN_CHANNEL = "C_ADMIN";
+const ADMIN_CHANNEL = TEST_GATE_OPTIONS.adminChannelId;
 
 const ALPHA: DispatchAgentRef = {
   name: "alpha",
@@ -274,7 +273,6 @@ async function install(options: TestChannelOptions = {}): Promise<void> {
   gate = createGate({ channel, options: TEST_GATE_OPTIONS });
   await recordVerifiedOrigin(ORIGIN);
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
-  await setAdminChannelId(ADMIN_CHANNEL);
   await registerAgent({
     ...ALPHA,
     notifyOn: "mention",

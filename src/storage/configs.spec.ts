@@ -1,9 +1,7 @@
 import { beforeEach, describe, it, expect } from "vitest";
 import {
-  getAdminChannelId,
   getConfig,
   isAdminChannel,
-  setAdminChannelId,
   setConfig,
   unsetConfig,
   getAdminIconUrl,
@@ -13,7 +11,11 @@ import {
   getPublicUrl,
   recordVerifiedOrigin
 } from "./configs.js";
-import { installTestChannel, useStorageReset } from "../testing/index.js";
+import {
+  TEST_GATE_OPTIONS,
+  installTestChannel,
+  useStorageReset
+} from "../testing/index.js";
 
 useStorageReset();
 
@@ -49,16 +51,19 @@ describe("the config store", () => {
     await expect(unsetConfig("never_set")).resolves.toBeUndefined();
   });
 
-  it("round-trips the admin channel, and answers isAdminChannel from it", async () => {
-    expect(await getAdminChannelId()).toBeNull();
-    // Unset means no channel is the admin channel — not that any is.
-    expect(await isAdminChannel("C_ANY")).toBe(false);
+  it("answers isAdminChannel from the configured id, exactly", () => {
+    const { adminChannelId } = TEST_GATE_OPTIONS;
+    expect(isAdminChannel(adminChannelId)).toBe(true);
+    expect(isAdminChannel("C_OTHER")).toBe(false);
+    expect(isAdminChannel(adminChannelId.toLowerCase())).toBe(false);
+    expect(isAdminChannel(`${adminChannelId}2`)).toBe(false);
+    expect(isAdminChannel("")).toBe(false);
+  });
 
-    await setAdminChannelId("C_ADMIN");
-    expect(await getAdminChannelId()).toBe("C_ADMIN");
-    expect(await isAdminChannel("C_ADMIN")).toBe(true);
-    expect(await isAdminChannel("C_OTHER")).toBe(false);
-    expect(await isAdminChannel("")).toBe(false);
+  it("does not let a stored value move the admin channel", async () => {
+    await setConfig("admin_channel_id", "C_OTHER");
+    expect(isAdminChannel("C_OTHER")).toBe(false);
+    expect(isAdminChannel(TEST_GATE_OPTIONS.adminChannelId)).toBe(true);
   });
 
   it("round-trips the admin's avatar URL (null when unset)", async () => {

@@ -17,13 +17,23 @@ export const CONTEXT_SCOPES = ["agent", "channel", "thread"] as const;
 export type ContextScope = (typeof CONTEXT_SCOPES)[number];
 
 /**
- * The deployment's timing policy, and the context scope an agent gets by
- * default. Every field is required and core holds no default, so the deploying
- * gate is the one place each value is written and the channel reads the
- * same value core does (through `gateOptions()`). A prompt's visible expiry and
- * the parked leg of a task then cannot drift apart.
+ * What the deployment decides: its admin channel, its timing policy, and the
+ * context scope an agent gets by default. Every field is required and core holds
+ * no default, so the deploying gate is the one place each value is written and
+ * the channel reads the same value core does (through `gateOptions()`). A
+ * prompt's visible expiry and the parked leg of a task then cannot drift apart.
  */
 export interface GateOptions {
+  /**
+   * The id of the one admin channel, as the installed channel spells its ids.
+   * Whoever can post there administers the gate (see `isAdminChannel` in
+   * `src/storage/configs.ts`).
+   *
+   * Configured, and by id, because a channel's name can change, be taken by
+   * another channel, or not exist. So the channel exists before the gate is
+   * first deployed, and moving the admin takes a deploy.
+   */
+  adminChannelId: string;
   /**
    * How long a human-in-the-loop prompt stays open before the maintenance sweep
    * expires it and sends the agent a timeout.

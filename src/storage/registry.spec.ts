@@ -103,6 +103,7 @@ describe("the registry's table owners", () => {
     expect(owners.map(({ owner }) => owner)).toEqual([
       "da_agent_tasks",
       "da_agents",
+      "da_channels",
       "da_configs",
       "da_hitl_forms"
     ]);

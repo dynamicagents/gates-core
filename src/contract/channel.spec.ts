@@ -14,6 +14,7 @@ import {
 import type { GateOptions } from "./options.js";
 
 const OPTIONS: GateOptions = {
+  adminChannelId: "C_ADMIN",
   hitlTtlSeconds: 7 * 24 * 60 * 60,
   defaultTaskDeadlineSeconds: 60 * 60,
   taskRetentionSeconds: 30 * 24 * 60 * 60,
@@ -30,7 +31,6 @@ function inertChannel(contractVersion?: number): ChannelAdapter {
     name: "inert",
     ...(contractVersion === undefined ? {} : { contractVersion }),
     isDirect: () => false,
-    channelName: async () => null,
     turnInstant: () => new Date(0).toISOString(),
     sanitize: (text) => text,
     sanitizeName: (name) => name,
@@ -96,6 +96,20 @@ describe("createGate", () => {
       })
     ).toThrow(new RegExp(`gate option ${key} must be a positive whole number`));
   });
+
+  // What a deployment's unset variable, or a careless paste, turns into.
+  it.each([undefined, "", "  ", " C_ADMIN", "C_ADMIN\n"])(
+    "refuses adminChannelId = %j",
+    (adminChannelId) => {
+      expect(() =>
+        createGate({
+          channel: inertChannel(),
+          options: { ...OPTIONS, adminChannelId: adminChannelId as string }
+        })
+      ).toThrow(/gate option adminChannelId must be the id/);
+      expect(() => channel()).toThrow(GateSetupError);
+    }
+  );
 
   it("refuses a default context scope that is not one of the scopes", () => {
     expect(() =>
