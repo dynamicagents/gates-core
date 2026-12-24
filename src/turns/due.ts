@@ -3,8 +3,9 @@ import { expireHitlRequests } from "../hitl/lifecycle.js";
 import {
   expireAgentTasks,
   expiryHandled,
-  sweepStaleAgentTasks,
-  takeRejectedAgentTasks
+  getRejectedAgentTasks,
+  rejectionReported,
+  sweepStaleAgentTasks
 } from "../storage/agent-tasks.js";
 import { takeDueWorkingMessages } from "../storage/working-messages.js";
 import { gateEnv } from "../worker/env.js";
@@ -35,15 +36,17 @@ async function stopExpiredTasks(): Promise<void> {
 /**
  * Tell the thread of a reply the gate turned away. Nothing is stopped for it: a
  * rejected delivery is no decision to stop, and the agent may yet get one
- * through before its deadline.
+ * through before its deadline. A thread that could not be told is told at a later
+ * alarm.
  */
 async function reportRejectedDeliveries(): Promise<void> {
-  for (const task of await takeRejectedAgentTasks()) {
+  for (const task of await getRejectedAgentTasks()) {
     try {
       await adapter().notify(
         task,
         `*Agent ${task.agentName}* failed to deliver a reply: ${task.lastError}. If you don't hear back, please contact the agent developer.`
       );
+      await rejectionReported(task.token);
     } catch (err) {
       console.error("[due] could not report a rejected delivery", {
         agent: task.agentName,

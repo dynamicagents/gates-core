@@ -1,5 +1,6 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
+import { sanitizeAgentReply } from "../a2a/client.js";
 import { InvalidEndpointError } from "../a2a/endpoint.js";
 import type { GateEnv } from "../contract/env.js";
 import { cancelNotHonoredText } from "../dispatch/cancel.js";
@@ -17,17 +18,22 @@ import { settleMessage, showWorking } from "../dispatch/ledger.js";
 import type { ResolvedTarget } from "../routing/resolve.js";
 import {
   createAgentTask,
+  findOrCreateAgentTask,
   getAgentTaskByToken,
-  getOpenAgentTaskInThread,
+  isMessageStopped,
   isTerminalTaskStatus,
   markAgentTaskCanceled,
   resumeFromInput,
   suspendForInput,
   updateAgentTaskTaskId,
-  type AgentTaskRow
+  type AgentTaskRow,
+  type CreateAgentTaskInput
 } from "../storage/agent-tasks.js";
 import { adapter } from "../worker/install.js";
 import type { InboundTurn, MessageWorkflowParams } from "./types.js";
+
+/** Tell the conversation something, once per agent. A failure is only logged. */
+type Notice = (text: string, agentName?: string) => Promise<void>;
 
 type OpenTask = Pick<AgentTaskRow, "token" | "taskId" | "contextId">;
 
@@ -39,36 +45,80 @@ type OpenTask = Pick<AgentTaskRow, "token" | "taskId" | "contextId">;
 const ACCEPT_WAIT_MS = 45_000;
 const ACCEPT_POLL_MS = 500;
 
+/** What the message comes to for one of the agents it wakes. */
+type Route =
+  /** It starts this task, which is recorded. */
+  | { kind: "start"; token: string }
+  /** It goes onto a task the agent has open in the thread. */
+  | { kind: "join"; task: OpenTask }
+  /** No agent can be given it, for the reason the conversation is told. */
+  | { kind: "refused"; text: string }
+  /** Nothing: the message was stopped, or the agent unregistered. */
+  | { kind: "none" };
+
+const started = (row: AgentTaskRow | null): Route =>
+  row ? { kind: "start", token: row.token } : { kind: "none" };
+
 /**
- * The open task each target's agent already has in the turn's thread, or `null`
- * where it has none: the message joins those, and starts a task only for the
- * rest. A task still waiting on its accept (no task id yet) is waited for,
- * bounded, so two quick messages do not start two tasks; one that never gets its
- * id in time is passed over.
+ * The task a message would start with an agent. Its row fixes what the dispatch
+ * and every later join will send.
  */
-async function openTasksFor(
-  { ref }: InboundTurn,
-  targets: ResolvedTarget[]
-): Promise<(OpenTask | null)[]> {
-  return Promise.all(
-    targets.map(async ({ agent }) => {
-      const deadline = Date.now() + ACCEPT_WAIT_MS;
-      for (;;) {
-        const row = await getOpenAgentTaskInThread(
-          agent.name,
-          ref.channelId,
-          ref.threadKey
-        );
-        if (!row) return null;
-        if (row.taskId) {
-          const { token, taskId, contextId } = row;
-          return { token, taskId, contextId };
-        }
-        if (Date.now() >= deadline) return null;
-        await scheduler.wait(ACCEPT_POLL_MS);
-      }
-    })
-  );
+async function taskFor(
+  turn: InboundTurn,
+  { agent }: ResolvedTarget
+): Promise<CreateAgentTaskInput> {
+  return {
+    token: await buildDispatchId(turn.eventId, agent),
+    taskId: null,
+    agentName: agent.name,
+    ...turn.ref,
+    eventId: turn.eventId,
+    startedBy: turn.startedBy,
+    contextId: await contextIdFor(agent, agent.contextScope, turn.ref)
+  };
+}
+
+/**
+ * Find the task a message is for, or record the one it starts, which sets the
+ * task's clock going. One still waiting on its accept (no task id yet) is waited
+ * for, bounded, so two quick messages do not start two tasks; past the bound the
+ * message starts its own.
+ *
+ * A built-in nothing serves in this channel gets no row, and the reason in its
+ * place: that is one agent's failure, and a final one.
+ */
+async function routeTo(
+  { turn, receivedAt }: MessageWorkflowParams,
+  target: ResolvedTarget
+): Promise<Route> {
+  const { agent } = target;
+  let task: CreateAgentTaskInput;
+  try {
+    task = await taskFor(turn, target);
+  } catch (err) {
+    if (!(err instanceof BuiltinUnavailableError)) throw err;
+    console.error("[message] built-in agent unavailable", {
+      agent: agent.name,
+      err: err.message
+    });
+    return {
+      kind: "refused",
+      text: `The agent *${agent.name}* could not be reached because this gate does not host it. Please contact the gate administrator.`
+    };
+  }
+  const deadline = Date.now() + ACCEPT_WAIT_MS;
+  for (;;) {
+    const row = await findOrCreateAgentTask(task, receivedAt);
+    if (!row || row.token === task.token) return started(row);
+    if (row.taskId) {
+      const { token, taskId, contextId } = row;
+      return { kind: "join", task: { token, taskId, contextId } };
+    }
+    if (Date.now() >= deadline) {
+      return started(await createAgentTask(task, receivedAt));
+    }
+    await scheduler.wait(ACCEPT_POLL_MS);
+  }
 }
 
 function payloadFor(
@@ -84,57 +134,18 @@ function payloadFor(
   };
 }
 
+/** The error can be words of the agent's own, so it is sanitized as a reply is. */
 function unreachableText(agentName: string, err: unknown): string {
   const reason = (err instanceof Error ? err.message : String(err))
     .replace(/\s+/g, " ")
     .trim();
-  const shown = reason.length <= 240 ? reason : `${reason.slice(0, 237)}...`;
+  const shown = sanitizeAgentReply(
+    reason.length <= 240 ? reason : `${reason.slice(0, 237)}...`
+  );
   return (
     "This agent couldn't be reached after several attempts. It may be down or " +
     `misconfigured, please contact the agent developer. (Agent: *${agentName}*.)` +
     (shown ? ` Last error: ${shown}` : "")
-  );
-}
-
-/**
- * Record a task for each target, all of them before any is sent, so a fast
- * answer never finds a sibling missing. Each row fixes what its dispatch and
- * every later join will send, and starts the task's clock.
- *
- * A built-in nothing serves in this channel gets no row, and the reason in its
- * place: that is one agent's failure, and a final one.
- */
-async function recordTasks(
-  turn: InboundTurn,
-  targets: ResolvedTarget[]
-): Promise<({ token: string } | { refused: string })[]> {
-  return Promise.all(
-    targets.map(async ({ agent }) => {
-      let contextId: string;
-      try {
-        contextId = await contextIdFor(agent, agent.contextScope, turn.ref);
-      } catch (err) {
-        if (!(err instanceof BuiltinUnavailableError)) throw err;
-        console.error("[message] built-in agent unavailable", {
-          agent: agent.name,
-          err: err.message
-        });
-        return {
-          refused: `The agent *${agent.name}* could not be reached because this gate does not host it. Please contact the gate administrator.`
-        };
-      }
-      const token = await buildDispatchId(turn.eventId, agent);
-      await createAgentTask({
-        token,
-        taskId: null,
-        agentName: agent.name,
-        ...turn.ref,
-        eventId: turn.eventId,
-        startedBy: turn.startedBy,
-        contextId
-      });
-      return { token };
-    })
   );
 }
 
@@ -187,24 +198,27 @@ async function sendTask(
  * An agent that already has a task open in the message's thread is sent the
  * message onto that task: it joins the conversation the task is having, and gets
  * no row and no deadline of its own. Only an agent with none, or one that refuses
- * the join, starts a task here. Joins go first, so a refused one still has its
- * task recorded before any task is sent.
+ * the join, starts a task here. `route` records those with none all at once, so
+ * a fast answer never finds a sibling missing.
  *
  * Every agent accepts the turn and answers later, through the push callback, so
  * nothing here waits on a model.
  *
- * Steps: `route` → per joining agent `wake` + `join` (+ `repark`) → one
- * `record-tasks` → per starting agent `dispatch` (+ `notice`) → `settle`.
+ * Steps: `route` → per joining agent `wake` + `join` (+ `repark`), and
+ * `record-task` once refused → per starting agent `dispatch` (+ `end-task`) →
+ * `settle`, with a `notice` wherever the conversation is told something.
  */
 export class MessageWorkflow extends WorkflowEntrypoint<
   GateEnv,
   MessageWorkflowParams
 > {
   async run(event: WorkflowEvent<MessageWorkflowParams>, step: WorkflowStep) {
-    const { turn, targets, shown } = event.payload;
-    const notice = (agentName: string, text: string) =>
+    const { turn, receivedAt, targets, shown } = event.payload;
+    const notice: Notice = (text, agentName) =>
       step
-        .do(`notice:${agentName}`, () => adapter().notify(turn.ref, text))
+        .do(agentName ? `notice:${agentName}` : "notice", () =>
+          adapter().notify(turn.ref, text)
+        )
         .catch((err: unknown) => {
           console.error("[message] failed to post a notice", {
             agent: agentName,
@@ -212,56 +226,76 @@ export class MessageWorkflow extends WorkflowEntrypoint<
           });
         });
 
-    const open = await step.do("route", () => openTasksFor(turn, targets));
-    const starting: ResolvedTarget[] = [];
-    for (const [i, target] of targets.entries()) {
-      const task = open[i];
-      if (
-        !task ||
-        (await this.#join(step, turn, target, task, notice)) === "refused"
-      ) {
-        starting.push(target);
-      }
-    }
-
-    if (starting.length > 0) {
-      const recorded = await step.do("record-tasks", async () => {
-        if (!shown) await showWorking(turn.ref);
-        return recordTasks(turn, starting);
-      });
-      await Promise.all(
-        starting.map(async (target, i) => {
-          const { name } = target.agent;
-          const task = recorded[i];
-          let text: string | null;
-          if ("refused" in task) {
-            text = task.refused;
-          } else {
-            try {
-              text = await step.do(`dispatch:${name}`, () =>
-                sendTask(turn, target, task.token)
-              );
-            } catch (err) {
-              console.error("[message] agent dispatch failed", {
-                agent: name,
-                err
-              });
-              // One that was stopped meanwhile, or whose accept was lost and
-              // which has finished, is not one that couldn't be reached.
-              const ended = await step.do(
-                `end-task:${name}`,
-                async () => (await markAgentTaskCanceled(task.token)) !== null
-              );
-              text = ended ? unreachableText(name, err) : null;
-            }
-          }
-          if (text) await notice(name, text);
-        })
+    const { routes, stopped } = await step.do("route", async () => {
+      const routes = await Promise.all(
+        targets.map((target) => routeTo(event.payload, target))
       );
-    } else if (!shown) {
-      return;
+      const starts = routes.some(({ kind }) => kind === "start");
+      if (starts && !shown) await showWorking(turn.ref);
+      return {
+        routes,
+        // One that had started a task by then is told of by its CancelWorkflow.
+        stopped: !starts && (await isMessageStopped(turn.ref, receivedAt))
+      };
+    });
+    if (stopped) await notice("🛑 Stopped.");
+
+    let showing = shown || routes.some(({ kind }) => kind === "start");
+    const carried = await Promise.allSettled(
+      targets.map(async (target, i) => {
+        const { name } = target.agent;
+        let route = routes[i];
+        if (route.kind === "join") {
+          const { task } = route;
+          const outcome = await this.#join(step, turn, target, task, notice);
+          if (outcome !== "refused") return;
+          route = await step.do(`record-task:${name}`, async () => {
+            const own = started(
+              await createAgentTask(await taskFor(turn, target), receivedAt)
+            );
+            if (own.kind === "start") await showWorking(turn.ref);
+            return own;
+          });
+          showing ||= route.kind === "start";
+        }
+        const text =
+          route.kind === "refused"
+            ? route.text
+            : route.kind === "start"
+              ? await this.#dispatch(step, turn, target, route.token)
+              : null;
+        if (text) await notice(text, name);
+      })
+    );
+    if (showing) await step.do("settle", () => settleMessage(turn.ref));
+    // Each agent has had its turn by now, whatever became of the others.
+    for (const each of carried) {
+      if (each.status === "rejected") throw each.reason;
     }
-    await step.do("settle", () => settleMessage(turn.ref));
+  }
+
+  /** Send a recorded task. Returns what the conversation should be told, if anything. */
+  async #dispatch(
+    step: WorkflowStep,
+    turn: InboundTurn,
+    target: ResolvedTarget,
+    token: string
+  ): Promise<string | null> {
+    const { name } = target.agent;
+    try {
+      return await step.do(`dispatch:${name}`, () =>
+        sendTask(turn, target, token)
+      );
+    } catch (err) {
+      console.error("[message] agent dispatch failed", { agent: name, err });
+      // One that was stopped meanwhile, or whose accept was lost and which has
+      // finished, is not one that couldn't be reached.
+      const ended = await step.do(
+        `end-task:${name}`,
+        async () => (await markAgentTaskCanceled(token)) !== null
+      );
+      return ended ? unreachableText(name, err) : null;
+    }
   }
 
   /**
@@ -269,13 +303,17 @@ export class MessageWorkflow extends WorkflowEntrypoint<
    * the turn's first callbacks find it working, and parked again if the message
    * is not taken. One whose retries ran out may have been taken or not: the
    * conversation is told, and no task is started with it, which could run it twice.
+   *
+   * The task may have ended since it was routed to, and an agent that a stop has
+   * not reached yet would still take the message, to answer it on a task whose
+   * replies are dropped. So each attempt asks first.
    */
   async #join(
     step: WorkflowStep,
     turn: InboundTurn,
     target: ResolvedTarget,
     task: OpenTask,
-    notice: (agentName: string, text: string) => Promise<void>
+    notice: Notice
   ): Promise<JoinOutcome | "undelivered"> {
     const { agent } = target;
     const woke = await step.do(`wake:${agent.name}`, () =>
@@ -284,6 +322,8 @@ export class MessageWorkflow extends WorkflowEntrypoint<
     let outcome: JoinOutcome | "undelivered";
     try {
       outcome = await step.do(`join:${agent.name}`, async () => {
+        const row = await getAgentTaskByToken(task.token);
+        if (!row || isTerminalTaskStatus(row.status)) return "refused";
         try {
           return await joinAgentTask(agent, task, payloadFor(turn, target));
         } catch (err) {
@@ -294,7 +334,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
       });
     } catch (err) {
       outcome = "undelivered";
-      await notice(agent.name, unreachableText(agent.name, err));
+      await notice(unreachableText(agent.name, err), agent.name);
     }
     if (outcome !== "joined" && woke) {
       await step.do(`repark:${agent.name}`, () => suspendForInput(task.token));

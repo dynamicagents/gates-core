@@ -116,10 +116,15 @@ same on every platform, so it is here and no adapter repeats it:
   ([`src/turns/due.ts`](src/turns/due.ts)): a task past its deadline, a reply the
   gate kept turning away, an expired prompt, a message whose agents are done. An
   object has one alarm, so every write that adds something due sets it for whatever
-  is due first. There is no cron in core.
+  is due first. It rings once a day at least, to drop old rows. There is no cron in
+  core.
+- **A task is found or recorded in one call.** `findOrCreateAgentTask` gives a message
+  the task its agent has open in the thread, or a new one. A lookup and a write apart
+  would let two messages that arrive together start two.
 - **A stop is final where it is recorded.** `markAgentTaskCanceled` ends the row
   before any agent is asked, so a reply, an acceptance or a retry that lands later
-  finds the task over.
+  finds the task over. The stop itself is kept too (`src/storage/stops.ts`), so a
+  message stopped before it had a task is given none.
 - **`workStarted` and `workEnded` are repeatable.** The registry remembers which
   messages show work (`src/storage/working-messages.ts`) and asks again until
   taking it off has worked, so an adapter must read "already so" as done.

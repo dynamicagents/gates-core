@@ -1,3 +1,4 @@
+import type { MessageRef } from "../contract/conversation.js";
 import { gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
@@ -387,24 +388,35 @@ export class AgentTasks {
       WHERE token = ${token} AND status = 'pending'`;
   }
 
-  /** Tasks whose rejected callback was never made good, each returned once. */
-  takeRejected(): AgentTaskRow[] {
+  /** Open tasks whose rejected callback was never made good. */
+  rejected(): AgentTaskRow[] {
     return this.#sql<StoredAgentTask>`
-      UPDATE da_agent_tasks SET error_due_at = NULL
-      WHERE error_due_at <= unixepoch()
-      RETURNING *`
-      .map(toAgentTaskRow)
-      .filter((task) => task.status === "pending");
+      SELECT * FROM da_agent_tasks WHERE error_due_at <= unixepoch()`.map(
+      toAgentTaskRow
+    );
   }
 
+  rejectionReported(token: string): void {
+    this.#sql`
+      UPDATE da_agent_tasks SET error_due_at = NULL WHERE token = ${token}`;
+  }
+
+  /**
+   * A callback that got through makes good the ones rejected before it, so what
+   * the thread was yet to be told of them is dropped. Not the error itself once
+   * it has been told: a task tells of one only.
+   */
   recordReceivedMessageId(token: string, messageId: string): boolean {
     return (
       this.#sql`
-        UPDATE da_agent_tasks SET received_message_ids = CASE
-          WHEN received_message_ids IS NULL OR received_message_ids = ''
-          THEN ${messageId}
-          ELSE received_message_ids || ',' || ${messageId}
-        END
+        UPDATE da_agent_tasks SET
+          received_message_ids = CASE
+            WHEN received_message_ids IS NULL OR received_message_ids = ''
+            THEN ${messageId}
+            ELSE received_message_ids || ',' || ${messageId}
+          END,
+          last_error = CASE WHEN error_due_at IS NULL THEN last_error END,
+          error_due_at = NULL
         WHERE token = ${token} AND status = 'pending'
           AND instr(
             ',' || coalesce(received_message_ids, '') || ',',
@@ -476,24 +488,56 @@ export class AgentTasks {
 }
 
 /**
- * Record a pending agent task at dispatch time. Idempotent on the `token` PK so
- * the workflow's `record-tasks` step can retry (or a duplicate dispatch land)
- * without erroring or clobbering an already-recorded row. An agent unregistered
- * since the message was routed gets no row.
+ * Record a task before it is sent, and return its row. Idempotent on `token`, so
+ * a retried step gets the row it recorded, as that is by then.
+ *
+ * Returns `null`, and records nothing, for a message stopped since `receivedAt`,
+ * which is when it came, in unix milliseconds ({@link stopMessage}), and for an
+ * agent unregistered since the message was routed.
  */
 export async function createAgentTask(
-  input: CreateAgentTaskInput
-): Promise<void> {
-  await registry().createAgentTask(input);
+  input: CreateAgentTaskInput,
+  receivedAt = Date.now()
+): Promise<AgentTaskRow | null> {
+  return registry().createAgentTask(input, receivedAt);
+}
+
+/**
+ * The task a message is for: the one its agent already has open in the thread,
+ * or else a new one, as {@link createAgentTask}. The row's token says which. In
+ * one call, so of two messages that arrive together one starts the task and the
+ * other finds it.
+ */
+export async function findOrCreateAgentTask(
+  input: CreateAgentTaskInput,
+  receivedAt: number
+): Promise<AgentTaskRow | null> {
+  return registry().findOrCreateAgentTask(input, receivedAt);
+}
+
+/**
+ * Stop a message: from this call on it is given no task, and those it has open
+ * are returned, for the caller to end.
+ */
+export async function stopMessage(
+  message: MessageRef
+): Promise<AgentTaskRow[]> {
+  return registry().stopMessage(message);
+}
+
+/** Whether a message has been stopped since it came, in unix milliseconds. */
+export async function isMessageStopped(
+  message: MessageRef,
+  receivedAt: number
+): Promise<boolean> {
+  return registry().isMessageStopped(message, receivedAt);
 }
 
 /**
  * Not-yet-completed tasks triggered by a specific message, looked up by
- * `(channelId, messageId)`. This is the reverse index a stop uses: a stop names
- * only the message it was put on, and one trigger message can fan out to
- * several agents (all sharing that message), so this returns the whole fan-out
- * to cancel together. Includes `awaiting-input` tasks so a stop can still end a
- * run parked on a human prompt.
+ * `(channelId, messageId)`. One message can fan out to several agents, so this
+ * returns the whole fan-out. Includes `awaiting-input` tasks: a run parked on a
+ * human prompt is still open, and a stop can still end it.
  */
 export async function getPendingAgentTasksByMessage(
   channelId: string,
@@ -559,7 +603,7 @@ export async function updateAgentTaskTaskId(
 
 /**
  * Record why a callback was rejected, so the thread can be told the reason
- * instead of nothing ({@link takeRejectedAgentTasks}). Conditional on `pending`
+ * instead of nothing ({@link getRejectedAgentTasks}). Conditional on `pending`
  * so a completed task is never reopened. `message` must be a gate-controlled
  * string — never remote payload — since it is posted verbatim.
  */
@@ -623,12 +667,18 @@ export async function resumeFromInput(
 }
 
 /**
- * Take the tasks whose rejected callback has had its retries, to say so in
- * their threads. Each is returned once, however many callbacks it goes on to
- * have rejected.
+ * The tasks whose rejected callback has had its retries, and none that got
+ * through since, to say so in their threads. Each is returned until
+ * {@link rejectionReported}, and never again after it, however many callbacks it
+ * goes on to have rejected.
  */
-export async function takeRejectedAgentTasks(): Promise<AgentTaskRow[]> {
-  return registry().takeRejectedAgentTasks();
+export async function getRejectedAgentTasks(): Promise<AgentTaskRow[]> {
+  return registry().getRejectedAgentTasks();
+}
+
+/** The task's thread has been told of its rejected callback. */
+export async function rejectionReported(token: string): Promise<void> {
+  await registry().rejectionReported(token);
 }
 
 /**

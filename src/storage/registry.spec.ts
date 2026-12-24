@@ -102,6 +102,7 @@ describe("the registry's table owners", () => {
       "da_channels",
       "da_configs",
       "da_hitl_forms",
+      "da_stops",
       "da_working_messages"
     ]);
   });

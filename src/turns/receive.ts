@@ -1,6 +1,9 @@
 import { settleMessage, showWorking } from "../dispatch/ledger.js";
 import { resolveTargets } from "../routing/resolve.js";
-import { getOpenAgentTaskInThread } from "../storage/agent-tasks.js";
+import {
+  getOpenAgentTaskInThread,
+  getPendingAgentTasksByMessage
+} from "../storage/agent-tasks.js";
 import { gateEnv } from "../worker/env.js";
 import { adapter } from "../worker/install.js";
 import { startWorkflow } from "./start.js";
@@ -12,6 +15,7 @@ import type { InboundStop, InboundTurn } from "./types.js";
  * in the conversation when none could be started.
  */
 export async function receiveTurn(turn: InboundTurn): Promise<void> {
+  const receivedAt = Date.now();
   const { eventId, ref } = turn;
   const targets = await resolveTargets({
     channelId: ref.channelId,
@@ -44,6 +48,7 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
   const [started] = await Promise.all([
     startWorkflow(gateEnv().MESSAGE_WORKFLOW, eventId, {
       turn,
+      receivedAt,
       targets,
       shown
     }),
@@ -57,7 +62,20 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
   );
 }
 
-/** Stop every task a message started. Run it off the ack, as {@link receiveTurn}. */
+/**
+ * Stop every task a message started, and whatever it has yet to start. Run it off
+ * the ack, as {@link receiveTurn}: it says so in the conversation when no
+ * CancelWorkflow could be started, and agents are working on.
+ */
 export async function receiveStop(stop: InboundStop): Promise<void> {
-  await startWorkflow(gateEnv().CANCEL_WORKFLOW, stop.eventId, stop);
+  if (await startWorkflow(gateEnv().CANCEL_WORKFLOW, stop.eventId, stop)) {
+    return;
+  }
+  const { channelId, messageId } = stop.message;
+  const [task] = await getPendingAgentTasksByMessage(channelId, messageId);
+  if (!task) return;
+  await adapter().notify(
+    task,
+    "⚠️ Nothing was stopped: the gate couldn't start handling it. Please try again."
+  );
 }

@@ -11,6 +11,8 @@ import {
   watchWorkflows,
   type StubbedAgents
 } from "../../test/helpers/turns.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { resolveTargets } from "../routing/resolve.js";
 import { completeAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import {
   installTestAdapter,
@@ -137,6 +139,102 @@ describe("a stop", () => {
 
     expect(methods()).toEqual(["SendMessage", "CancelTask"]);
     expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+  });
+});
+
+describe("a stop no Workflow could be started for", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+  });
+
+  it("is told of while agents are working on, who still are", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    vi.spyOn(env.CANCEL_WORKFLOW, "create").mockRejectedValue(
+      new Error("workflows unavailable")
+    );
+
+    await receiveStop(STOP);
+
+    expect(noticesOf(adapter)).toEqual([
+      expect.stringContaining("Nothing was stopped")
+    ]);
+    expect((await taskOf(turn, "alpha"))?.status).toBe("pending");
+  });
+
+  it("is not where there was nothing to stop", async () => {
+    vi.spyOn(env.CANCEL_WORKFLOW, "create").mockRejectedValue(
+      new Error("workflows unavailable")
+    );
+
+    await receiveStop(STOP);
+
+    expect(noticesOf(adapter)).toEqual([]);
+  });
+});
+
+describe("a stop that lands before the message has a task", () => {
+  /** Stop the message once it has come, and only then let its Workflow start. */
+  async function stopBeforeRouting(
+    flows: Awaited<ReturnType<typeof watchWorkflows>>
+  ): Promise<void> {
+    const receivedAt = Date.now();
+    const targets = await resolveTargets({
+      channelId: CHANNEL,
+      text: turn.text
+    });
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+    await env.MESSAGE_WORKFLOW.create({
+      params: { turn, receivedAt, targets, shown: true }
+    });
+    await flows.messagesDone(1);
+  }
+
+  it("keeps it from every agent, and says so once", async () => {
+    await registerWoken(["beta"]);
+    await using flows = await watchWorkflows();
+
+    await stopBeforeRouting(flows);
+
+    expect(agents.calls).toEqual([]);
+    expect(await taskOf(turn, "alpha")).toBeNull();
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
+    expect(shownOn(adapter)).toEqual(["workEnded 1.1"]);
+  });
+
+  it("does not keep a later turn of the same message, an edit say", async () => {
+    await using flows = await watchWorkflows();
+    await stopBeforeRouting(flows);
+
+    const edit = { ...turn, eventId: "Ev-edit" };
+    await receiveTurn(edit);
+    await flows.messagesDone(2);
+
+    expect((await taskOf(edit, "alpha"))?.status).toBe("pending");
+  });
+
+  it("keeps it from an agent that then refuses to be joined", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const reply = turnOf("1.2", "1.1");
+    agents.onJoin = async () => {
+      await receiveStop({
+        ...STOP,
+        message: { channelId: CHANNEL, messageId: "1.2" }
+      });
+      await flows.stopsDone(1);
+      return refused(-32004);
+    };
+
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    expect(await taskOf(reply, "alpha")).toBeNull();
+    expect((await taskOf(turn, "alpha"))?.status).toBe("pending");
   });
 });
 

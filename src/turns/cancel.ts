@@ -7,7 +7,7 @@ import {
   type CancelOrigin
 } from "../dispatch/cancel.js";
 import { settleMessage } from "../dispatch/ledger.js";
-import { getPendingAgentTasksByMessage } from "../storage/agent-tasks.js";
+import { stopMessage } from "../storage/agent-tasks.js";
 import { adapter } from "../worker/install.js";
 import type { CancelWorkflowParams } from "./types.js";
 
@@ -45,12 +45,8 @@ export class CancelWorkflow extends WorkflowEntrypoint<
     const tasks =
       "expired" in stop
         ? [stop.expired]
-        : await step.do("resolve-tasks", () =>
-            getPendingAgentTasksByMessage(
-              stop.message.channelId,
-              stop.message.messageId
-            )
-          );
+        : await step.do("resolve-tasks", () => stopMessage(stop.message));
+    // Stopped before it had any: its MessageWorkflow starts none, and says so.
     if (tasks.length === 0) return;
 
     const origin: CancelOrigin =

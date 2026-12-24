@@ -23,15 +23,26 @@ import {
   type HitlDraft,
   type HitlFormRow
 } from "./hitl-forms.js";
+import { Stops } from "./stops.js";
 import { WorkingMessages } from "./working-messages.js";
 
 /** How long the alarm leaves what it could not settle before trying again. */
 const SETTLE_AGAIN_MS = 60_000;
 
 /**
+ * The longest the alarm goes without ringing. Each ring drops the rows past
+ * their retention, which are due at no time of their own: a gate whose work all
+ * ends early, or that has none, would keep them.
+ */
+const SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** Where the time of the next such ring is kept, in unix milliseconds. */
+const SWEEP_AT = "sweep_at";
+
+/**
  * The gate's registry: its channels' names, its agents, their tasks and prompts,
- * the messages that show them working, and its configuration, on one Durable
- * Object's SQLite. One object per gate (`src/storage/stub.ts` names it), because
+ * the messages that show them working, the stops people made, and its
+ * configuration, on one Durable Object's SQLite. One object per gate (`src/storage/stub.ts` names it), because
  * the tables are joined and one gate serves one workspace, a few indexed
  * statements per message.
  *
@@ -52,6 +63,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
   readonly #tasks: AgentTasks;
   readonly #forms: HitlForms;
   readonly #working: WorkingMessages;
+  readonly #stops: Stops;
   readonly #configs: Configs;
 
   constructor(ctx: DurableObjectState, env: GateEnv) {
@@ -61,8 +73,12 @@ export class GateRegistry extends DurableObject<GateEnv> {
     this.#tasks = new AgentTasks(ctx.storage);
     this.#forms = new HitlForms(ctx.storage);
     this.#working = new WorkingMessages(ctx.storage);
+    this.#stops = new Stops(ctx.storage);
     this.#configs = new Configs(ctx.storage);
     this.#declareBuiltins();
+    if (ctx.storage.kv.get(SWEEP_AT) === undefined) {
+      ctx.storage.kv.put(SWEEP_AT, Date.now() + SWEEP_EVERY_MS);
+    }
   }
 
   /**
@@ -88,26 +104,29 @@ export class GateRegistry extends DurableObject<GateEnv> {
   /**
    * Whatever is due (`src/turns/due.ts`): a task past its deadline, a rejected
    * callback nobody made good, a prompt past its TTL, a message still showing
-   * work. Never cleared by what settles one early: an alarm that finds nothing
-   * due sets the next.
+   * work, and once a day at least, the rows past their retention. Never cleared
+   * by what settles one early: an alarm that finds nothing due sets the next.
    */
   override async alarm(): Promise<void> {
     await settleDue();
+    this.ctx.storage.kv.put(SWEEP_AT, Date.now() + SWEEP_EVERY_MS);
     const due = this.#nextDue();
-    if (due === null) return;
     // What is due still could not be settled, and would fire again at once.
     const now = Date.now();
     await this.ctx.storage.setAlarm(due > now ? due : now + SETTLE_AGAIN_MS);
   }
 
   /** When something is next due, in unix milliseconds. */
-  #nextDue(): number | null {
+  #nextDue(): number {
     const due = [
       this.#tasks.nextDue(),
       this.#forms.nextDue(),
       this.#working.nextDue()
     ].filter((at) => at !== null);
-    return due.length > 0 ? Math.min(...due) * 1000 : null;
+    return Math.min(
+      this.ctx.storage.kv.get<number>(SWEEP_AT)!,
+      ...due.map((seconds) => seconds * 1000)
+    );
   }
 
   /**
@@ -116,8 +135,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
    * more often than any delay given here, and would put its alarm off for good.
    */
   #setAlarm(): void {
-    const due = this.#nextDue();
-    if (due !== null) void this.ctx.storage.setAlarm(due);
+    void this.ctx.storage.setAlarm(this.#nextDue());
   }
 
   // Channels: src/storage/channels.ts
@@ -186,9 +204,32 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   // Tasks: src/storage/agent-tasks.ts
 
-  createAgentTask(task: CreateAgentTaskInput): void {
+  createAgentTask(
+    task: CreateAgentTaskInput,
+    receivedAt: number
+  ): AgentTaskRow | null {
+    const recorded = this.#tasks.byToken(task.token);
+    if (recorded) return recorded;
+    if (this.#stops.hasSince(task, receivedAt)) return null;
     this.#tasks.create(task);
     this.#setAlarm();
+    return this.#tasks.byToken(task.token);
+  }
+
+  findOrCreateAgentTask(
+    task: CreateAgentTaskInput,
+    receivedAt: number
+  ): AgentTaskRow | null {
+    const recorded = this.#tasks.byToken(task.token);
+    if (recorded) return recorded;
+    if (this.#stops.hasSince(task, receivedAt)) return null;
+    return (
+      this.#tasks.openInThread(
+        task.agentName,
+        task.channelId,
+        task.threadKey
+      ) ?? this.createAgentTask(task, receivedAt)
+    );
   }
 
   getPendingAgentTasksByMessage(
@@ -227,8 +268,12 @@ export class GateRegistry extends DurableObject<GateEnv> {
     this.#setAlarm();
   }
 
-  takeRejectedAgentTasks(): AgentTaskRow[] {
-    return this.#tasks.takeRejected();
+  getRejectedAgentTasks(): AgentTaskRow[] {
+    return this.#tasks.rejected();
+  }
+
+  rejectionReported(token: string): void {
+    this.#tasks.rejectionReported(token);
   }
 
   recordReceivedMessageId(token: string, messageId: string): boolean {
@@ -254,7 +299,19 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   sweepAgentTasks(olderThanSeconds: number): number {
     this.#working.sweep(olderThanSeconds);
+    this.#stops.sweep(olderThanSeconds);
     return this.#tasks.sweep(olderThanSeconds);
+  }
+
+  // Stops: src/storage/stops.ts
+
+  stopMessage(message: MessageRef): AgentTaskRow[] {
+    this.#stops.save(message);
+    return this.#tasks.pendingByMessage(message.channelId, message.messageId);
+  }
+
+  isMessageStopped(message: MessageRef, receivedAt: number): boolean {
+    return this.#stops.hasSince(message, receivedAt);
   }
 
   // Working messages: src/storage/working-messages.ts
@@ -308,7 +365,9 @@ export class GateRegistry extends DurableObject<GateEnv> {
   }
 
   reopenHitlForm(requestId: string): boolean {
-    return this.#forms.reopen(requestId);
+    const reopened = this.#forms.reopen(requestId);
+    this.#setAlarm();
+    return reopened;
   }
 
   cancelHitlForm(requestId: string): boolean {

@@ -19,6 +19,7 @@ import { resolveTargets } from "../routing/resolve.js";
 import {
   completeAgentTask,
   getAgentTaskByToken,
+  markAgentTaskCanceled,
   suspendForInput
 } from "../storage/agent-tasks.js";
 import {
@@ -224,6 +225,24 @@ describe("a message no agent gets", () => {
     expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
   });
 
+  it("repeats an agent's error with nothing in it the platform would act on", async () => {
+    await using flows = await watchWorkflows();
+    await flows.messages.modifyAll((m) =>
+      m.disableRetryDelays([{ name: "dispatch:alpha" }])
+    );
+    // Not a verdict, so it is sent again, and its words end up in the notice.
+    agents.onSend = () => ({
+      error: { code: -32603, message: "down, ask <!channel> or @everyone" }
+    });
+
+    await receiveTurn(turnOf("1.1"));
+    await flows.messagesDone(1);
+
+    const [notice] = noticesOf(adapter);
+    expect(notice).toContain("down, ask");
+    expect(notice).not.toMatch(/<!channel>|@everyone/);
+  });
+
   it("goes on showing the work of the agents that did get it", async () => {
     await registerWoken(["beta"]);
     agents.onSend = ({ agent }) =>
@@ -273,13 +292,13 @@ describe("a message no agent gets", () => {
     await unregisterAgent("alpha");
 
     await env.MESSAGE_WORKFLOW.create({
-      params: { turn, targets, shown: false }
+      params: { turn, receivedAt: Date.now(), targets, shown: false }
     });
     await flows.messagesDone(1);
 
     expect(agents.calls).toEqual([]);
     expect(noticesOf(adapter)).toEqual([]);
-    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
+    expect(shownOn(adapter)).toEqual([]);
   });
 });
 
@@ -438,6 +457,50 @@ describe("a message in the thread of an open task", () => {
       expect.stringContaining("couldn't be reached")
     ]);
     expect((await getAgentTaskByToken(token))?.status).toBe("awaiting-input");
+  });
+
+  it("starts its own when the task has ended since it was routed to", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(opening);
+    await flows.messagesDone(1);
+    const { token, taskId, contextId } = (await taskOf(opening, "alpha"))!;
+    // Stopped here, and an agent that has not heard would still take a message.
+    await markAgentTaskCanceled(token);
+    await flows.messages.modifyAll((m) =>
+      m.mockStepResult(
+        { name: "route" },
+        {
+          routes: [{ kind: "join", task: { token, taskId, contextId } }],
+          stopped: false
+        }
+      )
+    );
+
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    expect(agents.calls.map((call) => call.message?.taskId ?? "")).toEqual([
+      "",
+      ""
+    ]);
+    expect((await taskOf(reply, "alpha"))?.status).toBe("pending");
+  });
+
+  it("joins the task of one that arrived with it", async () => {
+    await using flows = await watchWorkflows();
+
+    await Promise.all([receiveTurn(opening), receiveTurn(reply)]);
+    await flows.messagesDone(2);
+
+    const tasks = await Promise.all([
+      taskOf(opening, "alpha"),
+      taskOf(reply, "alpha")
+    ]);
+    expect(tasks.filter((task) => task !== null)).toHaveLength(1);
+    expect(agents.calls.map((call) => call.message?.taskId ?? "")).toEqual([
+      "",
+      "task-alpha"
+    ]);
   });
 
   it("waits for a task still being accepted, and joins that one", async () => {

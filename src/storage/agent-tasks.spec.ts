@@ -10,9 +10,12 @@ import {
   updateAgentTaskTaskId,
   expireAgentTasks,
   expiryHandled,
+  findOrCreateAgentTask,
+  getRejectedAgentTasks,
   recordAgentTaskError,
   resumeFromInput,
-  takeRejectedAgentTasks,
+  rejectionReported,
+  stopMessage,
   markAgentTaskCanceled,
   suspendForInput,
   isTerminalTaskStatus,
@@ -482,22 +485,39 @@ describe("agent-tasks model", () => {
       expect((await getAgentTaskByToken("over"))?.status).toBe("canceled");
     });
 
-    it("returns a rejected callback once, after its sender's retries", async () => {
+    it("returns a rejected callback after its sender's retries, until it is reported", async () => {
       await createAgentTask(input("rej"));
       await recordAgentTaskError("rej", "bad signature");
       await recordAgentTaskError("rej", "bad signature again");
-      expect(await takeRejectedAgentTasks()).toEqual([]);
+      expect(await getRejectedAgentTasks()).toEqual([]);
 
       await pass(6 * 60);
-      expect(await takeRejectedAgentTasks()).toEqual([
+      const due = [
         expect.objectContaining({
           token: "rej",
           lastError: "bad signature again"
         })
-      ]);
+      ];
+      expect(await getRejectedAgentTasks()).toEqual(due);
+      expect(await getRejectedAgentTasks()).toEqual(due);
+
+      await rejectionReported("rej");
       await recordAgentTaskError("rej", "bad signature, a third time");
       await pass(6 * 60);
-      expect(await takeRejectedAgentTasks()).toEqual([]);
+      expect(await getRejectedAgentTasks()).toEqual([]);
+    });
+
+    it("returns no rejected callback that a later one made good", async () => {
+      await createAgentTask(input("rej-made-good"));
+      await recordAgentTaskError("rej-made-good", "bad signature");
+      await recordReceivedMessageId("rej-made-good", "m1");
+      await pass(6 * 60);
+      expect(await getRejectedAgentTasks()).toEqual([]);
+
+      // And it was told of nothing, so one rejected from now on is.
+      await recordAgentTaskError("rej-made-good", "bad signature again");
+      await pass(6 * 60);
+      expect(await getRejectedAgentTasks()).toHaveLength(1);
     });
 
     it("returns no rejected callback of a task that then finished", async () => {
@@ -505,7 +525,51 @@ describe("agent-tasks model", () => {
       await recordAgentTaskError("rej-ok", "bad signature");
       await completeAgentTask("rej-ok");
       await pass(6 * 60);
-      expect(await takeRejectedAgentTasks()).toEqual([]);
+      expect(await getRejectedAgentTasks()).toEqual([]);
+    });
+  });
+
+  describe("the task a message is for", () => {
+    const thread = { threadKey: "9.0", replyThreadId: "9.0" };
+
+    it("is the one its agent has open in the thread, or a new one", async () => {
+      const first = input("first", { ...thread, messageId: "9.1" });
+      const second = input("second", { ...thread, messageId: "9.2" });
+      const now = Date.now();
+      // Together, as two people's messages can be.
+      const [a, b] = await Promise.all([
+        findOrCreateAgentTask(first, now),
+        findOrCreateAgentTask(second, now)
+      ]);
+      expect([a?.token, b?.token]).toEqual(["first", "first"]);
+      expect(await getAgentTaskByToken("second")).toBeNull();
+
+      await completeAgentTask("first");
+      expect((await findOrCreateAgentTask(second, now))?.token).toBe("second");
+      // Its own row, on a retry, whatever has become of it.
+      expect(await findOrCreateAgentTask(first, now)).toMatchObject({
+        token: "first",
+        status: "completed"
+      });
+    });
+
+    it("is none once the message is stopped, and a stop returns those it had", async () => {
+      const message = { channelId: "C1", messageId: "9.1" };
+      const receivedAt = Date.now() - 1000;
+      await createAgentTask(
+        input("had", { ...thread, ...message }),
+        receivedAt
+      );
+
+      const tasks = await stopMessage(message);
+
+      expect(tasks.map(({ token }) => token)).toEqual(["had"]);
+      const late = input("late-sibling", { ...message, threadKey: "9.9" });
+      expect(await createAgentTask(late, receivedAt)).toBeNull();
+      expect(await findOrCreateAgentTask(late, receivedAt)).toBeNull();
+      expect(await getAgentTaskByToken("late-sibling")).toBeNull();
+      // An edit of it, say, that came after the stop.
+      expect(await createAgentTask(late, Date.now() + 1000)).not.toBeNull();
     });
   });
 

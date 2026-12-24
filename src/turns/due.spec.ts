@@ -18,10 +18,16 @@ import {
   completeAgentTask,
   getAgentTaskByToken,
   recordAgentTaskError,
+  resumeFromInput,
   suspendForInput
 } from "../storage/agent-tasks.js";
 import { unregisterAgent, updateAgent } from "../storage/agents.js";
-import { createHitlForm, getHitlForm } from "../storage/hitl-forms.js";
+import {
+  claimHitlAnswer,
+  createHitlForm,
+  getHitlForm,
+  reopenHitlForm
+} from "../storage/hitl-forms.js";
 import { registry } from "../storage/stub.js";
 import {
   __resetGateForTests,
@@ -199,6 +205,24 @@ describe("a reply the gate turned away", () => {
     ]);
     expect((await getAgentTaskByToken(token))?.status).toBe("pending");
   });
+
+  it("stays to be told of while the platform takes no notice", async () => {
+    const { token } = (await taskOf(turn, "alpha"))!;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await recordAgentTaskError(token, "bad signature");
+    await pass(6 * 60);
+    adapter.failing.add("notify");
+
+    await ring();
+    expect(await alarmIn()).toBeGreaterThan(50);
+    expect(await alarmIn()).toBeLessThanOrEqual(60);
+
+    adapter.failing.delete("notify");
+    await ring();
+    await ring();
+    // The one that failed was recorded too.
+    expect(noticesOf(adapter)).toHaveLength(2);
+  });
 });
 
 describe("a prompt past its time", () => {
@@ -221,17 +245,45 @@ describe("a prompt past its time", () => {
       request: choiceForm("req-1"),
       deadlineAt: Math.floor(Date.now() / 1000) + 1
     });
+    // The last thing it comes to: the task is woken before the agent is told.
     await vi.waitFor(
-      async () =>
-        expect((await getAgentTaskByToken(token))?.status).toBe("pending"),
+      () =>
+        expect(agents.calls.at(-1)?.message).toMatchObject({
+          messageId: `${token}:t:req-1`,
+          taskId: "task-alpha"
+        }),
       5_000
     );
 
     expect((await getHitlForm("req-1"))?.status).toBe("expired");
-    expect(agents.calls.at(-1)?.message).toMatchObject({
-      messageId: `${token}:t:req-1`,
-      taskId: "task-alpha"
+    expect((await getAgentTaskByToken(token))?.status).toBe("pending");
+  });
+
+  it("expires at it after an answer that could not be handed over", async () => {
+    await registerWoken(["alpha"], 24 * HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const { token } = (await taskOf(turn, "alpha"))!;
+    await createHitlForm({
+      requestId: "req-1",
+      token,
+      taskId: "task-alpha",
+      contextId: "ctx-1",
+      agentName: "alpha",
+      channelId: CHANNEL,
+      replyThreadId: null,
+      request: choiceForm("req-1"),
+      deadlineAt: Math.floor(Date.now() / 1000) + 300
     });
+    await claimHitlAnswer("req-1", { answers: {}, answeredBy: "U2" });
+    // Whatever rings meanwhile finds no prompt open.
+    await ring();
+    expect(await alarmIn()).toBeGreaterThan(300);
+
+    await reopenHitlForm("req-1");
+
+    expect(await alarmIn()).toBeLessThanOrEqual(300);
   });
 });
 
@@ -251,7 +303,10 @@ describe("a message still showing its work", () => {
         expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]),
       5_000
     );
-    await vi.waitFor(async () => expect(await alarmIn()).toBeNull(), 5_000);
+    await vi.waitFor(
+      async () => expect(await alarmIn()).toBeGreaterThan(23 * HOUR),
+      5_000
+    );
   });
 
   it("is looked at again when nothing took it off, ever more rarely", async () => {
@@ -274,7 +329,7 @@ describe("a message still showing its work", () => {
     await pass(2 * HOUR);
     await ring();
     expect(shownOn(adapter)).toHaveLength(4);
-    expect(await alarmIn()).toBeNull();
+    expect(await alarmIn()).toBeGreaterThan(23 * HOUR);
   });
 
   it("is left alone while a task of it is open", async () => {
@@ -298,6 +353,31 @@ describe("the alarm", () => {
     await receiveTurn(turnOf("2.1"));
     await flows.stopsDone(1);
     expect((await taskOf(turn, "alpha"))?.status).toBe("canceled");
+  });
+
+  it("rings once a day at least, however busy or idle the gate", async () => {
+    await registerWoken(["alpha"], 48 * HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    await registrySql("DELETE FROM da_working_messages");
+    await runInDurableObject(registry(), (_registry, state) => {
+      state.storage.kv.put("sweep_at", Date.now() + HOUR * 1000);
+    });
+
+    // Work with later deadlines does not put it off.
+    await receiveTurn(turnOf("2.1"));
+    await flows.messagesDone(2);
+    await registrySql("DELETE FROM da_working_messages");
+    await suspendForInput((await taskOf(turn, "alpha"))!.token);
+    await resumeFromInput((await taskOf(turn, "alpha"))!.token);
+    expect(await alarmIn()).toBeLessThanOrEqual(HOUR);
+
+    await completeAgentTask((await taskOf(turn, "alpha"))!.token);
+    await completeAgentTask((await taskOf(turnOf("2.1"), "alpha"))!.token);
+    await ring();
+    expect(await alarmIn()).toBeGreaterThan(23 * HOUR);
+    expect(await alarmIn()).toBeLessThanOrEqual(24 * HOUR);
   });
 
   it("drops the rows nothing is owed to any more", async () => {

@@ -23,6 +23,8 @@ export interface InboundTurn {
 /** What a MessageWorkflow is started with. Frozen, as its steps are. */
 export interface MessageWorkflowParams {
   turn: InboundTurn;
+  /** When the gate took the message, in unix milliseconds: a stop since is its. */
+  receivedAt: number;
   /** The agents the message wakes, resolved once. Never empty. */
   targets: ResolvedTarget[];
   /** Whether the message already shows agents working on it. */
