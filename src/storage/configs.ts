@@ -1,13 +1,12 @@
 import { hostOf } from "../a2a/endpoint.js";
-import { adapter, gateOptions } from "../worker/install.js";
+import { gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
 import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The deployment's key/value configuration store, in one scope because there is
  * one deployment: a Worker is bound to a single platform workspace for good. It
- * holds the public URL, the approved agent domains, and the admin agent's own
- * name and avatar.
+ * holds the public URL and the approved agent domains.
  *
  * Core owns the generic keys. An adapter package keeps its own keys (Slack's
  * team anchor, `slack_team_id`) in the same table through {@link getConfig} /
@@ -98,21 +97,7 @@ const OperatorConfigKeys = {
    * array means no remote agents are approved (deny-all). Changed through
    * `approveAgentDomain` / `withdrawAgentDomain` (`./agents`).
    */
-  REMOTE_AGENT_ALLOWED_DOMAINS: "remote_agent_allowed_domains",
-  /**
-   * Public URL of the admin agent's avatar, generated via Workers AI and served
-   * from the avatar Durable Object (`/icons/admin/{key}`). Read by the delivery
-   * boundary to override the shared `admin` registry row's `iconUrl`. Managed
-   * via the `self_set_avatar` admin tool.
-   */
-  ADMIN_ICON_URL: "admin_icon_url",
-  /**
-   * Display name of the admin agent, set by the admin itself via the
-   * `self_set_display_name` tool, and read by the delivery boundary to override
-   * the row's `displayName`. Write it only through {@link setAdminDisplayName},
-   * which sanitizes it.
-   */
-  ADMIN_DISPLAY_NAME: "admin_display_name"
+  REMOTE_AGENT_ALLOWED_DOMAINS: "remote_agent_allowed_domains"
 } as const;
 
 /**
@@ -242,34 +227,4 @@ export async function setAllowedRemoteAgentDomains(
   domains: string[]
 ): Promise<void> {
   return setConfig(DOMAINS_KEY, JSON.stringify(domains));
-}
-
-/** Read the admin agent's avatar URL (null = use the default bot icon). */
-export async function getAdminIconUrl(): Promise<string | null> {
-  return getConfig(OperatorConfigKeys.ADMIN_ICON_URL);
-}
-
-/** Set (upsert) the admin agent's avatar URL. */
-export async function setAdminIconUrl(url: string): Promise<void> {
-  return setConfig(OperatorConfigKeys.ADMIN_ICON_URL, url);
-}
-
-/**
- * Read the admin agent's display name (null = use the registry row's default).
- */
-export async function getAdminDisplayName(): Promise<string | null> {
-  return getConfig(OperatorConfigKeys.ADMIN_DISPLAY_NAME);
-}
-
-/**
- * Set (upsert) the admin agent's display name. The **only** writer of this key:
- * it sanitizes the name through the installed adapter's `sanitizeName`, so a
- * stored name can never carry a channel-wide mention into a message. Writing the key through
- * the generic {@link setConfig} bypasses that and is not allowed.
- */
-export async function setAdminDisplayName(displayName: string): Promise<void> {
-  return setConfig(
-    OperatorConfigKeys.ADMIN_DISPLAY_NAME,
-    adapter().sanitizeName(displayName)
-  );
 }

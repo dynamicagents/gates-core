@@ -12,11 +12,6 @@ import {
   updateAgent
 } from "./agents.js";
 import {
-  getAdminDisplayName,
-  setAdminDisplayName,
-  setAdminIconUrl
-} from "./configs.js";
-import {
   TEST_GATE_OPTIONS,
   installTestAdapter,
   registrySql,
@@ -41,12 +36,13 @@ describe("agents", () => {
     // `kind` says only where an agent runs; `tenantId` says which one it is.
     // Both built-ins are `local`, and the spec below pins the tenants.
     expect(admin?.kind).toBe("local");
-    expect(admin?.displayName).toBe("Agents Admin");
+    // Null until it chooses one: `agentRenderIdentity` shows the declared one.
+    expect(admin?.displayName).toBeNull();
     expect(admin?.enabled).toBe(true);
 
     const onboarding = await getAgent("onboarding");
     expect(onboarding?.kind).toBe("local");
-    expect(onboarding?.displayName).toBe("Onboarding Agent");
+    expect(onboarding?.displayName).toBeNull();
   });
 
   it("gives a built-in its own name as its tenant id", async () => {
@@ -294,84 +290,54 @@ describe("display names are sanitized at the write", () => {
     await updateAgent("bcast-update", { displayName: "<!here>\nHelper" });
     expect((await getAgent("bcast-update"))?.displayName).toBe("here Helper");
   });
-
-  it("setAdminDisplayName neutralizes the config value", async () => {
-    await setAdminDisplayName("@channel");
-    expect(await getAdminDisplayName()).toBe("channel");
-  });
 });
 
 describe("agentRenderIdentity", () => {
-  it("layers the admin's own avatar and name onto its shared row", async () => {
-    await setAdminDisplayName("Ops Bot");
-    await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
+  const ICON = "https://gw.example.com/icons/admin/aa.jpg";
 
-    const admin = await getAgent("admin");
-    expect(await agentRenderIdentity(admin!)).toEqual({
-      displayName: "Ops Bot",
-      iconUrl: "https://gw.example.com/icons/admin/aa.jpg"
-    });
-  });
+  async function rendered(name: string) {
+    return agentRenderIdentity((await getAgent(name))!);
+  }
 
-  it("falls back to the registry row for whichever half the admin never set", async () => {
-    await setAdminIconUrl("https://gw.example.com/icons/admin/bb.jpg");
-
-    const admin = await getAgent("admin");
-    expect(await agentRenderIdentity(admin!)).toEqual({
+  it("shows a built-in as declared, until it chooses a name or an avatar", async () => {
+    expect(await rendered("admin")).toEqual({
       displayName: "Agents Admin",
-      iconUrl: "https://gw.example.com/icons/admin/bb.jpg"
-    });
-  });
-
-  it("uses the row as-is for a custom agent", async () => {
-    await registrySql(
-      "INSERT OR IGNORE INTO da_agents (name, kind, display_name, icon_url, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-y', 'remote', 'Custom Y', 'https://gw.example.com/icons/custom-y/cc.jpg', 1, 'mention', 'https://example.com/y', 'main', 3600, 'channel')"
-    );
-    const agent = await getAgent("custom-y");
-    expect(await agentRenderIdentity(agent!)).toEqual({
-      displayName: "Custom Y",
-      iconUrl: "https://gw.example.com/icons/custom-y/cc.jpg"
-    });
-  });
-
-  it("does not layer the admin's identity onto a remote agent whose tenant is `admin`", async () => {
-    // A tenant id names an agent at *its own* endpoint, and registration takes
-    // any string — so `admin` there says nothing about this deployment's admin.
-    // Deciding on the tenant alone would post this agent's replies under the
-    // name and avatar the real admin chose for itself.
-    await setAdminDisplayName("Ops Bot");
-    await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
-    await registrySql(
-      "INSERT OR IGNORE INTO da_agents (name, kind, display_name, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('impostor', 'remote', 'Impostor', 1, 'mention', 'https://impostor.example.com/a2a', 'admin', 3600, 'channel')"
-    );
-    const agent = await getAgent("impostor");
-    expect(agent?.tenantId).toBe("admin");
-    expect(await agentRenderIdentity(agent!)).toEqual({
-      displayName: "Impostor",
       iconUrl: null
     });
+    await updateAgent("admin", { iconUrl: ICON });
+    expect(await rendered("admin")).toEqual({
+      displayName: "Agents Admin",
+      iconUrl: ICON
+    });
+    await updateAgent("admin", { displayName: "<!channel> Ops" });
+    expect(await rendered("admin")).toEqual({
+      displayName: "channel Ops",
+      iconUrl: ICON
+    });
+    // Cleared, it goes by the declared one again.
+    await updateAgent("admin", { displayName: null });
+    expect((await rendered("admin")).displayName).toBe("Agents Admin");
   });
 
-  it("does not layer the admin's identity onto a custom agent", async () => {
-    await setAdminDisplayName("Ops Bot");
-    await setAdminIconUrl("https://gw.example.com/icons/admin/aa.jpg");
-    await registrySql(
-      "INSERT OR IGNORE INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-w', 'remote', 1, 'mention', 'https://example.com/w', 'main', 3600, 'channel')"
-    );
-    const agent = await getAgent("custom-w");
-    expect(await agentRenderIdentity(agent!)).toEqual({
-      displayName: "custom-w",
+  it("shows a remote agent as its row says, or by its machine name", async () => {
+    // Its tenant is the operator's to choose, so `admin` there says nothing
+    // about this deployment's admin, whose name and avatar it must not take.
+    await updateAgent("admin", { displayName: "Ops", iconUrl: ICON });
+    const remote = {
+      kind: "remote",
+      a2aEndpoint: "https://example.com/a2a",
+      tenantId: "admin",
+      notifyOn: "mention"
+    } as const;
+    await registerAgent({ ...remote, name: "named", displayName: "Named" });
+    await registerAgent({ ...remote, name: "unnamed" });
+
+    expect(await rendered("named")).toEqual({
+      displayName: "Named",
       iconUrl: null
     });
-  });
-
-  it("falls back to the machine name when an agent has no display name", async () => {
-    await registrySql(
-      "INSERT OR IGNORE INTO da_agents (name, kind, enabled, notify_on, a2a_endpoint, tenant_id, task_deadline_seconds, context_scope) VALUES ('custom-z', 'remote', 1, 'mention', 'https://example.com/z', 'main', 3600, 'channel')"
-    );
-    const agent = await getAgent("custom-z");
-    expect(await agentRenderIdentity(agent!)).toEqual({
-      displayName: "custom-z",
+    expect(await rendered("unnamed")).toEqual({
+      displayName: "unnamed",
       iconUrl: null
     });
   });

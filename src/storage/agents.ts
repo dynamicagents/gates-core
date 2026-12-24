@@ -1,7 +1,6 @@
 import type { BuiltinAgent } from "../contract/adapter.js";
 import type { ContextScope } from "../contract/options.js";
 import { adapter, gateOptions } from "../worker/install.js";
-import { getAdminDisplayName, getAdminIconUrl } from "./configs.js";
 import { registry } from "./stub.js";
 import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
 
@@ -17,6 +16,11 @@ export interface AgentRow {
    * in-process.
    */
   kind: "local" | "remote";
+  /**
+   * The name it goes by. Null for one that has none, which shows as its `name`,
+   * and for a built-in that has not chosen one, which shows as the adapter
+   * declares it: {@link agentRenderIdentity} has both.
+   */
   displayName: string | null;
   /** A gate-hosted, admin-generated avatar URL (never from the AgentCard). */
   iconUrl: string | null;
@@ -165,10 +169,9 @@ export class Agents {
   }
 
   /**
-   * Bring the built-ins' rows to what the adapter declares: a missing one is
-   * inserted, and one that is there takes the declared display name and
-   * `notify_on`. Its other columns are the registry's once written, so an admin
-   * who disabled a built-in or changed its deadline keeps that.
+   * Give each built-in the adapter declares a row, and follow its declared
+   * `notify_on`. The other columns are the registry's once written, so an admin
+   * who disabled a built-in, renamed it or changed its deadline keeps that.
    *
    * Only `local` rows are touched: a remote agent already registered under a
    * built-in's name stays what it is, and never becomes in-process.
@@ -177,23 +180,19 @@ export class Agents {
     builtins: readonly BuiltinAgent[],
     defaults: Pick<AgentRow, "taskDeadlineSeconds" | "contextScope">
   ): void {
-    for (const { name, displayName, notifyOn } of builtins) {
+    for (const { name, notifyOn } of builtins) {
       this.#sql`
         INSERT INTO da_agents (
-          name, kind, display_name, a2a_endpoint, tenant_id, notify_on,
+          name, kind, a2a_endpoint, tenant_id, notify_on,
           task_deadline_seconds, context_scope
         ) VALUES (
-          ${name}, 'local', ${displayName}, ${`http://${name}.local`}, ${name},
-          ${notifyOn}, ${defaults.taskDeadlineSeconds}, ${defaults.contextScope}
+          ${name}, 'local', ${`http://${name}.local`}, ${name}, ${notifyOn},
+          ${defaults.taskDeadlineSeconds}, ${defaults.contextScope}
         )
         ON CONFLICT (name) DO UPDATE SET
-          display_name = excluded.display_name,
           notify_on = excluded.notify_on,
           updated_at = unixepoch()
-        WHERE kind = 'local' AND (
-          display_name IS NOT excluded.display_name
-          OR notify_on <> excluded.notify_on
-        )`;
+        WHERE kind = 'local' AND notify_on <> excluded.notify_on`;
     }
   }
 
@@ -335,40 +334,21 @@ export interface AgentRenderIdentity {
 }
 
 /**
- * Resolve how `agent` should render when posting.
+ * How `agent` renders when posting: as its own row says, on every path. The name
+ * a built-in goes by until it chooses one is the adapter's. That is asked for a
+ * `local` row only, so no remote agent takes a built-in's name.
  *
- * For every agent this is just its registry row, except the admin. Its row
- * holds what the adapter declares it as, and the name and avatar it chooses for
- * itself are config values (written by `self_set_avatar` /
- * `self_set_display_name`). Reading the row directly renders it under its
- * declared name with no avatar, so every path that posts as an agent must come
- * through here.
+ * Both names are safe to show as they are: every writer of the first sanitizes
+ * it, and the second is the deployment's own.
  */
-export async function agentRenderIdentity(
-  agent: AgentRow
-): Promise<AgentRenderIdentity> {
-  // Names are safe by construction here: every writer sanitizes (registerAgent,
-  // updateAgent, setAdminDisplayName), so nothing needs defanging at render.
-  const row: AgentRenderIdentity = {
-    displayName: agent.displayName ?? agent.name,
-    iconUrl: agent.iconUrl ?? null
-  };
-  // Both fields, in the order dispatch routes on them: `kind` decides built-in
-  // or remote, `tenantId` decides *which* built-in (see `isBuiltin` in
-  // dispatch). Tenant alone would be the wrong question here — a
-  // tenant id names an agent at *its own* endpoint, registration accepts any
-  // string, and a remote agent whose operator happens to call it `admin` would
-  // then post its replies and its human-in-the-loop prompts under the name and
-  // avatar this deployment's admin chose for itself.
-  if (agent.kind !== "local" || agent.tenantId !== "admin") return row;
-
-  const [displayName, iconUrl] = await Promise.all([
-    getAdminDisplayName(),
-    getAdminIconUrl()
-  ]);
+export function agentRenderIdentity(agent: AgentRow): AgentRenderIdentity {
+  const declared =
+    agent.kind === "local"
+      ? adapter().builtins?.agents.find(({ name }) => name === agent.name)
+      : undefined;
   return {
-    displayName: displayName || row.displayName,
-    iconUrl: iconUrl || row.iconUrl
+    displayName: agent.displayName ?? declared?.displayName ?? agent.name,
+    iconUrl: agent.iconUrl
   };
 }
 

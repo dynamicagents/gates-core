@@ -112,6 +112,7 @@ export interface BuiltinAgent {
    * be called `admin`.
    */
   name: string;
+  /** The name it shows until it is given one of its own (`updateAgent`). */
   displayName: string;
   /** When it is woken in a channel it is attached to. */
   notifyOn: "mention" | "channel_messages";

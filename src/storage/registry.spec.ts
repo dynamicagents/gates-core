@@ -11,6 +11,7 @@ import {
 } from "../testing/index.js";
 import { createAgentTask, getAgentTaskByToken } from "./agent-tasks.js";
 import {
+  agentRenderIdentity,
   attachAgentChannel,
   getAgent,
   getAgentChannels,
@@ -52,15 +53,19 @@ describe("the built-ins an adapter declares", () => {
     ]);
   });
 
-  it("take a changed name and wake rule, and keep what the registry decided", async () => {
+  it("take a changed wake rule, and keep what the registry decided", async () => {
     await deploy([ADMIN]);
-    await updateAgent("admin", { enabled: false, taskDeadlineSeconds: 60 });
+    await updateAgent("admin", {
+      displayName: "Ops",
+      enabled: false,
+      taskDeadlineSeconds: 60
+    });
 
     await deploy([
       { name: "admin", displayName: "Operations", notifyOn: "mention" }
     ]);
     expect(await getAgent("admin")).toMatchObject({
-      displayName: "Operations",
+      displayName: "Ops",
       notifyOn: "mention",
       enabled: false,
       taskDeadlineSeconds: 60
@@ -83,9 +88,18 @@ describe("the built-ins an adapter declares", () => {
     expect(await getAgent("onboarding")).toEqual(remote);
   });
 
-  it("have their display names sanitized, as every stored name is", async () => {
-    await deploy([{ ...ADMIN, displayName: "<!channel> Admin" }]);
-    expect((await getAgent("admin"))?.displayName).toBe("channel Admin");
+  it("go by a changed declared name, unless they chose one", async () => {
+    const shown = async () =>
+      agentRenderIdentity((await getAgent("admin"))!).displayName;
+
+    await deploy([ADMIN]);
+    expect(await shown()).toBe(ADMIN.displayName);
+    await deploy([{ ...ADMIN, displayName: "Operations" }]);
+    expect(await shown()).toBe("Operations");
+
+    await updateAgent("admin", { displayName: "Ops" });
+    await deploy([ADMIN]);
+    expect(await shown()).toBe("Ops");
   });
 });
 

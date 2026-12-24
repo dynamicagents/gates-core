@@ -1,11 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { TaskState, type StreamResponse, type Task } from "@a2a-js/sdk";
-import { registerAgent } from "../storage/agents.js";
+import { registerAgent, updateAgent } from "../storage/agents.js";
 import {
   recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains,
-  setAdminDisplayName,
-  setAdminIconUrl
+  setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
 import {
   createAgentTask,
@@ -770,10 +768,10 @@ describe("handleAgentCallback — a built-in's callback", () => {
 
   it("renders the admin under the avatar and display name it chose", async () => {
     stubFetch(key);
-    // The real admin: one shared registry row (no icon, seeded display name)
-    // whose own name and avatar are config values, not row fields.
-    await setAdminDisplayName("Ops Bot");
-    await setAdminIconUrl("https://gw.example.com/icons/admin/abc123.jpg");
+    await updateAgent("admin", {
+      displayName: "Ops Bot",
+      iconUrl: "https://gw.example.com/icons/admin/abc123.jpg"
+    });
     await adminTask("admin-ws-token", "C-admin");
 
     await handleAgentCallback(
@@ -791,7 +789,7 @@ describe("handleAgentCallback — a built-in's callback", () => {
     );
   });
 
-  it("falls back to the admin registry row when it has set no avatar", async () => {
+  it("renders the admin as the adapter declares it when it chose nothing", async () => {
     stubFetch(key);
     await adminTask("admin-plain-token", "C-admin");
 

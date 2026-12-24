@@ -1,5 +1,9 @@
 import type { AgentRow } from "../storage/agents.js";
-import { getAgent, getAgentsForChannel } from "../storage/agents.js";
+import {
+  agentRenderIdentity,
+  getAgent,
+  getAgentsForChannel
+} from "../storage/agents.js";
 import { getChannelName } from "../storage/channels.js";
 import { isAdminChannel } from "../storage/configs.js";
 import { adapter } from "../worker/install.js";
@@ -62,24 +66,19 @@ export async function resolveTargets(
   };
 
   // Channel agents: proactive always; mention-only when named (machine or display).
-  const mentionNames = channelEntries.flatMap((a) => {
-    const names = [a.name];
-    if (a.displayName) names.push(a.displayName);
-    return names;
-  });
+  const namesOf = (agent: AgentRow) => [
+    agent.name,
+    agentRenderIdentity(agent).displayName
+  ];
   const mentioned = new Set(
-    findAllAgentNameMentions(text, mentionNames).map((n) => n.toLowerCase())
+    findAllAgentNameMentions(text, channelEntries.flatMap(namesOf)).map(
+      (name) => name.toLowerCase()
+    )
   );
   for (const agent of channelEntries) {
-    if (agent.notifyOn === "channel_messages") {
-      add(agent);
-      continue;
-    }
-
     if (
-      mentioned.has(agent.name) ||
-      (agent.displayName != null &&
-        mentioned.has(agent.displayName.toLowerCase()))
+      agent.notifyOn === "channel_messages" ||
+      namesOf(agent).some((name) => mentioned.has(name.toLowerCase()))
     ) {
       add(agent);
     }
@@ -88,11 +87,6 @@ export async function resolveTargets(
   // The admin channel → admin built-in (proactive co-worker). This is the first
   // of the three independent checks that keep the admin's tools inside its own
   // channel; dispatch and the mounted tenant are the other two.
-  //
-  // Its avatar and display name are NOT layered on here: the admin's are stored
-  // apart from its shared registry row, and which to render is resolved at
-  // delivery time (see `agentRenderIdentity`). Overriding the row here too would
-  // be a second source of truth for the same thing.
   //
   // An adapter without built-ins wakes none: the names come from the installed
   // adapter, and a name it does not declare is never looked up. Each name is

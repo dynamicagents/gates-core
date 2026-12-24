@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import { resolveTargets } from "./resolve.js";
+import { attachAgentChannel, updateAgent } from "../storage/agents.js";
 import { saveChannelNames } from "../storage/channels.js";
-import { setAdminIconUrl, setAdminDisplayName } from "../storage/configs.js";
 import {
   __resetGateForTests,
   installTestAdapter,
@@ -58,16 +58,16 @@ describe("resolveTargets — built-in context routing", () => {
     }
   });
 
-  // Routing resolves WHICH agent runs, not how it renders — the admin's
-  // avatar/display name are layered on at delivery time by
-  // `agentRenderIdentity` (see src/storage/agents.spec.ts).
-  it("returns the shared admin row unmodified by the admin's own overrides", async () => {
-    await setAdminIconUrl("https://gw.example.com/icons/admin/abc.jpg");
-    await setAdminDisplayName("Ops Bot");
-    const t = await resolveTargets({ channelId: "C_ADMIN", text: "hi" });
-    const admin = t.find((x) => x.agent.name === "admin");
-    expect(admin?.agent.iconUrl ?? null).toBeNull();
-    expect(admin?.agent.displayName).toBe("Agents Admin");
+  it("wakes a built-in in another channel by the name it shows there", async () => {
+    await attachAgentChannel({ agentName: "onboarding", channelId: "C_MULTI" });
+    const woken = async (text: string) =>
+      names(await resolveTargets({ channelId: "C_MULTI", text }));
+
+    // The declared name, which its row does not hold.
+    expect(await woken("ask Onboarding Agent")).toContain("onboarding");
+    await updateAgent("onboarding", { displayName: "Welcome Desk" });
+    expect(await woken("ask Welcome Desk")).toContain("onboarding");
+    expect(await woken("ask Agent Smith")).not.toContain("onboarding");
   });
 
   it("a DM always includes onboarding (DM is an implicit mention)", async () => {

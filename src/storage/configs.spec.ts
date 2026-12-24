@@ -4,10 +4,6 @@ import {
   isAdminChannel,
   setConfig,
   unsetConfig,
-  getAdminIconUrl,
-  setAdminIconUrl,
-  getAdminDisplayName,
-  setAdminDisplayName,
   getPublicUrl,
   recordVerifiedOrigin
 } from "./configs.js";
@@ -19,8 +15,6 @@ import {
 
 useStorageReset();
 
-// The admin display name is written through the installed adapter's
-// `sanitizeName`.
 beforeEach(() => {
   installTestAdapter();
 });
@@ -64,26 +58,6 @@ describe("the config store", () => {
     await setConfig("admin_channel_id", "C_OTHER");
     expect(isAdminChannel("C_OTHER")).toBe(false);
     expect(isAdminChannel(TEST_GATE_OPTIONS.adminChannelId)).toBe(true);
-  });
-
-  it("round-trips the admin's avatar URL (null when unset)", async () => {
-    expect(await getAdminIconUrl()).toBeNull();
-    await setAdminIconUrl("https://gw.example.com/icons/admin/a.jpg");
-    expect(await getAdminIconUrl()).toBe(
-      "https://gw.example.com/icons/admin/a.jpg"
-    );
-    await setAdminIconUrl("https://gw.example.com/icons/admin/b.jpg");
-    expect(await getAdminIconUrl()).toBe(
-      "https://gw.example.com/icons/admin/b.jpg"
-    );
-  });
-
-  it("round-trips the admin's display name (null when unset)", async () => {
-    expect(await getAdminDisplayName()).toBeNull();
-    await setAdminDisplayName("Ops Bot");
-    expect(await getAdminDisplayName()).toBe("Ops Bot");
-    await setAdminDisplayName("Support Bot");
-    expect(await getAdminDisplayName()).toBe("Support Bot");
   });
 });
 

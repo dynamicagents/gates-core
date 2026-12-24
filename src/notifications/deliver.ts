@@ -43,14 +43,10 @@ export async function deliverTask(
   const text = sanitizeAgentReply(snapshotText(snapshot));
   const ref = { channelId: row.channelId, replyThreadId: row.replyThreadId };
   // Resolved per delivery rather than carried from dispatch, so a rename or a
-  // regenerated avatar mid-turn takes effect on the reply it produced. Deferred
-  // until we know we are posting: most status updates are deduplicated or empty,
-  // and for the admin agent this resolution costs extra config reads.
-  const reply = async (
-    failure?: AgentReply["failure"]
-  ): Promise<AgentReply> => ({
+  // regenerated avatar mid-turn takes effect on the reply it produced.
+  const reply = (failure?: AgentReply["failure"]): AgentReply => ({
     text,
-    author: await agentRenderIdentity(agent),
+    author: agentRenderIdentity(agent),
     ...(failure ? { failure } : {})
   });
 
@@ -84,7 +80,7 @@ export async function deliverTask(
     if (hitl) {
       await deliverHitlRequest(token, row, agent, snapshot, hitl);
     } else if (isNew && text) {
-      await adapter().deliver(ref, await reply());
+      await adapter().deliver(ref, reply());
     }
     return;
   }
@@ -108,7 +104,7 @@ export async function deliverTask(
   // Post before completion so a delivery failure leaves the row pending for a
   // retry. A replay after completion becomes a no-op at the boundary.
   if (text || !isChosenOutcome) {
-    const answer = await reply(
+    const answer = reply(
       isChosenOutcome ? undefined : { state: taskStateLabel(state) }
     );
     // Re-read the row: the boundary's `row` was read before it verified the

@@ -144,7 +144,7 @@ export async function deliverHitlRequest(
 
   let promptId: string | null;
   try {
-    const author = await agentRenderIdentity(agent);
+    const author = agentRenderIdentity(agent);
     ({ promptId } = await adapter().askHuman(
       { channelId: row.channelId, replyThreadId: row.replyThreadId },
       {
