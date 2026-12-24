@@ -10,16 +10,27 @@ import {
 } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
 import {
+  createHitlForm,
+  getHitlForm,
+  setHitlFormPromptMessageId
+} from "../storage/hitl-forms.js";
+import {
   recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
-import { installTestAdapter, useStorageReset } from "../testing/index.js";
+import {
+  installTestAdapter,
+  registrySql,
+  useStorageReset,
+  type TestAdapter
+} from "../testing/index.js";
 import { makeTask } from "../../test/helpers/a2a.js";
+import { choiceForm } from "../../test/helpers/hitl.js";
 
 /**
  * What stopping one task leaves in the ledger, for each answer the agent can
- * give. That a stop also closes the task's open prompt is the conformance
- * spec's, which has a prompt the agent really asked.
+ * give, and that the prompt a task has open is closed with it. The conformance
+ * spec has that for a prompt the agent really asked.
  */
 
 useStorageReset();
@@ -31,8 +42,10 @@ const AGENT = {
   tenantId: "main"
 } as const;
 
+let adapter: TestAdapter;
+
 beforeEach(async () => {
-  installTestAdapter();
+  adapter = installTestAdapter();
   await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await registerAgent({ ...AGENT, notifyOn: "mention" });
@@ -84,6 +97,29 @@ async function seedTask(
   });
   return (await getAgentTaskByToken(token))!;
 }
+
+/** Show a prompt that task `token` has open, and park the task on it. */
+async function seedPrompt(token: string, requestId: string): Promise<void> {
+  await createHitlForm({
+    requestId,
+    token,
+    taskId: "task-9",
+    contextId: "ctx-1",
+    agentName: "alpha",
+    channelId: "C1",
+    replyThreadId: null,
+    request: choiceForm(requestId),
+    deadlineAt: Math.floor(Date.now() / 1000) + 600
+  });
+  await setHitlFormPromptMessageId(requestId, "1.5");
+  await suspendForInput(token);
+}
+
+/** What each shown prompt was changed to, oldest first. */
+const promptStates = () =>
+  adapter.calls
+    .filter(({ method }) => method === "updateHumanPrompt")
+    .map(({ args }) => args[1]);
 
 /** A person's stop: the origin for every case that isn't about the timeout. */
 const USER_ORIGIN = { reason: "user", actorUserId: "U1" } as const;
@@ -138,7 +174,7 @@ describe("cancelTaskRow", () => {
       return CANCELED;
     });
     const row = await seedTask("tok-1", null);
-    await suspendForInput("tok-1");
+    await seedPrompt("tok-1", "req-1");
 
     await cancelTaskRow(row, USER_ORIGIN);
     // The accept returns now, and the dispatch is told to carry the stop out.
@@ -150,6 +186,32 @@ describe("cancelTaskRow", () => {
       status: "canceled",
       taskId: "task-9"
     });
+    // Its question goes with it, buttons and all.
+    expect((await getHitlForm("req-1"))?.status).toBe("canceled");
+    expect(promptStates()).toEqual(["canceled"]);
+  });
+
+  it("asks the agent to stop even when its prompts could not be closed", async () => {
+    let asked = 0;
+    stubAgent(() => {
+      asked += 1;
+      return CANCELED;
+    });
+    const row = await seedTask("tok-1", "task-9");
+    await seedPrompt("tok-1", "req-1");
+
+    await registrySql("ALTER TABLE da_hitl_forms RENAME TO hitl_forms_away");
+    try {
+      // Thrown, so the step that called it tries again.
+      await expect(cancelTaskRow(row, USER_ORIGIN)).rejects.toThrow();
+    } finally {
+      await registrySql("ALTER TABLE hitl_forms_away RENAME TO da_hitl_forms");
+    }
+    expect(asked).toBe(1);
+
+    await cancelTaskRow(row, USER_ORIGIN);
+    expect((await getHitlForm("req-1"))?.status).toBe("canceled");
+    expect(promptStates()).toEqual(["canceled"]);
   });
 
   it("terminalizes even when the agent refuses to cancel (unsupported)", async () => {

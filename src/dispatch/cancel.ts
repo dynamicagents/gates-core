@@ -44,7 +44,9 @@ export type CancelRowKind = "stopped" | "unsupported" | "error";
  * Any prompt the task had open is closed with it: the run is over, so the
  * pending question no longer stands. Here rather than at a caller, because a
  * stop that landed before the task's id was known is carried out by the
- * dispatch, and an agent may have asked by then.
+ * dispatch, and an agent may have asked by then. Neither the closing nor the ask
+ * keeps the other from being tried: a failure of either is thrown once both have
+ * settled, and calling this again repeats both safely.
  */
 export async function cancelAndReconcile(
   agent: DispatchAgentRef,
@@ -53,9 +55,13 @@ export async function cancelAndReconcile(
   channelId: string
 ): Promise<CancelRowKind> {
   await markAgentTaskCanceled(token);
-  await closeOpenHitlPrompts(token, "canceled");
-  const outcome = await cancelAgentTask(agent, taskId, channelId);
-  switch (outcome.kind) {
+  const [asked, closed] = await Promise.allSettled([
+    cancelAgentTask(agent, taskId, channelId),
+    closeOpenHitlPrompts(token, "canceled")
+  ]);
+  if (asked.status === "rejected") throw asked.reason;
+  if (closed.status === "rejected") throw closed.reason;
+  switch (asked.value.kind) {
     case "canceled":
     case "not_cancelable":
     case "not_found":
