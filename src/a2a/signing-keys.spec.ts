@@ -158,6 +158,28 @@ describe("JWKS cache", () => {
     expect(server.calls).toBe(1);
   });
 
+  it("does not go on using old keys while their host is down", async () => {
+    clockAt(T0);
+    const key = await makeKey("k1");
+    const server = stubJwksServer([key.publicJwk]);
+    await resolveSigningKey(JKU, "k1", DOMAINS);
+    server.fail = true;
+
+    // Still fresh, so the outage goes unnoticed.
+    clockAt(T0 + 4 * MINUTE);
+    await resolveSigningKey(JKU, "k1", DOMAINS);
+    expect(server.calls).toBe(1);
+
+    clockAt(T0 + 6 * MINUTE);
+    await expect(resolveSigningKey(JKU, "k1", DOMAINS)).rejects.toThrow(
+      /HTTP 503/
+    );
+
+    server.fail = false;
+    const back = await resolveSigningKey(JKU, "k1", DOMAINS);
+    expect(await pointOf(back)).toBe(key.publicJwk.x);
+  });
+
   it("re-runs the SSRF allowlist on every call, cached or not", async () => {
     // A hit that skipped this check would go on trusting the keys of a domain
     // whose approval was withdrawn.
