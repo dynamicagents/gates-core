@@ -1,5 +1,5 @@
 import { registry } from "./stub.js";
-import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The names of the channels people talk in, keyed by the channel's id. A channel
@@ -34,7 +34,7 @@ export class Channels {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_channels", STEPS);
-    this.#sql = camelSqlOf(storage);
+    this.#sql = sqlOf(storage);
   }
 
   /** A name that has not changed is not written again. */

@@ -178,7 +178,7 @@ migration a deployment runs.
 - **An RPC method is not removed or renamed in the release that stops calling
   it**, for the same overlap: the old Worker still calls it.
 - **A row's shape is frozen**, as the section above says, and its properties are its
-  columns' names in camelCase (`camelSqlOf`). So a column that is renamed is still
+  columns' names in camelCase (`sqlOf`). So a column that is renamed is still
   selected `AS` its old name.
 - **What a row owns goes with it, by foreign key.** Deleting an agent deletes its
   channels and tasks, and deleting a task its prompts, so a table that hangs off one
@@ -190,8 +190,11 @@ migration a deployment runs.
   [`src/storage/channels.ts`](src/storage/channels.ts), saved by the adapter
   package, which is the one that can list them. A name is a label, so nothing is
   found by one, and a channel without one is shown by its id.
-- **Any other table an adapter needs is the adapter's**, in a Durable Object of its
-  own that uses the same `applySteps`. Core never learns it.
+- **What else an adapter keeps is values, not tables.** It saves its users' names, say,
+  with `saveAdapterValues` ([`src/storage/configs.ts`](src/storage/configs.ts)): text
+  under keys of its own, which core stores and never reads. The `adapter:` prefix keeps
+  those keys apart from core's, so an adapter cannot approve a domain with one. An
+  adapter has no Durable Object, so a gate binds one, whatever its adapter.
 
 One object is one thread. That is enough because a gate serves one workspace and
 each call is a few indexed statements. A gate that outgrew it would move tasks

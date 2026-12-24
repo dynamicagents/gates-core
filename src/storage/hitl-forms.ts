@@ -1,6 +1,6 @@
 import type { HitlAnswer, HitlRequestData } from "@dynamicagents/g2a-protocol";
 import { registry } from "./stub.js";
-import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /** One person's way through a paged form: the page they are on, and their answers so far. */
 export interface HitlDraft {
@@ -139,7 +139,7 @@ export class HitlForms {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_hitl_forms", STEPS);
-    this.#sql = camelSqlOf(storage);
+    this.#sql = sqlOf(storage);
   }
 
   create(form: CreateHitlFormInput): boolean {

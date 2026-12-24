@@ -1,7 +1,7 @@
 import type { MessageRef } from "../contract/conversation.js";
 import { gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
-import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * What {@link AgentTaskRow.startedBy} holds when no person started the task: the
@@ -232,7 +232,7 @@ export class AgentTasks {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_agent_tasks", STEPS);
-    this.#sql = camelSqlOf(storage);
+    this.#sql = sqlOf(storage);
   }
 
   create(task: CreateAgentTaskInput): void {

@@ -1,8 +1,7 @@
 /**
- * How a Durable Object of a gate keeps tables: plain SQL on its own SQLite,
- * through a tagged template, and an ordered list of steps per owner that
- * creates them and later changes them. Core's registry
- * (`src/storage/registry.ts`) and an adapter's own object both keep theirs so.
+ * How the registry (`src/storage/registry.ts`) keeps its tables: plain SQL on its
+ * own SQLite, through a tagged template, and an ordered list of steps per owner
+ * that creates them and later changes them.
  */
 
 /**
@@ -17,21 +16,17 @@ export type Sql = <T = Record<string, SqlValue>>(
   ...values: SqlValue[]
 ) => T[];
 
-/** The {@link Sql} of an object's storage. */
-export function sqlOf(storage: DurableObjectStorage): Sql {
-  return <T>(strings: TemplateStringsArray, ...values: SqlValue[]) =>
-    storage.sql.exec(strings.join("?"), ...values).toArray() as T[];
-}
-
 /**
- * The {@link Sql} of core's own ledgers: a row comes back under the names its
+ * The {@link Sql} of an object's storage. A row comes back under the names its
  * reader uses, `task_id` in a table as `taskId`, so a column is named in its
  * table and in its row's type and nowhere between.
  */
-export function camelSqlOf(storage: DurableObjectStorage): Sql {
-  const sql = sqlOf(storage);
+export function sqlOf(storage: DurableObjectStorage): Sql {
   return <T>(strings: TemplateStringsArray, ...values: SqlValue[]) =>
-    sql(strings, ...values).map(camelKeys) as T[];
+    storage.sql
+      .exec(strings.join("?"), ...values)
+      .toArray()
+      .map(camelKeys) as T[];
 }
 
 function camelKeys(row: Record<string, unknown>): Record<string, unknown> {

@@ -1,6 +1,6 @@
 import type { MessageRef } from "../contract/conversation.js";
 import { registry } from "./stub.js";
-import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
  * The messages that show agents working on them (`GateAdapter.workStarted`).
@@ -38,7 +38,7 @@ export class WorkingMessages {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_working_messages", STEPS);
-    this.#sql = camelSqlOf(storage);
+    this.#sql = sqlOf(storage);
   }
 
   save({ channelId, messageId }: MessageRef): void {

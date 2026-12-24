@@ -1,16 +1,13 @@
 import { hostOf } from "../a2a/endpoint.js";
 import { gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
-import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /**
- * The deployment's key/value configuration store, in one scope because there is
- * one deployment: a Worker is bound to a single platform workspace for good. It
- * holds the public URL and the approved agent domains.
- *
- * Core owns the generic keys. An adapter package keeps its own keys (Slack's
- * team anchor, `slack_team_id`) in the same table through {@link getConfig} /
- * {@link setConfig}, under names that do not collide with these.
+ * The gate's key/value table: the domains remote agents may live on, which core
+ * reads, and what the adapter keeps about its platform, which it does not. What the
+ * deployment decides is not here: that is `GateOptions`, which nothing at runtime
+ * can change.
  */
 
 const STEPS: readonly TableStep[] = [
@@ -31,14 +28,18 @@ export class Configs {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_configs", STEPS);
-    this.#sql = camelSqlOf(storage);
+    this.#sql = sqlOf(storage);
   }
 
-  set(key: string, value: string): void {
-    this.#sql`INSERT INTO da_configs (key, value) VALUES (${key}, ${value})
-      ON CONFLICT (key) DO UPDATE SET
-        value = excluded.value,
-        updated_at = unixepoch()`;
+  /** A value that has not changed is not written again. */
+  set(values: Record<string, string>): void {
+    for (const [key, value] of Object.entries(values)) {
+      this.#sql`INSERT INTO da_configs (key, value) VALUES (${key}, ${value})
+        ON CONFLICT (key) DO UPDATE SET
+          value = excluded.value,
+          updated_at = unixepoch()
+        WHERE value <> excluded.value`;
+    }
   }
 
   get(key: string): string | null {
@@ -63,7 +64,7 @@ export class Configs {
   }
 
   #setDomains(domains: string[]): string[] {
-    this.set(DOMAINS_KEY, JSON.stringify(domains));
+    this.set({ [DOMAINS_KEY]: JSON.stringify(domains) });
     return domains;
   }
 }
@@ -85,26 +86,31 @@ function parseDomains(raw: string | null): string[] {
  */
 const DOMAINS_KEY = "remote_agent_allowed_domains";
 
-// ---------------------------------------------------------------------------
-// CRUD
-// ---------------------------------------------------------------------------
+/**
+ * The adapter's keys are its own, and the prefix is what makes them so: none can
+ * be one of core's, such as the domains agents are approved on.
+ */
+const adapterKey = (key: string) => `adapter:${key}`;
 
 /**
- * Upsert a config value.
- * Calling this on a system key from outside internal code is intentional only
- * for deliberate operator overrides (e.g. resetting the team anchor after an
- * intentional Slack-workspace migration).
+ * Save what an adapter keeps about its platform, such as its users' names: text,
+ * under keys of its own, which core stores and never reads. Pass everything in one
+ * call, however much there is, because the registry that answers it also serves
+ * every message. Idempotent, and a key left out keeps its value.
  */
-export async function setConfig(key: string, value: string): Promise<void> {
-  await registry().setConfig(key, value);
+export async function saveAdapterValues(
+  values: Record<string, string>
+): Promise<void> {
+  const entries = Object.entries(values);
+  if (entries.length === 0) return;
+  await registry().setConfigs(
+    Object.fromEntries(entries.map(([key, value]) => [adapterKey(key), value]))
+  );
 }
 
-/**
- * Read a config value.
- * Returns `null` when the row does not exist (absence = unset).
- */
-export async function getConfig(key: string): Promise<string | null> {
-  return registry().getConfig(key);
+/** One of the adapter's values, or `null` for a key it never saved. */
+export async function getAdapterValue(key: string): Promise<string | null> {
+  return registry().getConfig(adapterKey(key));
 }
 
 /**
@@ -122,21 +128,16 @@ export function isAdminChannel(channelId: string): boolean {
   return channelId === gateOptions().adminChannelId;
 }
 
-// ---------------------------------------------------------------------------
-// Operator config helpers
-// ---------------------------------------------------------------------------
-
 /**
- * Read the list of approved remote agent domains. Returns an empty array if not
- * configured (which means no remote agents are approved — deny-all semantics
- * enforced in `validateRemoteEndpoint`).
+ * The domains remote agents may live on. Empty when none was approved, which
+ * approves no remote agent (`validateRemoteEndpoint`).
  */
 export async function getAllowedRemoteAgentDomains(): Promise<string[]> {
-  return parseDomains(await getConfig(DOMAINS_KEY));
+  return parseDomains(await registry().getConfig(DOMAINS_KEY));
 }
 
 export async function setAllowedRemoteAgentDomains(
   domains: string[]
 ): Promise<void> {
-  return setConfig(DOMAINS_KEY, JSON.stringify(domains));
+  await registry().setConfigs({ [DOMAINS_KEY]: JSON.stringify(domains) });
 }

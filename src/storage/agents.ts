@@ -2,7 +2,7 @@ import type { BuiltinAgent } from "../contract/adapter.js";
 import type { ContextScope } from "../contract/options.js";
 import { adapter, gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
-import { applySteps, camelSqlOf, type Sql, type TableStep } from "./tables.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
 /** An agent in the registry: a built-in the adapter declares, or a remote one. */
 export interface AgentRow {
@@ -149,7 +149,7 @@ export class Agents {
 
   constructor(storage: DurableObjectStorage) {
     applySteps(storage, "da_agents", STEPS);
-    this.#sql = camelSqlOf(storage);
+    this.#sql = sqlOf(storage);
   }
 
   register(agent: NewAgent): AgentRow {

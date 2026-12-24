@@ -369,8 +369,8 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   // Configuration: src/storage/configs.ts
 
-  setConfig(key: string, value: string): void {
-    this.#configs.set(key, value);
+  setConfigs(values: Record<string, string>): void {
+    this.#configs.set(values);
   }
 
   getConfig(key: string): string | null {

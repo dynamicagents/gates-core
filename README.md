@@ -165,7 +165,7 @@ install in one isolate.
 | `./dispatch`      | what core sends an agent about a task: a turn, an answer, a stop, a prompt's expiry              |
 | `./notifications` | the push callback and the delivery of a task's updates to the channel                            |
 | `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire)           |
-| `./storage`       | reading and writing the registry, and `applySteps`                                               |
+| `./storage`       | reading and writing the registry                                                                 |
 | `./routing`       | which agents a channel message wakes                                                             |
 | `./testing`       | spec isolation only, see [Testing](#testing)                                                     |
 
@@ -173,9 +173,8 @@ Core keeps the name of each channel, which only the adapter package can list: it
 passes them to `saveChannelNames`, usually from its `scheduled` hook. A channel
 with no name saved is shown to agents by its id.
 
-An adapter that keeps tables of its own keeps them in a Durable Object of its own,
-and `applySteps` is how that object creates and changes them: an ordered list of
-steps, each run once per object. `GateRegistry` uses it for core's.
+An adapter keeps what else it needs to remember of its platform, such as its users'
+names, with `saveAdapterValues` and `getAdapterValue`: text, under keys of its own.
 
 ## Testing
 
