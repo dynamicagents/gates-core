@@ -113,8 +113,9 @@ That reaches past core's own `MaintenanceWorkflow`
 ([`src/worker/maintenance.ts`](src/worker/maintenance.ts)). An adapter's
 Workflows cache values core returns as step outputs, such as routing's
 `ResolvedTarget` and the task rows storage reads, so those shapes are frozen
-too. slack-gate's `test/workflow-replay.spec.ts` feeds old-shape cached
-outputs to the current code.
+too. No spec replays an old release's outputs on the current code, so nothing
+fails when one of them changes: check each edit to a step against the release
+before it.
 
 ### Wire literals are pinned
 

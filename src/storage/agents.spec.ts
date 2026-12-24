@@ -1,6 +1,8 @@
 import { beforeEach, describe, it, expect } from "vitest";
 import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
 import {
+  attachAgentChannel,
+  detachAgentChannel,
   getAgent,
   listAgents,
   getAgentsForChannel,
@@ -92,6 +94,28 @@ describe("agents", () => {
     expect(all.map((a) => a.name)).toContain("custom-x");
     expect(await getAgentInChannel("C_MAP", "custom-x")).not.toBeNull();
     expect(await getAgentInChannel("C_UNMAPPED", "custom-x")).toBeNull();
+  });
+
+  it("takes an agent out of one channel, and out of no other", async () => {
+    // The channel is the permission, so this is how one is taken away.
+    for (const name of ["alpha", "beta"]) {
+      await registerAgent({
+        name,
+        kind: "remote",
+        a2aEndpoint: "https://example.com/a2a",
+        tenantId: "main",
+        notifyOn: "channel_messages"
+      });
+      await attachAgentChannel({ agentName: name, channelId: "C1" });
+    }
+    await attachAgentChannel({ agentName: "alpha", channelId: "C2" });
+
+    await detachAgentChannel("alpha", "C1");
+
+    const names = async (channelId: string) =>
+      (await getAgentsForChannel(channelId)).map((a) => a.name);
+    expect(await names("C1")).toEqual(["beta"]);
+    expect(await names("C2")).toEqual(["alpha"]);
   });
 });
 
