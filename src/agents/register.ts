@@ -10,9 +10,9 @@ import {
 } from "../a2a/endpoint.js";
 import { AgentCardVerificationError } from "../a2a/fetch-json.js";
 import { signGateToken } from "../auth/outbound.js";
-import { requireIssuer } from "../dispatch/dispatch.js";
 import { getAllowedRemoteAgentDomains } from "../storage/configs.js";
 import { registry } from "../storage/stub.js";
+import { gateOptions } from "../worker/install.js";
 
 /**
  * Verify the agent `tenantId` at `url` before it is registered or re-pointed,
@@ -31,7 +31,7 @@ export async function verifyAgent(
   tenantId: string,
   pinned?: CardSigningPin
 ): Promise<VerifiedAgentCard> {
-  const issuer = await requireIssuer();
+  const issuer = gateOptions().publicOrigin;
   if (hostOf(url) === hostOf(issuer)) {
     throw new InvalidEndpointError(
       "that is this gate's own address, and its built-in agents cannot be registered as remote ones"

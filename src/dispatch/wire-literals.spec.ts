@@ -20,10 +20,7 @@ import {
   getHitlForm,
   type HitlFormRow
 } from "../storage/hitl-forms.js";
-import {
-  recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains
-} from "../storage/configs.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import { makeTask } from "../../test/helpers/a2a.js";
 import { ANSWER_TURN, choiceForm } from "../../test/helpers/hitl.js";
 import { installTestAdapter, useStorageReset } from "../testing/index.js";
@@ -44,7 +41,6 @@ import { installTestAdapter, useStorageReset } from "../testing/index.js";
 
 useStorageReset();
 
-const ORIGIN = "https://gate.test";
 const ENDPOINT = "https://remote.example.com/a2a";
 const AGENT = {
   name: "alpha",
@@ -109,7 +105,6 @@ function stubRemote(sent: Sent[]): void {
 
 beforeEach(async () => {
   installTestAdapter();
-  await recordVerifiedOrigin(ORIGIN);
   await setAllowedRemoteAgentDomains(["example.com"]);
 });
 

@@ -9,12 +9,9 @@ import {
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { getAgent, type AgentRow } from "../storage/agents.js";
-import {
-  getAllowedRemoteAgentDomains,
-  getPublicUrl
-} from "../storage/configs.js";
+import { getAllowedRemoteAgentDomains } from "../storage/configs.js";
 import { gateEnv } from "../worker/env.js";
-import { adapter } from "../worker/install.js";
+import { adapter, gateOptions } from "../worker/install.js";
 import { deliverTask, TaskDeliveryValidationError } from "./deliver.js";
 import { NOTIFICATIONS_PATH } from "./path.js";
 
@@ -103,8 +100,8 @@ export async function handleAgentCallback(request: Request): Promise<Response> {
   }
 
   const agent = await getAgent(row.agentName);
-  const origin = await getPublicUrl();
-  const pin = agent && origin && (await pinnedKeyOf(agent, origin));
+  const origin = gateOptions().publicOrigin;
+  const pin = agent && (await pinnedKeyOf(agent, origin));
   if (!pin) {
     return refuse(
       row,

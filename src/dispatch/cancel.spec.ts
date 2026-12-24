@@ -14,10 +14,7 @@ import {
   getHitlForm,
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
-import {
-  recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains
-} from "../storage/configs.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
   installTestAdapter,
   registrySql,
@@ -46,7 +43,6 @@ let adapter: TestAdapter;
 
 beforeEach(async () => {
   adapter = installTestAdapter();
-  await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await registerAgent({ ...AGENT, notifyOn: "mention" });
 });

@@ -6,10 +6,13 @@ import { validateRemoteEndpoint } from "../a2a/endpoint.js";
 import { IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
 import {
   getAllowedRemoteAgentDomains,
-  recordVerifiedOrigin,
   setAllowedRemoteAgentDomains
 } from "../storage/configs.js";
-import { installTestAdapter, useStorageReset } from "../testing/index.js";
+import {
+  TEST_GATE_OPTIONS,
+  installTestAdapter,
+  useStorageReset
+} from "../testing/index.js";
 import { makeKey, signCard, type TestKey } from "../../test/helpers/auth.js";
 import {
   AgentCardVerificationError,
@@ -21,7 +24,11 @@ import {
 
 useStorageReset();
 beforeEach(() => {
-  installTestAdapter();
+  // On an approved domain, as a gate and the agents beside it can be.
+  installTestAdapter(
+    {},
+    { ...TEST_GATE_OPTIONS, publicOrigin: "https://gate.example.com" }
+  );
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -59,7 +66,6 @@ describe("verifyAgent", () => {
   }
 
   beforeEach(async () => {
-    await recordVerifiedOrigin("https://gate.example.com");
     await approveAgentDomain("example.com");
   });
 

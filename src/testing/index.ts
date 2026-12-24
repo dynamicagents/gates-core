@@ -3,19 +3,12 @@
  * does. A separate subpath so it cannot enter a runtime graph.
  */
 
-import { resetIssuerCache } from "../dispatch/dispatch.js";
-import { resetInstalledGate } from "../worker/install.js";
-
 /**
- * Uninstall the gate, so the next `createGate` starts clean, and forget the
- * public origin dispatch memoized from storage. A spec file shares one isolate
- * across its cases, and both are module state, so without this the first
- * case's adapter and origin would answer every later case.
+ * Uninstall the gate, so the next `createGate` starts clean. A spec file shares
+ * one isolate across its cases, so without this the first case's adapter would
+ * answer every later one.
  */
-export function __resetGateForTests(): void {
-  resetInstalledGate();
-  resetIssuerCache();
-}
+export { resetInstalledGate as __resetGateForTests } from "../worker/install.js";
 
 /**
  * Empty the isolate's JWKS cache. A spec file shares one isolate across its

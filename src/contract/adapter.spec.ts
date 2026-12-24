@@ -14,6 +14,7 @@ import {
 import type { GateOptions } from "./options.js";
 
 const OPTIONS: GateOptions = {
+  publicOrigin: "https://gate.test",
   adminChannelId: "C_ADMIN",
   hitlTtlSeconds: 7 * 24 * 60 * 60,
   defaultTaskDeadlineSeconds: 60 * 60,
@@ -93,6 +94,26 @@ describe("createGate", () => {
         options: { ...OPTIONS, [key]: value }
       })
     ).toThrow(new RegExp(`gate option ${key} must be a positive whole number`));
+  });
+
+  it.each([
+    undefined,
+    "",
+    "gate.test",
+    "https://gate.test/",
+    "https://gate.test/slack/events",
+    "https://gate.test?x=1",
+    "https://user:pass@gate.test",
+    "https://Gate.test",
+    "ftp://gate.test"
+  ])("refuses publicOrigin = %j, which is no bare origin", (publicOrigin) => {
+    expect(() =>
+      createGate({
+        adapter: inertAdapter(),
+        options: { ...OPTIONS, publicOrigin: publicOrigin as string }
+      })
+    ).toThrow(/gate option publicOrigin must be the gate's address/);
+    expect(() => adapter()).toThrow(GateSetupError);
   });
 
   // What a deployment's unset variable, or a careless paste, turns into.

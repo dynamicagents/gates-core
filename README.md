@@ -68,6 +68,7 @@ import { createGate } from "@dynamicagents/gates-core/worker";
 const gate = createGate<Env>({
   adapter: myAdapter,
   options: {
+    publicOrigin: env.PUBLIC_ORIGIN,
     adminChannelId: env.ADMIN_CHANNEL_ID,
     hitlTtlSeconds: 7 * 24 * 60 * 60,
     defaultTaskDeadlineSeconds: 60 * 60,
@@ -100,15 +101,25 @@ The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.
 and what the deployment decides is `GateOptions`
 ([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
 
+`publicOrigin` is the address the gate is reached at, as `https://gate.example.com`
+with nothing after it. Agents know the gate by it: it is the issuer of every token
+the gate signs, where they fetch the key to check one, and where they report back.
+To change it later is to ask every agent to trust a new gate.
+
 `adminChannelId` is the id of the channel whose members administer the gate, as
 the platform spells its ids. Create that channel before the first
 deploy. Core never looks it up by name, so a rename does not move it and nothing
-at runtime can: changing it is a deploy. The example reads it from a variable of
-the Worker, so each environment can have its own:
+at runtime can: changing it is a deploy.
+
+The example reads both from variables of the Worker, so each environment can have its
+own:
 
 ```jsonc
 // wrangler.jsonc
-"vars": { "ADMIN_CHANNEL_ID": "C0123456789" }
+"vars": {
+  "PUBLIC_ORIGIN": "https://gate.example.com",
+  "ADMIN_CHANNEL_ID": "C0123456789"
+}
 ```
 
 The gate keeps its channels' names, agents, tasks, prompts and configuration in
@@ -154,12 +165,9 @@ install in one isolate.
 | `./dispatch`      | what core sends an agent about a task: a turn, an answer, a stop, a prompt's expiry              |
 | `./notifications` | the push callback and the delivery of a task's updates to the channel                            |
 | `./hitl`          | the human-in-the-loop protocol, and a shown prompt's lifecycle (answer, close, expire)           |
-| `./storage`       | reading and writing the registry, `recordVerifiedOrigin`, and `applySteps`                       |
+| `./storage`       | reading and writing the registry, and `applySteps`                                               |
 | `./routing`       | which agents a channel message wakes                                                             |
 | `./testing`       | spec isolation only, see [Testing](#testing)                                                     |
-
-`recordVerifiedOrigin` pins the gate's public origin, the issuer of every token
-core mints; call it only from a request the adapter has already authenticated.
 
 Core keeps the name of each channel, which only the adapter package can list: it
 passes them to `saveChannelNames`, usually from its `scheduled` hook. A channel

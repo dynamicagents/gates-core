@@ -7,10 +7,7 @@ import {
   type AgentTaskRow
 } from "../../src/storage/agent-tasks.js";
 import { registerAgent, attachAgentChannel } from "../../src/storage/agents.js";
-import {
-  recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains
-} from "../../src/storage/configs.js";
+import { setAllowedRemoteAgentDomains } from "../../src/storage/configs.js";
 import type { TestAdapter } from "../../src/testing/index.js";
 import type { InboundTurn } from "../../src/turns/types.js";
 import { agentMessage, makeTask } from "./a2a.js";
@@ -122,7 +119,6 @@ export async function registerWoken(
   names: string[],
   taskDeadlineSeconds?: number
 ): Promise<void> {
-  await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   for (const name of names) {
     await registerAgent({

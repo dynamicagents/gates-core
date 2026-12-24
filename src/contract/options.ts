@@ -17,13 +17,23 @@ export const CONTEXT_SCOPES = ["agent", "channel", "thread"] as const;
 export type ContextScope = (typeof CONTEXT_SCOPES)[number];
 
 /**
- * What the deployment decides: its admin channel, its timing policy, and the
+ * What the deployment decides: its public address, its admin channel, its timing policy, and the
  * context scope an agent gets by default. Every field is required and core holds
  * no default, so the deploying gate is the one place each value is written and
  * the adapter reads the same value core does (through `gateOptions()`). A
  * prompt's visible expiry and the parked leg of a task then cannot drift apart.
  */
 export interface GateOptions {
+  /**
+   * The gate's own address on the internet, as `https://host` with nothing after
+   * it. It is the issuer of every token core mints, the host of the keys agents
+   * verify them with, and where agents report back to.
+   *
+   * Configured rather than read from a request, so nobody who reaches the gate
+   * can say what it is. Agents trust the gate by it, so changing it is a move:
+   * they have to be told the new one.
+   */
+  publicOrigin: string;
   /**
    * The id of the one admin channel, as the platform spells its ids.
    * Whoever can post there administers the gate (see `isAdminChannel` in

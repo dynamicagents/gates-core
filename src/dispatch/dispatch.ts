@@ -33,12 +33,11 @@ import { getAgent, type AgentRow } from "../storage/agents.js";
 import type { ContextScope } from "../contract/options.js";
 import {
   getAllowedRemoteAgentDomains,
-  getPublicUrl,
   isAdminChannel
 } from "../storage/configs.js";
 import type { HitlFormRow } from "../storage/hitl-forms.js";
 import { gateEnv } from "../worker/env.js";
-import { adapter } from "../worker/install.js";
+import { adapter, gateOptions } from "../worker/install.js";
 import { renderTurn, type TurnAuthor } from "./turn.js";
 
 /** The subset of an agent registry row the dispatcher needs (Rpc-serializable). */
@@ -101,28 +100,6 @@ function noBuiltinsMessage(agent: Pick<DispatchAgentRef, "name">): string {
 
 /** The built-in tenant whose identity is pinned to the admin channel. */
 const ADMIN_TENANT = "admin";
-
-/**
- * Isolate-level memo of the gate's public origin (the JWT `iss` + `jku` host).
- * Written to storage by the fetch isolate on the first authenticated platform
- * request; the Workflow isolate reads it once here and caches it for its
- * lifetime. Resets on cold start (redeploy / domain change), so a changed
- * origin is picked up by the new isolate.
- */
-let cachedIssuer: string | null = null;
-
-/** Reset the isolate-level issuer cache. Only for test isolation. */
-export function resetIssuerCache(): void {
-  cachedIssuer = null;
-}
-
-/** Read (and memoize) the gate issuer origin from storage. */
-async function resolveIssuer(): Promise<string | null> {
-  if (cachedIssuer !== null) return cachedIssuer;
-  const issuer = await getPublicUrl();
-  if (issuer) cachedIssuer = issuer;
-  return issuer;
-}
 
 /** Encode bytes as a fixed-length lowercase-alphanumeric (base36) id. */
 function base36Id(bytes: Uint8Array, length: number): string {
@@ -261,18 +238,6 @@ async function builtinIdentity(
   return builtins.identityFor(agent.tenantId, { channelId });
 }
 
-/** The gate's public origin, which every token and callback is minted against. */
-export async function requireIssuer(): Promise<string> {
-  const issuer = await resolveIssuer();
-  if (!issuer) {
-    throw new Error(
-      "Gate public URL has not been discovered yet. " +
-        "Ensure the worker has received at least one authenticated platform request before it calls an agent."
-    );
-  }
-  return issuer;
-}
-
 /**
  * Where, and as whom, a call to an agent goes: one path for every agent.
  *
@@ -287,37 +252,34 @@ async function targetFor(
   agent: DispatchAgentRef,
   identity: RemoteIdentity,
   acceptTimeoutMs?: number
-): Promise<{ target: A2ARemoteTarget; issuer: string }> {
+): Promise<A2ARemoteTarget> {
   // A refused endpoint is a verdict, not a missing precondition, so it is
   // checked before anything else can fail.
   if (!isBuiltin(agent)) {
     const allowedDomains = await getAllowedRemoteAgentDomains();
     validateRemoteEndpoint(agent.a2aEndpoint, allowedDomains); // SSRF + approved-domain defense-in-depth
   }
-  const issuer = await requireIssuer();
+  const { publicOrigin } = gateOptions();
   let endpoint = agent.a2aEndpoint;
   let transport: typeof fetch | undefined;
   if (isBuiltin(agent)) {
     const builtins = adapter().builtins;
     if (!builtins) throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
-    endpoint = builtins.endpoint(issuer);
+    endpoint = builtins.endpoint(publicOrigin);
     transport = builtins.transport(gateEnv());
   }
   const authToken = await signGateToken({
     audience: audienceFor(endpoint),
-    issuer,
+    issuer: publicOrigin,
     identity,
     tenant: agent.tenantId
   });
   return {
-    target: {
-      endpoint,
-      authToken,
-      tenant: agent.tenantId,
-      acceptTimeoutMs,
-      transport
-    },
-    issuer
+    endpoint,
+    authToken,
+    tenant: agent.tenantId,
+    acceptTimeoutMs,
+    transport
   };
 }
 
@@ -383,14 +345,13 @@ export async function contextIdFor(
  * `handleRemoteAgentNotification`); `token` is the correlation key.
  */
 function remotePushNotificationConfig(
-  issuer: string,
   token: string
 ): TaskPushNotificationConfig {
   return {
     tenant: "",
     id: "",
     taskId: "",
-    url: `${issuer}${NOTIFICATIONS_PATH}`,
+    url: `${gateOptions().publicOrigin}${NOTIFICATIONS_PATH}`,
     token,
     authentication: undefined
   };
@@ -518,11 +479,7 @@ async function send(
     acceptTimeoutMs?: number;
   }
 ): Promise<A2AAccept> {
-  const { target, issuer } = await targetFor(
-    agent,
-    identity,
-    message.acceptTimeoutMs
-  );
+  const target = await targetFor(agent, identity, message.acceptTimeoutMs);
   return sendA2ARemote(
     target,
     buildMessage({
@@ -535,7 +492,7 @@ async function send(
         : {}),
       metadata: { agentKind: agent.kind, tenant: agent.tenantId }
     }),
-    remotePushNotificationConfig(issuer, message.token)
+    remotePushNotificationConfig(message.token)
   );
 }
 
@@ -901,7 +858,7 @@ export async function cancelAgentTask(
   if (!identity) return false;
   let target: A2ARemoteTarget;
   try {
-    ({ target } = await targetFor(agent, identity));
+    target = await targetFor(agent, identity);
   } catch (err) {
     if (!(err instanceof InvalidEndpointError)) throw err;
     return false;

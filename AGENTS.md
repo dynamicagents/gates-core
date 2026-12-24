@@ -97,11 +97,10 @@ what, so each of these stays here even where the adapter supplies an input:
   with. The approved domains are checked again on every call to an agent and every
   key lookup, so withdrawing one takes effect at once. An admin's tools call these
   and decide none of it.
-- **The verified-origin write of `public_url`.** The gate's public origin
-  is the issuer of every token core mints, and the only writer is
-  `recordVerifiedOrigin` (`src/storage/configs.ts`). An adapter calls it only
-  from a request it has already authenticated, and it refuses anything but a
-  bare http(s) origin.
+- **The gate's public origin.** It is the issuer of every token core mints, and the
+  host of the keys agents check them with. The deploying gate configures it
+  (`GateOptions.publicOrigin`). Never take it from a request and never store it:
+  whoever could send the request, or write the row, would name the issuer.
 - **Sanitising before storage.** Every string an agent wrote passes through
   `sanitizeAgentReply` ([`src/a2a/client.ts`](src/a2a/client.ts)), the
   adapter's `sanitize` followed by core's length cap, before any emptiness

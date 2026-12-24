@@ -1,10 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { TaskState, type StreamResponse, type Task } from "@a2a-js/sdk";
 import { registerAgent, updateAgent } from "../storage/agents.js";
-import {
-  recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains
-} from "../storage/configs.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
   createAgentTask,
   getAgentTaskByToken,
@@ -34,7 +31,7 @@ useStorageReset();
 
 const JKU = "https://agent.example.com/.well-known/jwks.json";
 const KID = "cb1";
-const ISSUER = "https://gw.example.com";
+const ISSUER = "https://gate.test";
 const AUD = `${ISSUER}${NOTIFICATIONS_PATH}`;
 const SUB = "custom:0:remoteagent";
 const NTOK = "ntok-123";
@@ -184,7 +181,6 @@ beforeEach(async () => {
     cardSigningJku: JKU,
     cardSigningKid: KID
   });
-  await recordVerifiedOrigin(ISSUER);
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await createAgentTask({
     token: NTOK,

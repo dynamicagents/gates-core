@@ -38,7 +38,26 @@ const OPTION_KEYS = [
   "taskRetentionSeconds"
 ] as const satisfies readonly (keyof GateOptions)[];
 
+/** Whether `value` is a scheme and a host, and nothing else. */
+function isOrigin(value: unknown): value is string {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  return (
+    url !== null &&
+    (url.protocol === "https:" || url.protocol === "http:") &&
+    url.origin === value
+  );
+}
+
 function assertOptions(options: GateOptions): void {
+  if (!isOrigin(options.publicOrigin)) {
+    // Compared letter by letter by every agent, so a trailing slash is another
+    // issuer to them.
+    throw new GateSetupError(
+      "gate option publicOrigin must be the gate's address, such as " +
+        "https://gate.example.com with nothing after it, got " +
+        JSON.stringify(options.publicOrigin)
+    );
+  }
   const adminChannelId: unknown = options.adminChannelId;
   if (
     typeof adminChannelId !== "string" ||

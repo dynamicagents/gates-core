@@ -150,6 +150,7 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
  * timing the Slack gate deploys, so a spec's defaults match production's.
  */
 export const TEST_GATE_OPTIONS: GateOptions = {
+  publicOrigin: "https://gate.test",
   adminChannelId: "C_ADMIN",
   hitlTtlSeconds: 7 * 24 * 60 * 60,
   defaultTaskDeadlineSeconds: 60 * 60,

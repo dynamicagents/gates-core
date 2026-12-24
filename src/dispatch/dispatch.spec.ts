@@ -37,10 +37,7 @@ import {
   getHitlForm,
   type HitlFormRow
 } from "../storage/hitl-forms.js";
-import {
-  recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains
-} from "../storage/configs.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
   installTestAdapter,
   registrySql,
@@ -288,7 +285,6 @@ describe("contextIdFor", () => {
 
 describe("dispatchToAgent (remote)", () => {
   it("namespaces remote identity and context per logical agent instance", async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemote(posts);
@@ -399,7 +395,6 @@ describe("dispatchToAgent (remote)", () => {
   });
 
   it("returns contract_violation when required Task acceptance/id is missing", async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemoteContractViolation(posts);
@@ -457,7 +452,6 @@ describe("dispatchToAgent (remote)", () => {
   it("reports a version mismatch specifically, without throwing", async () => {
     // The migration case: an agent still on A2A v0.3 must be named as such,
     // not retried until it degrades into the generic "unreachable" notice.
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemoteRpcError(-32009, posts);
@@ -474,7 +468,6 @@ describe("dispatchToAgent (remote)", () => {
   });
 
   it("says a push-less agent cannot be used at all, not 'try again'", async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemoteRpcError(-32003, []);
 
@@ -488,7 +481,6 @@ describe("dispatchToAgent (remote)", () => {
   });
 
   it("throws on -32603 so the workflow step still retries", async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemoteRpcError(-32603, []);
 
@@ -526,7 +518,6 @@ describe("buildAgentInstanceKey", () => {
  */
 describe("dispatchToAgent (tenant)", () => {
   const dispatchAs = async (tenantId: string, posts: RemotePost[]) => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts);
     return dispatchToAgent(
@@ -596,7 +587,6 @@ describe("dispatchToAgent (tenant)", () => {
     // exercised at its default value is not a convention that has been tested.
     const custom = "https://remote.example.com/api/v2/agent";
     const posts: RemotePost[] = [];
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts);
 
@@ -633,7 +623,6 @@ describe("dispatchToAgent (tenant)", () => {
     // — and it cost a round trip on every turn.
     const gets: string[] = [];
     const posts: RemotePost[] = [];
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     stubRemote(posts, gets);
 
@@ -678,7 +667,6 @@ describe("dispatchToAgent (tenant)", () => {
 
 describe("cancelAgentTask", () => {
   it("signs a gate JWT and cancels a remote task", async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     const posts: RemotePost[] = [];
     stubRemote(posts);
@@ -751,7 +739,6 @@ describe("timeoutAgentTask (remote continuation)", () => {
   }
 
   beforeEach(async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
   });
 
@@ -867,7 +854,6 @@ describe("joinAgentTask (remote)", () => {
   };
 
   beforeEach(async () => {
-    await recordVerifiedOrigin("https://gate.test");
     await setAllowedRemoteAgentDomains(["example.com"]);
     await registerAgent({ ...AGENT, notifyOn: "mention" });
     await createAgentTask({

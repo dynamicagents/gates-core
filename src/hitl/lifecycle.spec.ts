@@ -13,10 +13,7 @@ import {
 } from "./lifecycle.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import { registerAgent } from "../storage/agents.js";
-import {
-  recordVerifiedOrigin,
-  setAllowedRemoteAgentDomains
-} from "../storage/configs.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
   createHitlForm,
   getHitlForm,
@@ -43,7 +40,6 @@ let adapter: TestAdapter;
 
 beforeEach(async () => {
   adapter = installTestAdapter();
-  await recordVerifiedOrigin("https://gate.test");
   await setAllowedRemoteAgentDomains(["example.com"]);
   await registerAgent({
     name: "alpha",

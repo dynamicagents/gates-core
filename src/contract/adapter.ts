@@ -19,7 +19,7 @@ import type { GateOptions } from "./options.js";
  *
  * The trust decisions stay in core even where the adapter supplies an input:
  * whether a channel is the admin channel, whether an agent row is a built-in
- * (by `kind`, never by tenant), the verified origin, and that every string an
+ * (by `kind`, never by tenant), and that every string an
  * agent wrote is sanitized before it is stored or shown. The adapter answers
  * questions about its platform; it never decides who may do what.
  */

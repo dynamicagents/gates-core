@@ -78,42 +78,12 @@ function parseDomains(raw: string | null): string[] {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Key namespaces
-// ---------------------------------------------------------------------------
-
 /**
- * Keys the admin agent manages at runtime. Unlike {@link SystemConfigKeys},
- * these are exposed through admin tools and intentionally mutable by it.
+ * JSON array of the domains remote agents may live on, each covering its
+ * subdomains. Absent or empty, no remote agent is approved. Changed through
+ * `approveAgentDomain` / `withdrawAgentDomain` (`./agents`).
  */
-const OperatorConfigKeys = {
-  /**
-   * JSON array of approved domain patterns for remote (custom) A2A agents.
-   * Each entry covers that domain and all its subdomains. An absent or empty
-   * array means no remote agents are approved (deny-all). Changed through
-   * `approveAgentDomain` / `withdrawAgentDomain` (`./agents`).
-   */
-  REMOTE_AGENT_ALLOWED_DOMAINS: "remote_agent_allowed_domains"
-} as const;
-
-/**
- * Keys written only by internal system code (first-request discovery). Not exposed through admin tools: writing one through
- * {@link setConfig} is an intentional operator override, not routine
- * configuration. Keep custom keys out of this namespace to avoid colliding with
- * them.
- */
-export const SystemConfigKeys = {
-  /**
-   * The public origin (scheme + host) of this deployed worker. Recorded through
-   * {@link recordVerifiedOrigin} by the adapter's ingress from the first
-   * request it has authenticated, once per isolate cold-start, so a Workflow
-   * (which has no `Request` in scope) can read it for JWT signing. Updates
-   * automatically when Cloudflare recycles isolates after a domain change.
-   */
-  PUBLIC_URL: "public_url"
-} as const;
-
-const DOMAINS_KEY = OperatorConfigKeys.REMOTE_AGENT_ALLOWED_DOMAINS;
+const DOMAINS_KEY = "remote_agent_allowed_domains";
 
 // ---------------------------------------------------------------------------
 // CRUD
@@ -135,49 +105,6 @@ export async function setConfig(key: string, value: string): Promise<void> {
  */
 export async function getConfig(key: string): Promise<string | null> {
   return registry().getConfig(key);
-}
-
-// ---------------------------------------------------------------------------
-// System config helpers
-// ---------------------------------------------------------------------------
-
-export async function getPublicUrl(): Promise<string | null> {
-  return getConfig(SystemConfigKeys.PUBLIC_URL);
-}
-
-/**
- * Write the public origin. Internal on purpose: the stored value is the JWT
- * issuer and the `jku` host every agent trusts, so the only way in from
- * outside core is {@link recordVerifiedOrigin}, which says what the caller
- * must have checked first.
- */
-async function setPublicUrl(url: string): Promise<void> {
-  return setConfig(SystemConfigKeys.PUBLIC_URL, url);
-}
-
-/**
- * Record the gate's public origin, as seen on an inbound request.
- *
- * Call only after the adapter has authenticated that request (for Slack, its
- * signature): this value becomes the issuer of every token core mints and the
- * host of the JWKS agents fetch, so an unauthenticated caller reaching this
- * could poison the trust anchor. Refuses anything but a bare http(s) origin,
- * so a path, query or credentials can never be pinned as the issuer.
- */
-export async function recordVerifiedOrigin(origin: string): Promise<void> {
-  let parsed: URL;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    throw new Error(`not an origin: ${JSON.stringify(origin)}`);
-  }
-  if (
-    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-    parsed.origin !== origin
-  ) {
-    throw new Error(`not an origin: ${JSON.stringify(origin)}`);
-  }
-  return setPublicUrl(origin);
 }
 
 /**

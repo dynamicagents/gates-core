@@ -43,7 +43,6 @@ import {
   createAgentTask,
   getAgentTaskByToken,
   getHitlForm,
-  recordVerifiedOrigin,
   registerAgent,
   setAllowedRemoteAgentDomains
 } from "../storage/index.js";
@@ -268,7 +267,6 @@ let gate: Gate;
 async function install(options: TestAdapterOptions = {}): Promise<void> {
   adapter = testAdapter(options);
   gate = createGate({ adapter, options: TEST_GATE_OPTIONS });
-  await recordVerifiedOrigin(ORIGIN);
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await registerAgent({
     ...ALPHA,
