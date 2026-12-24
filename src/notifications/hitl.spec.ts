@@ -10,7 +10,7 @@ import {
   STARTED_BY_UNKNOWN
 } from "../storage/agent-tasks.js";
 import { claimHitlAnswer, getHitlForm } from "../storage/hitl-forms.js";
-import { deliverTask } from "./shared.js";
+import { deliverTask } from "./deliver.js";
 import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
 import { HITL_APPROVE_OPTION_ID } from "../hitl/protocol.js";
 import { dataPart, textPart } from "../a2a/parts.js";
@@ -95,7 +95,7 @@ beforeEach(async () => {
 async function deliver(snapshot: TaskSnapshot) {
   const row = await getAgentTaskByToken("tok-del");
   const agent = await getAgent("remoteagent");
-  await deliverTask("tok-del", row!, agent!, snapshot);
+  await deliverTask(row!, agent!, snapshot);
 }
 
 /** Every prompt core asked the adapter to show, with where it went. */
@@ -261,7 +261,7 @@ describe("deliverTask: HITL input-required branch", () => {
     await completeAgentTask("tok-del");
 
     const agent = await getAgent("remoteagent");
-    await deliverTask("tok-del", staleRow!, agent!, hitlTask("req-race"));
+    await deliverTask(staleRow!, agent!, hitlTask("req-race"));
 
     expect(asked()).toHaveLength(0);
     expect((await getAgentTaskByToken("tok-del"))?.status).toBe("completed");
@@ -437,7 +437,7 @@ describe("deliverTask: a prompt names whoever started the task", () => {
     expect(row?.startedBy).toBe(sentinel);
 
     const agent = await getAgent("remoteagent");
-    await deliverTask(token, row!, agent!, task(requestId));
+    await deliverTask(row!, agent!, task(requestId));
 
     expect(asked()).toHaveLength(1);
     expect(asked()[0].form.requestId).toBe(requestId);

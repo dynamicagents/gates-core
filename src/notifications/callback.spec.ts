@@ -13,11 +13,9 @@ import {
   completeAgentTask,
   markAgentTaskCanceled
 } from "../storage/agent-tasks.js";
-import {
-  handleRemoteAgentNotification,
-  NOTIFICATION_TOKEN_HEADER,
-  NOTIFICATIONS_PATH
-} from "./remote.js";
+import { NOTIFICATION_TOKEN_HEADER } from "@dynamicagents/g2a-protocol";
+import { handleAgentCallback } from "./callback.js";
+import { NOTIFICATIONS_PATH } from "./path.js";
 import type { AgentReply, ReplyRef } from "../contract/index.js";
 import {
   installTestAdapter,
@@ -197,12 +195,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("handleRemoteAgentNotification", () => {
+describe("handleAgentCallback", () => {
   it("verifies the callback, delivers the reply, and completes the task", async () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("Hello from the agent"))
     );
 
@@ -219,7 +217,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("   "))
     );
 
@@ -237,7 +235,7 @@ describe("handleRemoteAgentNotification", () => {
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
     await markAgentTaskCanceled(NTOK);
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("Too late — I finished anyway"))
     );
 
@@ -272,7 +270,7 @@ describe("handleRemoteAgentNotification", () => {
       });
       const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-      const res = await handleRemoteAgentNotification(
+      const res = await handleAgentCallback(
         callbackRequest(bearer, NTOK, task)
       );
 
@@ -292,7 +290,7 @@ describe("handleRemoteAgentNotification", () => {
       aud: "https://evil.test/hook"
     });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("hi"))
     );
 
@@ -309,7 +307,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key); // JWKS still serves the real pinned key
     const bearer = await signJwt(attacker, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("hi"))
     );
 
@@ -330,7 +328,7 @@ describe("handleRemoteAgentNotification", () => {
       body: JSON.stringify({ notAnEnvelope: true })
     });
 
-    const res = await handleRemoteAgentNotification(req);
+    const res = await handleAgentCallback(req);
 
     expect(res.status).toBe(400);
     expect(posts()).toHaveLength(0);
@@ -353,7 +351,7 @@ describe("handleRemoteAgentNotification", () => {
       body: JSON.stringify({ task: { id: "task-1", contextId: "c1" } })
     });
 
-    const res = await handleRemoteAgentNotification(req);
+    const res = await handleAgentCallback(req);
 
     expect(res.status).toBe(400);
     expect(posts()).toHaveLength(0);
@@ -366,7 +364,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(
         bearer,
         NTOK,
@@ -392,7 +390,7 @@ describe("handleRemoteAgentNotification", () => {
     // No status.message → no messageId to deduplicate an at-least-once retry on.
     const noIdTask = buildTask({ state: TaskState.TASK_STATE_WORKING });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, noIdTask)
     );
 
@@ -407,7 +405,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         bearer,
         NTOK,
@@ -418,7 +416,7 @@ describe("handleRemoteAgentNotification", () => {
       )
     );
     // Same messageId again (at-least-once retry) → not re-posted.
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         bearer,
         NTOK,
@@ -429,7 +427,7 @@ describe("handleRemoteAgentNotification", () => {
       )
     );
     // Distinct messageId → posted.
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         bearer,
         NTOK,
@@ -453,7 +451,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         bearer,
         NTOK,
@@ -463,7 +461,7 @@ describe("handleRemoteAgentNotification", () => {
         })
       )
     );
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("final answer"))
     );
 
@@ -479,7 +477,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       envelopeRequest(
         bearer,
         NTOK,
@@ -492,7 +490,7 @@ describe("handleRemoteAgentNotification", () => {
         )
       )
     );
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       envelopeRequest(
         bearer,
         NTOK,
@@ -515,7 +513,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       rawCallbackRequest(bearer, NTOK, {
         artifactUpdate: {
           taskId: "task-1",
@@ -537,7 +535,7 @@ describe("handleRemoteAgentNotification", () => {
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
     const failed = buildTask({ state: TaskState.TASK_STATE_FAILED });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, failed)
     );
 
@@ -561,7 +559,7 @@ describe("handleRemoteAgentNotification", () => {
       messageId: "f1"
     });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, failed)
     );
 
@@ -581,7 +579,7 @@ describe("handleRemoteAgentNotification", () => {
       messageId: "r1"
     });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, rejected)
     );
 
@@ -601,7 +599,7 @@ describe("handleRemoteAgentNotification", () => {
       messageId: "c1"
     });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, completed)
     );
 
@@ -622,7 +620,7 @@ describe("handleRemoteAgentNotification", () => {
       messageId: "x1"
     });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, canceled)
     );
 
@@ -640,7 +638,7 @@ describe("handleRemoteAgentNotification", () => {
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
     const canceled = buildTask({ state: TaskState.TASK_STATE_CANCELED });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, canceled)
     );
 
@@ -653,7 +651,7 @@ describe("handleRemoteAgentNotification", () => {
     stubFetch(key);
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, "nope", makeTask("hi"))
     );
     expect(res.status).toBe(404);
@@ -665,7 +663,7 @@ describe("handleRemoteAgentNotification", () => {
     await completeAgentTask(NTOK); // pretend a prior callback already ran
     const bearer = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(bearer, NTOK, makeTask("hi"))
     );
     expect(res.status).toBe(200);
@@ -679,12 +677,12 @@ describe("handleRemoteAgentNotification", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(makeTask("hi"))
     });
-    const res = await handleRemoteAgentNotification(req);
+    const res = await handleAgentCallback(req);
     expect(res.status).toBe(401);
   });
 });
 
-describe("handleRemoteAgentNotification — a built-in's callback", () => {
+describe("handleAgentCallback — a built-in's callback", () => {
   /**
    * The bearer a built-in signs: the built-ins' own key, naming the `jku`
    * their card advertises on this origin.
@@ -712,7 +710,7 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
     stubFetch(key);
     await adminTask("builtin-ok");
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(
         await builtinBearer(),
         "builtin-ok",
@@ -733,7 +731,7 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
     await adminTask("builtin-forged");
     const other = await makeKey("not-ours");
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(
         // Our `jku` and our `kid`, so only the signature is wrong.
         await signJwt(other, {
@@ -758,7 +756,7 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
     stubFetch(key);
     await adminTask("builtin-jku");
 
-    const res = await handleRemoteAgentNotification(
+    const res = await handleAgentCallback(
       callbackRequest(
         await builtinBearer(JKU),
         "builtin-jku",
@@ -778,7 +776,7 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
     await setAdminIconUrl("https://gw.example.com/icons/admin/abc123.jpg");
     await adminTask("admin-ws-token", "C-admin");
 
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         await builtinBearer(),
         "admin-ws-token",
@@ -797,7 +795,7 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
     stubFetch(key);
     await adminTask("admin-plain-token", "C-admin");
 
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         await builtinBearer(),
         "admin-plain-token",
@@ -815,7 +813,7 @@ describe("handleRemoteAgentNotification — a built-in's callback", () => {
     await adminTask("builtin-sanitize");
 
     // A built-in still relays untrusted model output.
-    await handleRemoteAgentNotification(
+    await handleAgentCallback(
       callbackRequest(
         await builtinBearer(),
         "builtin-sanitize",

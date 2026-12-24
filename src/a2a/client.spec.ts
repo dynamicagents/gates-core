@@ -19,11 +19,8 @@ import {
   makeTask,
   userMessage as buildUserMessage
 } from "../../test/helpers/a2a.js";
-import { A2A_ERROR_CODE } from "@a2a-js/sdk/errors";
-import { classifyA2AError, isPermanentProtocolError } from "./errors.js";
 
-// The remote A2A client, and the error classifier every one of its calls is
-// read through.
+// The A2A client that sends to an agent and cancels its tasks.
 
 const ENDPOINT = "https://remote.example.com/a2a";
 /** Which agent at that endpoint — one endpoint may serve several. */
@@ -122,6 +119,7 @@ function stubRemote(taskId: string, calls: Captured[]) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("sendA2ARemote — async remote accept", () => {
@@ -255,11 +253,7 @@ describe("sendA2ARemote — A2A protocol refusals", () => {
         userMessage("hi"),
         PUSH
       );
-      expect(out).toEqual({
-        kind: "protocol_error",
-        code,
-        reason: expect.any(String)
-      });
+      expect(out).toEqual({ kind: "protocol_error", code });
     }
   );
 
@@ -310,9 +304,7 @@ describe("a redirect from the agent's endpoint", () => {
     await expect(
       sendA2ARemote(target, userMessage("hi"), PUSH)
     ).rejects.toThrow(`redirect (HTTP ${status})`);
-    expect(await cancelA2ARemote(target, "task-9")).toMatchObject({
-      kind: "error"
-    });
+    expect(await cancelA2ARemote(target, "task-9")).toBe(false);
 
     expect(fetchMock.mock.calls.map(([, init]) => init?.redirect)).toEqual([
       "manual",
@@ -348,10 +340,47 @@ describe("sendA2ARemote — accept timeout", () => {
       )
     ).rejects.toThrow(/accept aborted/);
   });
+
+  it("aborts a response whose body never ends", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("{"));
+            init?.signal?.addEventListener("abort", () =>
+              controller.error(new Error("body aborted"))
+            );
+          }
+        });
+        return new Response(body, {
+          headers: { "content-type": "application/json" }
+        });
+      })
+    );
+    await expect(
+      sendA2ARemote(
+        {
+          endpoint: ENDPOINT,
+          authToken: "t",
+          tenant: TENANT,
+          acceptTimeoutMs: 50
+        },
+        userMessage("hi"),
+        PUSH
+      )
+    ).rejects.toThrow();
+  }, 2_000);
 });
 
-describe("cancelA2ARemote — A2A tasks/cancel", () => {
-  it("returns canceled with the updated task on success", async () => {
+describe("cancelA2ARemote: A2A tasks/cancel", () => {
+  const cancel = () =>
+    cancelA2ARemote(
+      { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
+      "task-9"
+    );
+
+  it("has stopped a task the agent answers with", async () => {
     const canceled = makeTask({
       id: "task-9",
       contextId: "C1:T1",
@@ -359,51 +388,31 @@ describe("cancelA2ARemote — A2A tasks/cancel", () => {
     });
     // `CancelTask` returns the Task itself (not a payload envelope), as protoJSON.
     stubRemoteRpc((id) => rpcResult(id, Task.toJSON(canceled)));
-
-    const out = await cancelA2ARemote(
-      { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
-      "task-9"
-    );
-    expect(out.kind).toBe("canceled");
-    if (out.kind === "canceled") {
-      expect(out.task.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
-    }
+    expect(await cancel()).toBe(true);
   });
 
-  it("maps -32002 to not_cancelable (already terminal)", async () => {
-    stubRemoteRpc((id) => rpcError(id, -32002));
-    const out = await cancelA2ARemote(
-      { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
-      "task-9"
-    );
-    expect(out).toEqual({ kind: "not_cancelable" });
+  it.each([
+    [-32002, "already over", true],
+    [-32001, "not a task it has", true],
+    [-32004, "does not implement cancellation", false],
+    [-32603, "failed inside the agent", false]
+  ])("reads %i (%s) as stopped: %s", async (code, _why, stopped) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    stubRemoteRpc((id) => rpcError(id, code, "boom"));
+    expect(await cancel()).toBe(stopped);
+    // A stop that did not take is the one worth finding in the logs.
+    expect(logged).toHaveBeenCalledTimes(stopped ? 0 : 1);
   });
 
-  it("maps -32001 to not_found (idempotent no-op)", async () => {
-    stubRemoteRpc((id) => rpcError(id, -32001));
-    const out = await cancelA2ARemote(
-      { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
-      "task-9"
+  it("has not stopped a task whose agent cannot be reached", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      })
     );
-    expect(out).toEqual({ kind: "not_found" });
-  });
-
-  it("maps -32004 to unsupported (agent doesn't implement cancel)", async () => {
-    stubRemoteRpc((id) => rpcError(id, -32004));
-    const out = await cancelA2ARemote(
-      { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
-      "task-9"
-    );
-    expect(out).toEqual({ kind: "unsupported" });
-  });
-
-  it("maps any other error code to error", async () => {
-    stubRemoteRpc((id) => rpcError(id, -32603, "boom"));
-    const out = await cancelA2ARemote(
-      { endpoint: ENDPOINT, authToken: "t", tenant: TENANT },
-      "task-9"
-    );
-    expect(out.kind).toBe("error");
+    expect(await cancel()).toBe(false);
   });
 });
 
@@ -436,95 +445,5 @@ describe("sanitizeAgentReply — untrusted reply hardening", () => {
     expect(sanitizeAgentReply("ping @channel and @everyone")).toBe(
       "ping channel and everyone"
     );
-  });
-});
-
-/**
- * The classifier duck-types `envelopeCode` rather than using `instanceof`,
- * because `@a2a-js/sdk/client` and `@a2a-js/sdk/errors` are separately bundled
- * and each carries its own copy of the error hierarchy. These tests therefore
- * construct error-shaped objects directly — that is exactly the contract.
- */
-function protocolError(code: number, reason?: string): Error {
-  const err = Object.assign(new Error("refused"), { envelopeCode: code });
-  return reason ? Object.assign(err, { reason }) : err;
-}
-
-describe("classifyA2AError", () => {
-  it("classifies a JSON-RPC error envelope as protocol, keeping the code", () => {
-    const out = classifyA2AError(
-      protocolError(
-        A2A_ERROR_CODE.VERSION_NOT_SUPPORTED,
-        "VERSION_NOT_SUPPORTED"
-      )
-    );
-    expect(out).toEqual({
-      kind: "protocol",
-      code: -32009,
-      reason: "VERSION_NOT_SUPPORTED",
-      message: "refused"
-    });
-  });
-
-  it("falls back to UNKNOWN when the SDK left no usable reason", () => {
-    // `JsonRpcTransportError` (every code without a semantic twin) is exactly
-    // this shape — which is why `reason` must never be branched on.
-    const out = classifyA2AError(
-      protocolError(A2A_ERROR_CODE.METHOD_NOT_FOUND)
-    );
-    expect(out).toMatchObject({
-      kind: "protocol",
-      code: -32601,
-      reason: "UNKNOWN"
-    });
-  });
-
-  it("classifies a plain Error as transport", () => {
-    expect(classifyA2AError(new Error("ECONNREFUSED"))).toEqual({
-      kind: "transport",
-      message: "ECONNREFUSED"
-    });
-  });
-
-  it("treats a non-numeric envelopeCode as transport, not protocol", () => {
-    // A string code would otherwise sail through a truthiness check and be
-    // switched on as if it were a real A2A verdict.
-    const out = classifyA2AError(
-      Object.assign(new Error("weird"), { envelopeCode: "-32009" })
-    );
-    expect(out).toEqual({ kind: "transport", message: "weird" });
-  });
-
-  it("survives non-Error throwables", () => {
-    expect(classifyA2AError(null)).toEqual({
-      kind: "transport",
-      message: "null"
-    });
-    expect(classifyA2AError("boom")).toEqual({
-      kind: "transport",
-      message: "boom"
-    });
-  });
-});
-
-describe("isPermanentProtocolError", () => {
-  it("treats INTERNAL_ERROR as retryable — it is a fault, not a verdict", () => {
-    expect(isPermanentProtocolError(A2A_ERROR_CODE.INTERNAL_ERROR)).toBe(false);
-  });
-
-  it("treats every request-verdict code as permanent", () => {
-    for (const code of [
-      A2A_ERROR_CODE.VERSION_NOT_SUPPORTED,
-      A2A_ERROR_CODE.INVALID_PARAMS,
-      A2A_ERROR_CODE.UNSUPPORTED_OPERATION,
-      A2A_ERROR_CODE.PUSH_NOTIFICATION_NOT_SUPPORTED,
-      A2A_ERROR_CODE.CONTENT_TYPE_NOT_SUPPORTED,
-      A2A_ERROR_CODE.EXTENSION_SUPPORT_REQUIRED,
-      A2A_ERROR_CODE.METHOD_NOT_FOUND,
-      A2A_ERROR_CODE.PARSE_ERROR,
-      A2A_ERROR_CODE.INVALID_REQUEST
-    ]) {
-      expect(isPermanentProtocolError(code)).toBe(true);
-    }
   });
 });

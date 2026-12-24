@@ -3,8 +3,7 @@ import {
   TaskState,
   taskStateToJSON,
   type Message,
-  type Part,
-  type Task
+  type Part
 } from "@a2a-js/sdk";
 
 /**
@@ -113,18 +112,4 @@ export function partsText(parts: Part[] | undefined): string {
     if (part.content?.$case === "text") out += part.content.value;
   }
   return out.trim();
-}
-
-/** The plain-text content of an inbound A2A message (what the user said). */
-export function textOf(message: Message): string {
-  return partsText(message.parts);
-}
-
-/**
- * Whether a `SendMessage` result is the immediate Message form rather than a
- * Task. v1.0 dropped the `kind` discriminator from both types, so the two are
- * told apart structurally — only a `Message` carries a `messageId`.
- */
-export function isMessageResult(result: Message | Task): result is Message {
-  return "messageId" in result;
 }

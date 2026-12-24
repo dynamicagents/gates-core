@@ -70,21 +70,17 @@ export function snapshotOf(response: StreamResponse): TaskSnapshot | null {
 }
 
 /**
- * Parse an untrusted push-notification body into a {@link StreamResponse}.
- * v1.0 senders POST the protobuf-JSON encoding of the envelope, so the parse
- * goes through the generated `fromJSON` (which normalizes enum names to their
- * numeric members and part shapes to the `$case` oneof) rather than a cast.
- * Returns `null` when the body is not a recognizable envelope.
+ * Read an untrusted push body into a {@link TaskSnapshot}. v1.0 senders write it
+ * as the protobuf-JSON of a {@link StreamResponse}, so it goes through the
+ * generated decoder rather than a cast. Null when it is not one, or carries no
+ * task state.
  */
-export function parseStreamResponse(body: unknown): StreamResponse | null {
-  if (!body || typeof body !== "object") return null;
-  let parsed: StreamResponse;
+export function readSnapshot(body: unknown): TaskSnapshot | null {
   try {
-    parsed = StreamResponse.fromJSON(body);
+    return snapshotOf(StreamResponse.fromJSON(body));
   } catch {
     return null;
   }
-  return parsed.payload ? parsed : null;
 }
 
 /**

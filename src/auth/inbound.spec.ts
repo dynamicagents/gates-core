@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { verifyAgentCallbackToken, AgentCallbackAuthError } from "./inbound.js";
+import { resolveSigningKey } from "../a2a/signing-keys.js";
+import { verifyAgentCallbackToken } from "./inbound.js";
 import { makeKey, stubJwks, signJwt } from "../../test/helpers/auth.js";
 
 const JKU = "https://agent.example.com/.well-known/jwks.json";
@@ -8,7 +9,12 @@ const AUD = "https://gw.example.com/a2a/notifications";
 const SUB = "custom:0:remote";
 const DOMAINS = ["agent.example.com"];
 
-const pin = { cardSigningJku: JKU, cardSigningKid: KID };
+const verify = (token: string) =>
+  verifyAgentCallbackToken(
+    token,
+    { jku: JKU, kid: KID, key: () => resolveSigningKey(JKU, KID, DOMAINS) },
+    AUD
+  );
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -18,12 +24,7 @@ describe("verifyAgentCallbackToken", () => {
     stubJwks(JKU, [key.publicJwk]);
     const token = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    const payload = await verifyAgentCallbackToken({
-      token,
-      pin,
-      audience: AUD,
-      allowedDomains: DOMAINS
-    });
+    const payload = await verify(token);
     expect(payload.aud).toBe(AUD);
     expect(payload.sub).toBe(SUB);
   });
@@ -37,14 +38,7 @@ describe("verifyAgentCallbackToken", () => {
       aud: "https://evil.example.com/hook"
     });
 
-    await expect(
-      verifyAgentCallbackToken({
-        token,
-        pin,
-        audience: AUD,
-        allowedDomains: DOMAINS
-      })
-    ).rejects.toThrow(AgentCallbackAuthError);
+    await expect(verify(token)).rejects.toThrow(/"aud"/);
   });
 
   it("rejects a token whose header key does not match the pin (kid)", async () => {
@@ -52,14 +46,7 @@ describe("verifyAgentCallbackToken", () => {
     stubJwks(JKU, [key.publicJwk]);
     const token = await signJwt(key, { jku: JKU, sub: SUB, aud: AUD });
 
-    await expect(
-      verifyAgentCallbackToken({
-        token,
-        pin,
-        audience: AUD,
-        allowedDomains: DOMAINS
-      })
-    ).rejects.toThrow(/pinned signing key/);
+    await expect(verify(token)).rejects.toThrow(/pinned signing key/);
   });
 
   it("rejects a token signed by a different key than the pinned JWKS serves", async () => {
@@ -68,14 +55,7 @@ describe("verifyAgentCallbackToken", () => {
     stubJwks(JKU, [pinnedKey.publicJwk]); // JWKS serves the real key
     const token = await signJwt(attackerKey, { jku: JKU, sub: SUB, aud: AUD }); // signed by attacker
 
-    await expect(
-      verifyAgentCallbackToken({
-        token,
-        pin,
-        audience: AUD,
-        allowedDomains: DOMAINS
-      })
-    ).rejects.toThrow(AgentCallbackAuthError);
+    await expect(verify(token)).rejects.toThrow(/signature/);
   });
 
   it("rejects a stale token (iat too old)", async () => {
@@ -90,13 +70,6 @@ describe("verifyAgentCallbackToken", () => {
       expiresIn: "3h"
     });
 
-    await expect(
-      verifyAgentCallbackToken({
-        token,
-        pin,
-        audience: AUD,
-        allowedDomains: DOMAINS
-      })
-    ).rejects.toThrow(AgentCallbackAuthError);
+    await expect(verify(token)).rejects.toThrow(/"iat"/);
   });
 });

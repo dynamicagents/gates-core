@@ -920,6 +920,5 @@ export async function cancelAgentTask(
     if (!(err instanceof InvalidEndpointError)) throw err;
     return false;
   }
-  const outcome = await cancelA2ARemote(target, taskId);
-  return outcome.kind !== "unsupported" && outcome.kind !== "error";
+  return cancelA2ARemote(target, taskId);
 }

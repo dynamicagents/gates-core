@@ -1,19 +1,15 @@
 import {
   ClientFactory,
-  ClientFactoryOptions,
   JsonRpcTransportFactory,
   type Client
 } from "@a2a-js/sdk/client";
 import { A2A_ERROR_CODE } from "@a2a-js/sdk/errors";
-import type {
-  Message,
-  SendMessageRequest,
-  Task,
-  TaskPushNotificationConfig
+import {
+  A2A_PROTOCOL_VERSION,
+  AgentCard,
+  type Message,
+  type TaskPushNotificationConfig
 } from "@a2a-js/sdk";
-import { buildAgentCard } from "./card.js";
-import { isMessageResult } from "./parts.js";
-import { classifyA2AError, isPermanentProtocolError } from "./errors.js";
 import { adapter } from "../worker/install.js";
 
 /**
@@ -25,7 +21,7 @@ import { adapter } from "../worker/install.js";
  */
 export interface A2ARemoteTarget {
   endpoint: string;
-  authToken?: string;
+  authToken: string;
   /**
    * Which agent at `endpoint` to address — the remote refuses a request that
    * names none, since one endpoint may serve several and none is the default.
@@ -59,40 +55,31 @@ const ACCEPT_TIMEOUT_MS = 30_000;
 const MAX_REPLY_CHARS = 16_000;
 
 /**
- * Build a `fetchImpl` for a target: injects the gate JWT as a Bearer token
- * on every request and enforces the short accept timeout, over `transport` when
- * the target has one.
+ * The `fetch` a target's requests go through: the gate JWT as a Bearer token on
+ * each, over `transport` when the target has one. The timeout covers the
+ * response's body as well as its headers.
  *
  * A redirect is refused, not followed: the approved-domain check ran on the
  * endpoint alone, and a 307 would send the message on to a host it never saw.
  */
-function remoteFetchImpl(
-  authToken?: string,
-  timeoutMs = ACCEPT_TIMEOUT_MS,
-  transport: typeof fetch = fetch
-): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+function targetFetch(target: A2ARemoteTarget): typeof fetch {
+  const { transport = fetch, acceptTimeoutMs = ACCEPT_TIMEOUT_MS } = target;
+  return (async (input: RequestInfo, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
-    if (authToken) headers.set("authorization", `Bearer ${authToken}`);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await transport(input as RequestInfo, {
-        ...init,
-        headers,
-        // Workers has no `"error"` mode, so the refusal is ours to make below.
-        redirect: "manual",
-        signal: controller.signal
-      });
-      if (res.status >= 300 && res.status < 400) {
-        throw new Error(
-          `the agent's endpoint answered with a redirect (HTTP ${res.status}), which the gate does not follow`
-        );
-      }
-      return res;
-    } finally {
-      clearTimeout(timer);
+    headers.set("authorization", `Bearer ${target.authToken}`);
+    const res = await transport(input, {
+      ...init,
+      headers,
+      // Workers has no `"error"` mode, so the refusal is ours to make below.
+      redirect: "manual",
+      signal: AbortSignal.timeout(acceptTimeoutMs)
+    });
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error(
+        `the agent's endpoint answered with a redirect (HTTP ${res.status}), which the gate does not follow`
+      );
     }
+    return res;
   }) as typeof fetch;
 }
 
@@ -134,148 +121,57 @@ export function sanitizeAgentReply(text: string): string {
  * target, the stored row and the `aud` one value, and costs one fewer network
  * round trip per turn.
  */
-async function buildRemoteClient(target: A2ARemoteTarget): Promise<Client> {
-  const options = ClientFactoryOptions.createFrom(
-    ClientFactoryOptions.default,
-    {
-      transports: [
-        new JsonRpcTransportFactory({
-          fetchImpl: remoteFetchImpl(
-            target.authToken,
-            target.acceptTimeoutMs,
-            target.transport
-          )
-        })
+function buildRemoteClient(target: A2ARemoteTarget): Promise<Client> {
+  return new ClientFactory({
+    transports: [
+      new JsonRpcTransportFactory({ fetchImpl: targetFetch(target) })
+    ]
+  }).createFromAgentCard(
+    AgentCard.fromJSON({
+      supportedInterfaces: [
+        {
+          url: target.endpoint,
+          protocolBinding: "JSONRPC",
+          protocolVersion: A2A_PROTOCOL_VERSION
+        }
       ]
-    }
-  );
-  const factory = new ClientFactory(options);
-  return factory.createFromAgentCard(
-    buildAgentCard({
-      name: "Remote",
-      description: "remote agent at its registered endpoint",
-      url: target.endpoint,
-      tenant: target.tenant,
-      pushNotifications: true
     })
   );
 }
 
 /**
- * Build the v1.0 `SendMessageRequest` for a dispatch or a continuation.
+ * The code of the JSON-RPC error an agent answered with, or null when nothing
+ * spoke A2A (DNS, TLS, a timeout, a 5xx), which is worth retrying.
  *
- * `returnImmediately: true` is v1.0's replacement for v0.3's `blocking: false`
- * (the semantics are inverted): the agent must answer as soon as it has
- * accepted the turn — the initial `submitted` Task, carrying the real
- * SDK-assigned task id — instead of holding the request open until generation
- * finishes. The reply arrives later on the push-notification callback, so no
- * gate request ever blocks on a model.
- *
- * `tenant` names which agent at the endpoint the turn is for. A host may serve
- * several over one endpoint, so the endpoint alone does not identify one, and
- * spec §8.3.2 requires the value the selected interface declared — which is
- * what registration recorded on the agent row.
+ * Read off the error rather than tested with `instanceof`: the SDK bundles
+ * `/client` and `/errors` separately, each with its own copy of the error
+ * classes, so the one the client throws is never the one importable here.
  */
-function sendRequest(
-  message: Message,
-  taskPushNotificationConfig: TaskPushNotificationConfig,
-  tenant: string
-): SendMessageRequest {
-  return {
-    tenant,
-    message,
-    configuration: {
-      acceptedOutputModes: ["text/plain"],
-      taskPushNotificationConfig,
-      historyLength: undefined,
-      returnImmediately: true
-    },
-    metadata: undefined
-  };
+function a2aErrorCode(err: unknown): number | null {
+  const code = (err as { envelopeCode?: unknown } | null)?.envelopeCode;
+  return typeof code === "number" ? code : null;
 }
 
-/** Result of accepting a message onto an A2A agent's task queue. */
+/** How sending a message to an agent ended. A transport failure throws. */
 export type A2AAccept =
-  | {
-      /** Remote accepted the turn and returned its Task id. */
-      kind: "accepted";
-      taskId: string;
-    }
-  | {
-      /** Remote omitted the required async Task acceptance/id. */
-      kind: "contract_violation";
-    }
-  | {
-      /**
-       * The agent answered with a deterministic A2A protocol refusal — a
-       * JSON-RPC error envelope with any code but `INTERNAL_ERROR`. Retrying is
-       * pointless (see {@link isPermanentProtocolError}), so this is returned
-       * rather than thrown: the caller turns it into a specific user-facing
-       * notice instead of letting a workflow step retry into a generic
-       * "unreachable".
-       */
-      kind: "protocol_error";
-      code: number;
-      reason: string;
-    };
+  /** The agent took the turn onto this task. */
+  | { kind: "accepted"; taskId: string }
+  /** It answered with no Task, or one without an id. */
+  | { kind: "contract_violation" }
+  /** It understood the request and refused it, so sending it again is pointless. */
+  | { kind: "protocol_error"; code: number };
 
 /**
- * Run one `sendMessage` and fold a permanent protocol refusal into the
- * {@link A2AAccept} union. Transport faults and `INTERNAL_ERROR` rethrow
- * unchanged so the caller's retry path is untouched.
+ * Send one message to an agent and return as soon as it has taken it.
  *
- * Only the send itself is wrapped — client construction (card discovery over
- * HTTP for a remote) stays outside, since a discovery failure is a transport
- * fault that must remain retryable.
- */
-async function acceptOrProtocolError(
-  send: () => Promise<Awaited<ReturnType<Client["sendMessage"]>>>,
-  message: Message
-): Promise<A2AAccept> {
-  try {
-    return acceptedTask(await send(), message);
-  } catch (err) {
-    const info = classifyA2AError(err);
-    if (info.kind === "protocol" && isPermanentProtocolError(info.code)) {
-      console.error("[a2a] agent refused the request with an A2A error", {
-        contextId: message.contextId,
-        code: info.code,
-        reason: info.reason,
-        message: info.message
-      });
-      return { kind: "protocol_error", code: info.code, reason: info.reason };
-    }
-    // Rethrow the *original* error object, not a wrapper: the unreachable notice
-    // surfaces `err.message` to the user and the stack is what makes a transport
-    // fault diagnosable in logs.
-    throw err;
-  }
-}
-
-function acceptedTask(
-  result: Awaited<ReturnType<Client["sendMessage"]>>,
-  message: Message
-): A2AAccept {
-  if (!isMessageResult(result) && result.id.trim().length > 0) {
-    return { kind: "accepted", taskId: result.id };
-  }
-  console.error(
-    "[a2a] agent accept response missing required Task acceptance " +
-      "(submitted/working Task with non-empty id); push-notification contract " +
-      "not honored",
-    { contextId: message.contextId }
-  );
-  return { kind: "contract_violation" };
-}
-
-/**
- * Send one A2A message to a **remote** agent for asynchronous processing. The
- * gate supplies a `pushNotificationConfig` (webhook URL + validation token);
- * the remote MUST return immediately with a `submitted`/`working` Task and later
- * POST the terminal Task back to the webhook. We only wait for — and return — the
- * accept, never the generation. If the remote response does not contain the
- * required Task acceptance (including a non-empty Task id), we log and return a
- * contract-violation outcome for the caller to surface.
+ * `returnImmediately: true` is v1.0's replacement for v0.3's `blocking: false`:
+ * the agent answers with the `submitted` Task, and its reply arrives later on
+ * the push callback, so no gate request ever waits on a model.
+ *
+ * An error envelope is a verdict about the request and is returned, for the
+ * caller to say what is wrong. `INTERNAL_ERROR` is the one code that describes
+ * a fault inside the agent instead, so it throws like a transport failure and
+ * is retried.
  */
 export async function sendA2ARemote(
   target: A2ARemoteTarget,
@@ -283,71 +179,72 @@ export async function sendA2ARemote(
   taskPushNotificationConfig: TaskPushNotificationConfig
 ): Promise<A2AAccept> {
   const client = await buildRemoteClient(target);
-  return acceptOrProtocolError(
-    () =>
-      client.sendMessage(
-        sendRequest(message, taskPushNotificationConfig, target.tenant)
-      ),
-    message
-  );
+  const { contextId } = message;
+  try {
+    const result = await client.sendMessage({
+      tenant: target.tenant,
+      message,
+      configuration: {
+        acceptedOutputModes: ["text/plain"],
+        taskPushNotificationConfig,
+        historyLength: undefined,
+        returnImmediately: true
+      },
+      metadata: undefined
+    });
+    // Only a `Message` carries a `messageId`; v1.0 dropped the discriminator.
+    if (!("messageId" in result) && result.id.trim()) {
+      return { kind: "accepted", taskId: result.id };
+    }
+    console.error("[a2a] agent accepted without a Task id", { contextId });
+    return { kind: "contract_violation" };
+  } catch (err) {
+    const code = a2aErrorCode(err);
+    // The original error, not a wrapper: its message reaches the user.
+    if (code === null || code === A2A_ERROR_CODE.INTERNAL_ERROR) throw err;
+    console.error("[a2a] agent refused the request", {
+      contextId,
+      code,
+      err: err instanceof Error ? err.message : String(err)
+    });
+    return { kind: "protocol_error", code };
+  }
 }
 
 /**
- * Outcome of asking a remote agent to cancel a task (A2A `tasks/cancel`).
- * Cancellation is *attempted*, not guaranteed (A2A §7.5): the terminal outcomes
- * below all mean "stop trying" from the gate's side.
- * - `canceled`      — the agent transitioned the task to a terminal `canceled`.
- * - `not_cancelable`— the task was already terminal (e.g. it just completed);
- *                     `TaskNotCancelableError` (-32002). Idempotent no-op.
- * - `not_found`     — the agent has no such task (-32001). Idempotent no-op.
- * - `unsupported`   — the agent doesn't implement cancellation (-32004); the task
- *                     keeps running and the gate should say so.
- * - `error`         — transport/other failure; the caller may surface or retry.
- */
-export type CancelOutcome =
-  | { kind: "canceled"; task: Task }
-  | { kind: "not_cancelable" }
-  | { kind: "not_found" }
-  | { kind: "unsupported" }
-  | { kind: "error"; message: string };
-
-/**
- * Ask a **remote** agent to cancel a task via the standard A2A `tasks/cancel`
- * method. Synchronous by contract — the agent returns the updated Task
- * immediately — so the gate self-reconciles from this response and does NOT
- * wait for a push callback (a conformant agent sends none after cancellation).
- * The SDK maps A2A error codes to typed errors, which we fold into a
- * {@link CancelOutcome} the caller can act on without touching the SDK surface.
+ * Ask an agent to cancel a task. Returns whether it has stopped: canceled, over
+ * already, or a task it does not have. False means it does not implement
+ * cancellation, or the request failed, and the task may run on (A2A §7.5:
+ * cancellation is attempted, not guaranteed).
+ *
+ * Its answer is final: a conformant agent sends no push callback after a
+ * cancellation.
  */
 export async function cancelA2ARemote(
   target: A2ARemoteTarget,
   taskId: string
-): Promise<CancelOutcome> {
+): Promise<boolean> {
   const client = await buildRemoteClient(target);
   try {
-    const task = await client.cancelTask({
+    await client.cancelTask({
       tenant: target.tenant,
       id: taskId,
       metadata: undefined
     });
-    return { kind: "canceled", task };
+    return true;
   } catch (err) {
-    const info = classifyA2AError(err);
-    if (info.kind === "protocol") {
-      switch (info.code) {
-        case A2A_ERROR_CODE.TASK_NOT_CANCELABLE:
-          return { kind: "not_cancelable" };
-        case A2A_ERROR_CODE.TASK_NOT_FOUND:
-          return { kind: "not_found" };
-        case A2A_ERROR_CODE.UNSUPPORTED_OPERATION:
-          return { kind: "unsupported" };
-      }
+    const code = a2aErrorCode(err);
+    if (
+      code === A2A_ERROR_CODE.TASK_NOT_CANCELABLE ||
+      code === A2A_ERROR_CODE.TASK_NOT_FOUND
+    ) {
+      return true;
     }
-    // Every other code falls through to `error` on purpose: only the three
-    // outcomes above say the agent has stopped or never will, and anything else
-    // leaves it possibly still running. That changes what the user is told, not
-    // the ledger — `cancelTaskRow` has made the row terminal before this
-    // call, so a callback the agent still sends is dropped either way.
-    return { kind: "error", message: info.message };
+    console.error("[a2a] agent did not take the cancel", {
+      taskId,
+      code,
+      err: err instanceof Error ? err.message : String(err)
+    });
+    return false;
   }
 }

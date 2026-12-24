@@ -5,10 +5,7 @@
  * route is exported for an adapter that builds its own.
  */
 
-export {
-  NOTIFICATIONS_PATH,
-  NOTIFICATION_TOKEN_HEADER,
-  handleRemoteAgentNotification
-} from "./remote.js";
-export { TaskDeliveryValidationError, deliverTask } from "./shared.js";
+export { NOTIFICATIONS_PATH } from "./path.js";
+export { handleAgentCallback } from "./callback.js";
+export { TaskDeliveryValidationError, deliverTask } from "./deliver.js";
 export { deliverHitlRequest } from "./hitl.js";

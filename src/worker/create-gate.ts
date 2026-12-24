@@ -3,7 +3,7 @@ import { getPublicJwks } from "../auth/outbound.js";
 import type { GateAdapter } from "../contract/adapter.js";
 import type { GateEnv } from "../contract/env.js";
 import type { GateOptions } from "../contract/options.js";
-import { handleRemoteAgentNotification } from "../notifications/remote.js";
+import { handleAgentCallback } from "../notifications/callback.js";
 import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import { installGate } from "./install.js";
 
@@ -68,7 +68,7 @@ export function createGate<Env extends GateEnv>(
       // POSTs its A2A Task snapshots here. The handler authenticates the caller
       // against its pinned card key and per-task token before delivering.
       if (request.method === "POST" && url.pathname === NOTIFICATIONS_PATH) {
-        return handleRemoteAgentNotification(request);
+        return handleAgentCallback(request);
       }
 
       // The built-ins' own A2A endpoint. Dispatch normally reaches it

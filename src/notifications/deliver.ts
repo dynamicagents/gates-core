@@ -34,11 +34,11 @@ export class TaskDeliveryValidationError extends Error {}
  * the adapter's.
  */
 export async function deliverTask(
-  token: string,
   row: AgentTaskRow,
   agent: AgentRow,
   snapshot: TaskSnapshot
 ): Promise<void> {
+  const { token } = row;
   const state = snapshot.state;
   const text = sanitizeAgentReply(snapshotText(snapshot));
   const ref = { channelId: row.channelId, replyThreadId: row.replyThreadId };

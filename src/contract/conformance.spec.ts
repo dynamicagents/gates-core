@@ -606,7 +606,7 @@ describe("an adapter with no built-ins", () => {
 
     expect(res?.status).toBe(401);
     expect((await getAgentTaskByToken("tok-orphan"))?.lastError).toContain(
-      "declares no built-ins"
+      "no signing key for the agent"
     );
   });
 });
