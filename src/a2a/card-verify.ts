@@ -154,7 +154,11 @@ async function readCappedText(
   return new TextDecoder().decode(buf);
 }
 
-/** GET JSON with an abort timeout and a hard size cap (SSRF/DoS hardening). */
+/**
+ * GET JSON with an abort timeout and a hard size cap (SSRF/DoS hardening). A
+ * redirect is not followed, and so fails as any other non-2xx: the caller
+ * checked this URL against the approved domains, not where it points on to.
+ */
 async function fetchJsonCapped(url: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -162,6 +166,7 @@ async function fetchJsonCapped(url: string): Promise<unknown> {
     const res = await fetch(url, {
       method: "GET",
       headers: { accept: "application/json" },
+      redirect: "manual",
       signal: controller.signal
     });
     if (!res.ok) {
@@ -516,6 +521,8 @@ async function fetchExtendedAgentCard(
         method: "GetExtendedAgentCard",
         params: { tenant: tenantId }
       }),
+      // Not followed, as in `fetchJsonCapped`: only `endpoint` was checked.
+      redirect: "manual",
       signal: controller.signal
     });
     if (!res.ok) {

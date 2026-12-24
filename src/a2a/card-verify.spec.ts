@@ -5,6 +5,7 @@ import { buildAgentCard } from "./card.js";
 import {
   AgentCardVerificationError,
   canonicalCardPayload,
+  clearJwksCache,
   fetchAgentCard,
   verifyAgentCardSignature,
   verifyRemoteAgentEndpoint
@@ -344,6 +345,40 @@ describe("verifyRemoteAgentEndpoint", () => {
 
     expect(seen.at(-1)?.authorization).toBe("Bearer gw-token");
     expect(seen.at(-1)?.tenant).toBe("generic");
+  });
+
+  it("follows no redirect from the card, the key set or the endpoint", async () => {
+    // Each URL passed the approved-domain check; where it points on to did not.
+    const key = await makeKey("k1");
+    stubbedKeys = [key.publicJwk];
+    const host = {
+      stub: await signCard(baseCard(), key),
+      extended: await signCard(tenantCard("generic"), key)
+    };
+    stubHost(host);
+    await verify("generic");
+    const calls = vi.mocked(fetch).mock.calls;
+    const urls = calls.map(([input]) => String(input));
+    expect(new Set(urls).size).toBe(3);
+    // `fetch` follows unless told not to, and a stub cannot show it doing so.
+    for (const [, init] of calls) expect(init?.redirect).toBe("manual");
+
+    for (const redirected of new Set(urls)) {
+      clearJwksCache();
+      stubHost(host);
+      const serve = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+        url === redirected
+          ? new Response(null, {
+              status: 302,
+              headers: { location: "https://elsewhere.example.net/" }
+            })
+          : serve(url, init)
+      );
+      await expect(verify("generic")).rejects.toBeInstanceOf(
+        AgentCardVerificationError
+      );
+    }
   });
 
   it("resolves an endpoint on a path nobody supplied", async () => {

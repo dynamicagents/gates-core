@@ -292,6 +292,35 @@ describe("sendA2ARemote — A2A protocol refusals", () => {
   });
 });
 
+describe("a redirect from the agent's endpoint", () => {
+  // Followed, a 307 would re-send the message to a host no approved-domain
+  // check ever saw. The mode is asserted too: `fetch` follows by default, and a
+  // stub cannot show it doing so.
+  it.each([302, 307])("is refused, not followed (%i)", async (status) => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(null, {
+          status,
+          headers: { location: "https://elsewhere.example.net/a2a" }
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const target = { endpoint: ENDPOINT, authToken: "t", tenant: TENANT };
+
+    await expect(
+      sendA2ARemote(target, userMessage("hi"), PUSH)
+    ).rejects.toThrow(`redirect (HTTP ${status})`);
+    expect(await cancelA2ARemote(target, "task-9")).toMatchObject({
+      kind: "error"
+    });
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.redirect)).toEqual([
+      "manual",
+      "manual"
+    ]);
+  });
+});
+
 describe("sendA2ARemote — accept timeout", () => {
   it("aborts an accept that outlives the target's acceptTimeoutMs", async () => {
     // An agent that never answers: the request settles only when it is aborted.

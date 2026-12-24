@@ -62,6 +62,9 @@ const MAX_REPLY_CHARS = 16_000;
  * Build a `fetchImpl` for a target: injects the gate JWT as a Bearer token
  * on every request and enforces the short accept timeout, over `transport` when
  * the target has one.
+ *
+ * A redirect is refused, not followed: the approved-domain check ran on the
+ * endpoint alone, and a 307 would send the message on to a host it never saw.
  */
 function remoteFetchImpl(
   authToken?: string,
@@ -74,11 +77,19 @@ function remoteFetchImpl(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await transport(input as RequestInfo, {
+      const res = await transport(input as RequestInfo, {
         ...init,
         headers,
+        // Workers has no `"error"` mode, so the refusal is ours to make below.
+        redirect: "manual",
         signal: controller.signal
       });
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error(
+          `the agent's endpoint answered with a redirect (HTTP ${res.status}), which the gate does not follow`
+        );
+      }
+      return res;
     } finally {
       clearTimeout(timer);
     }
