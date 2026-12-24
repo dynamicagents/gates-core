@@ -78,10 +78,6 @@ export interface AgentRow {
   createdAt: number;
   updatedAt: number;
 }
-/**
- * Where an agent runs: `local` is one of this Worker's own core tenants (the
- * built-ins the adapter declares), `remote` is reached over HTTP at its endpoint.
- */
 export type NotifyOn = AgentRow["notifyOn"];
 
 /** What a new row is written with, every default already decided. */

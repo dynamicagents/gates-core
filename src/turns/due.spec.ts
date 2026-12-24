@@ -104,7 +104,11 @@ describe("a task past its deadline", () => {
     expect(noticesOf(adapter)).toEqual([
       "⏱️ *Agent alpha* didn't reply within the 1 second limit, so the gate stopped it. Any later reply will be discarded."
     ]);
-    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
+    // The stop's Workflow takes it off, and so may the alarm its end sets.
+    expect([...new Set(shownOn(adapter))]).toEqual([
+      "workStarted 1.1",
+      "workEnded 1.1"
+    ]);
   });
 
   it("is told of once, whether or not its agent takes the stop", async () => {

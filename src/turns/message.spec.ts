@@ -41,6 +41,7 @@ import {
   type TestAdapter
 } from "../../test/helpers/adapter.js";
 import { receiveTurn } from "./receive.js";
+import type { MessageWorkflowParams } from "./types.js";
 
 /**
  * One message, from the adapter handing it over to every agent it wakes having
@@ -101,6 +102,24 @@ describe("a message", () => {
 
     expect(await flows.messages.get()).toEqual([]);
     expect(adapter.calls).toEqual([]);
+  });
+
+  it("wakes a built-in where it is direct, and not in a channel", async () => {
+    const create = vi
+      .spyOn(env.MESSAGE_WORKFLOW, "create")
+      .mockResolvedValue({} as WorkflowInstance);
+
+    await receiveTurn(turnOf("1.1"));
+    await receiveTurn({ ...turnOf("1.2"), direct: true });
+
+    // Direct is not the admin channel, so the admin sleeps through both.
+    expect(
+      create.mock.calls.map(([start]) =>
+        (start?.params as MessageWorkflowParams).targets.map(
+          ({ agent }) => agent.name
+        )
+      )
+    ).toEqual([["alpha"], ["alpha", "onboarding"]]);
   });
 
   it("wakes by the routing text, and sends the text", async () => {
