@@ -165,12 +165,28 @@ describe("agent-tasks model", () => {
 
   it("sweeps only rows older than the cutoff", async () => {
     await createAgentTask(input("tok-d"));
+    await completeAgentTask("tok-d");
     // Fresh rows survive a 24h sweep...
     expect(await sweepStaleAgentTasks(24 * 60 * 60)).toBe(0);
     expect(await getAgentTaskByToken("tok-d")).not.toBeNull();
     // ...but a negative window (cutoff in the future) collects everything.
     expect(await sweepStaleAgentTasks(-10)).toBeGreaterThanOrEqual(1);
     expect(await getAgentTaskByToken("tok-d")).toBeNull();
+  });
+
+  it("keeps the row of a task still working, however old, until it is over", async () => {
+    // An agent's deadline can be longer than the retention.
+    const DAY = 24 * 60 * 60;
+    await updateAgent("remoteagent", { taskDeadlineSeconds: 3 * DAY });
+    await createAgentTask(input("tok-long"));
+    await registrySql(
+      `UPDATE da_agent_tasks SET created_at = created_at - ${2 * DAY},
+         expires_at = expires_at - ${2 * DAY}`
+    );
+
+    expect(await sweepStaleAgentTasks(DAY)).toBe(0);
+    expect(await completeAgentTask("tok-long")).toBe(true);
+    expect(await sweepStaleAgentTasks(DAY)).toBe(1);
   });
 
   describe("sweeping a task that asked a person something", () => {
@@ -180,7 +196,7 @@ describe("agent-tasks model", () => {
     const TTL = 60 * 60;
     const RETENTION = 61 * 60;
 
-    /** A task that started `secondsAgo`, and has only now shown a prompt. */
+    /** A task older than the retention, parked on a prompt shown only now. */
     async function oldTaskWithFreshPrompt(token: string, requestId: string) {
       await createAgentTask(input(token));
       await registrySql(
@@ -199,12 +215,14 @@ describe("agent-tasks model", () => {
         request: choiceForm(requestId),
         deadlineAt: Math.floor(Date.now() / 1000) + TTL
       });
+      await suspendForInput(token);
     }
 
     it("keeps the row while the prompt is open, however old the task", async () => {
       await oldTaskWithFreshPrompt("tok-open", "req-open");
       // Without the prompt the same row goes.
       await createAgentTask(input("tok-plain", { eventId: "Ev2" }));
+      await suspendForInput("tok-plain");
       await registrySql(
         "UPDATE da_agent_tasks SET created_at = unixepoch() - ? WHERE token = ?",
         RETENTION + 60,

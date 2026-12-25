@@ -273,6 +273,35 @@ describe("a prompt past its time", () => {
     expect((await getAgentTaskByToken(token))?.status).toBe("pending");
   });
 
+  it("leaves the task to its agent, however old, in the ring that sweeps", async () => {
+    await registerWoken(["alpha"], HOUR);
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const { token } = (await taskOf(turn, "alpha"))!;
+    await suspendForInput(token);
+    await createHitlForm({
+      requestId: "req-1",
+      token,
+      taskId: "task-alpha",
+      contextId: "ctx-1",
+      agentName: "alpha",
+      channelId: CHANNEL,
+      replyThreadId: null,
+      request: choiceForm("req-1"),
+      deadlineAt: Math.floor(Date.now() / 1000) + 300
+    });
+
+    await pass(31 * 24 * HOUR);
+    await registrySql(
+      "UPDATE da_hitl_forms SET deadline_at = deadline_at - 301"
+    );
+    await ring();
+
+    expect((await getHitlForm("req-1"))?.status).toBe("expired");
+    expect((await getAgentTaskByToken(token))?.status).toBe("pending");
+  });
+
   it("expires at it after an answer that could not be handed over", async () => {
     await registerWoken(["alpha"], 24 * HOUR);
     await using flows = await watchWorkflows();

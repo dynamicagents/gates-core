@@ -412,6 +412,7 @@ export class AgentTasks {
     return this.#sql`
       DELETE FROM da_agent_tasks
       WHERE created_at < unixepoch() - ${olderThanSeconds}
+        AND expires_at IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM da_hitl_forms f
           WHERE f.token = da_agent_tasks.token AND (
@@ -655,11 +656,11 @@ export async function markAgentTaskCanceled(
  * messages and stops as old, so no table grows unbounded. The local-agent
  * equivalent is `DurableTaskStore.sweep`, on the same retention.
  *
- * A row's age is counted from when the task started, and a prompt's deadline
- * from when the prompt was shown, so a long task can outlive the retention
- * with a prompt still open. Such a row is kept: while a prompt of the task
- * awaits its answer, and for one more retention after a prompt was answered,
- * because the agent's callbacks for that answer are matched to this row.
+ * A row's age is counted from when the task started, and a task can outlive the
+ * retention: its agent's deadline may be longer, and a prompt's time starts when
+ * the prompt is shown. The agent's callbacks are matched to this row, so it is
+ * kept while the task works (its deadline is still set), while a prompt of it
+ * awaits its answer, and for one more retention after a prompt was answered.
  */
 export async function sweepStaleAgentTasks(
   olderThanSeconds = gateOptions().taskRetentionSeconds

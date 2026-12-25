@@ -54,7 +54,8 @@ export interface GateOptions {
    */
   defaultTaskDeadlineSeconds: number;
   /**
-   * How long a finished task's correlation row is kept. Must exceed
+   * How long a task's correlation row is kept, counted from when the task
+   * started. One still under way is kept until it is over. Must exceed
    * `hitlTtlSeconds`: a prompt parked for its full TTL still has to find its
    * row when it is answered or expires.
    */
