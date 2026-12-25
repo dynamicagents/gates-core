@@ -87,12 +87,13 @@ describe("resolveTargets — built-in context routing", () => {
     expect(await resolve({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
-  it("wakes no built-in for an adapter that declares none", async () => {
-    // Their rows are still there; an adapter without built-ins never
-    // names them, so neither the admin channel nor a DM reaches one.
+  it("wakes only Agents Admin when a gate drops its DM agent", async () => {
+    // The DM agent still has a registry row from the previous configuration.
     __resetGateForTests();
     installTestAdapter();
-    expect(await resolve({ channelId: "C_ADMIN", text: "hi" })).toEqual([]);
+    expect(names(await resolve({ channelId: "C_ADMIN", text: "hi" }))).toEqual([
+      "admin"
+    ]);
     expect(await resolve({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 

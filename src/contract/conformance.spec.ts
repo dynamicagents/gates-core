@@ -7,7 +7,7 @@ import {
   JWKS_PATH,
   NOTIFICATION_TOKEN_HEADER
 } from "@dynamicagents/g2a-protocol";
-import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
+import { ADMIN_AGENT } from "../../test/helpers/builtins.js";
 import { testEnv as env } from "../../test/helpers/env.js";
 import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
 import {
@@ -228,7 +228,7 @@ async function install(options: TestAdapterOptions = {}): Promise<void> {
 /** The test gate's built-ins: an admin pinned to the admin channel. */
 function builtins(): NonNullable<TestAdapterOptions["builtins"]> {
   return {
-    agents: BUILTIN_AGENTS.filter(({ name }) => name === "admin"),
+    agents: [ADMIN_AGENT],
     identityFor: vi.fn(async (tenant: string) => ({
       key: `local:${tenant}`,
       name: tenant,
@@ -442,7 +442,7 @@ describe("a built-in agent", () => {
     await expect(
       dispatchToAgent(ADMIN, payload("Ev-elsewhere", "C_OTHER"), SENT_CONTEXT)
     ).rejects.toThrow();
-    expect(gateBuiltins()!.identityFor).not.toHaveBeenCalled();
+    expect(gateBuiltins().identityFor).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
   });
 
@@ -507,37 +507,43 @@ describe("a built-in agent", () => {
   });
 });
 
-describe("a gate with no built-ins", () => {
-  beforeEach(() => install());
+describe("a gate with a stale DM agent row", () => {
+  const onboarding: DispatchAgentRef = {
+    name: "onboarding",
+    kind: "local",
+    a2aEndpoint: "http://onboarding.local",
+    tenantId: "onboarding"
+  };
 
-  it("refuses to dispatch a built-in row, saying why", async () => {
+  beforeEach(async () => {
+    await install({ builtins: builtins() });
+    await registerAgent({ ...onboarding, notifyOn: "channel_messages" });
+  });
+
+  it("refuses to dispatch the undeclared built-in, saying why", async () => {
     await expect(
-      dispatchToAgent(ADMIN, payload("Ev-none", ADMIN_CHANNEL), SENT_CONTEXT)
+      dispatchToAgent(onboarding, payload("Ev-none", "D1"), SENT_CONTEXT)
     ).rejects.toThrow(BuiltinUnavailableError);
     await expect(
-      dispatchToAgent(ADMIN, payload("Ev-none", ADMIN_CHANNEL), SENT_CONTEXT)
-    ).rejects.toThrow(/declares no built-ins/);
+      dispatchToAgent(onboarding, payload("Ev-none", "D1"), SENT_CONTEXT)
+    ).rejects.toThrow(/names no instance of it/);
+    expect(gateBuiltins().identityFor).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("refuses a built-in row a context, as an error a caller can tell apart", async () => {
+  it("refuses the undeclared built-in a context", async () => {
     // What an adapter calls before it records a task. A fan-out that holds this
     // row beside others has to know it is this one agent's, and final.
     await expect(
-      contextIdFor(ADMIN, "agent", {
-        channelId: ADMIN_CHANNEL,
+      contextIdFor(onboarding, "agent", {
+        channelId: "D1",
         threadKey: "1700.1"
       })
     ).rejects.toThrow(BuiltinUnavailableError);
   });
 
-  it("refuses a built-in row's callback", async () => {
-    // The row an adapter left behind when it stopped declaring the built-in.
-    await registerAgent({
-      ...ADMIN,
-      notifyOn: "channel_messages"
-    });
-    await recordTask("tok-orphan", "admin", "Ev-o", ADMIN_CHANNEL);
+  it("refuses the undeclared built-in's callback even with the host's key", async () => {
+    await recordTask("tok-orphan", "onboarding", "Ev-o", "D1");
 
     const res = await gate.fetch(
       await callback(
@@ -587,8 +593,8 @@ describe("privilege", () => {
     );
 
     expect(result.kind).toBe("accepted");
-    expect(gateBuiltins()!.identityFor).not.toHaveBeenCalled();
-    expect(gateBuiltins()!.transport).not.toHaveBeenCalled();
+    expect(gateBuiltins().identityFor).not.toHaveBeenCalled();
+    expect(gateBuiltins().transport).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
     expect(received).toHaveLength(1);
     expect(received[0].url).toBe(ENDPOINT);

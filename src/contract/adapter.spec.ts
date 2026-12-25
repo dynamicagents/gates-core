@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { testBuiltins } from "../../test/helpers/adapter.js";
 import { __resetGateForTests } from "../testing/index.js";
 import { createGate } from "../worker/create-gate.js";
 import { GateSetupError, adapter, gateOptions } from "../worker/install.js";
@@ -17,6 +18,8 @@ const OPTIONS: GateOptions = {
   taskRetentionSeconds: 30 * 24 * 60 * 60,
   defaultContextScope: "channel"
 };
+
+const CONFIG = { options: OPTIONS, builtins: testBuiltins() };
 
 function unused(): never {
   throw new Error("not reached by these specs");
@@ -50,7 +53,7 @@ describe("defineAdapter", () => {
 describe("createGate", () => {
   it("installs the adapter and options every reader sees", () => {
     const installed = inertAdapter();
-    createGate({ adapter: installed, options: OPTIONS });
+    createGate({ ...CONFIG, adapter: installed });
 
     expect(adapter()).toBe(installed);
     expect(gateOptions()).toEqual(OPTIONS);
@@ -59,10 +62,10 @@ describe("createGate", () => {
   it("refuses an adapter built against another contract version, naming both", () => {
     const skewed = inertAdapter(ADAPTER_CONTRACT_VERSION + 1);
 
-    expect(() => createGate({ adapter: skewed, options: OPTIONS })).toThrow(
+    expect(() => createGate({ ...CONFIG, adapter: skewed })).toThrow(
       GateSetupError
     );
-    expect(() => createGate({ adapter: skewed, options: OPTIONS })).toThrow(
+    expect(() => createGate({ ...CONFIG, adapter: skewed })).toThrow(
       `adapter "inert" was built against adapter contract v${ADAPTER_CONTRACT_VERSION + 1}, ` +
         `but this @dynamicagents/gates-core speaks v${ADAPTER_CONTRACT_VERSION}`
     );
@@ -71,11 +74,11 @@ describe("createGate", () => {
   });
 
   it("refuses a second install in the same isolate", () => {
-    createGate({ adapter: inertAdapter(), options: OPTIONS });
+    createGate({ ...CONFIG, adapter: inertAdapter() });
 
-    expect(() =>
-      createGate({ adapter: inertAdapter(), options: OPTIONS })
-    ).toThrow(/already installed/);
+    expect(() => createGate({ ...CONFIG, adapter: inertAdapter() })).toThrow(
+      /already installed/
+    );
   });
 
   it.each([
@@ -86,6 +89,7 @@ describe("createGate", () => {
   ] as const)("refuses %s = %s", (key, value) => {
     expect(() =>
       createGate({
+        ...CONFIG,
         adapter: inertAdapter(),
         options: { ...OPTIONS, [key]: value }
       })
@@ -105,6 +109,7 @@ describe("createGate", () => {
   ])("refuses publicOrigin = %j, which is no bare origin", (publicOrigin) => {
     expect(() =>
       createGate({
+        ...CONFIG,
         adapter: inertAdapter(),
         options: { ...OPTIONS, publicOrigin: publicOrigin as string }
       })
@@ -118,6 +123,7 @@ describe("createGate", () => {
     (adminChannelId) => {
       expect(() =>
         createGate({
+          ...CONFIG,
           adapter: inertAdapter(),
           options: { ...OPTIONS, adminChannelId: adminChannelId as string }
         })
@@ -133,7 +139,7 @@ describe("createGate", () => {
         throw new GateSetupError(`${adminChannelId} is no channel of ours`);
       }
     };
-    expect(() => createGate({ adapter: picky, options: OPTIONS })).toThrow(
+    expect(() => createGate({ ...CONFIG, adapter: picky })).toThrow(
       "C_ADMIN is no channel of ours"
     );
     expect(() => adapter()).toThrow(GateSetupError);
@@ -142,6 +148,7 @@ describe("createGate", () => {
   it("refuses a default context scope that is not one of the scopes", () => {
     expect(() =>
       createGate({
+        ...CONFIG,
         adapter: inertAdapter(),
         options: {
           ...OPTIONS,
@@ -156,6 +163,7 @@ describe("createGate", () => {
   it("refuses a retention that does not outlast an open prompt", () => {
     expect(() =>
       createGate({
+        ...CONFIG,
         adapter: inertAdapter(),
         options: { ...OPTIONS, taskRetentionSeconds: OPTIONS.hitlTtlSeconds }
       })
@@ -174,7 +182,7 @@ describe("before any install", () => {
   });
 
   it("is where __resetGateForTests leaves a gate that was installed", () => {
-    createGate({ adapter: inertAdapter(), options: OPTIONS });
+    createGate({ ...CONFIG, adapter: inertAdapter() });
     __resetGateForTests();
 
     expect(() => gateOptions()).toThrow(GateSetupError);

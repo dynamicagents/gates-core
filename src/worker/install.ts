@@ -2,13 +2,13 @@ import {
   ADAPTER_CONTRACT_VERSION,
   type GateAdapter
 } from "../contract/adapter.js";
-import type { GateBuiltins } from "../contract/builtins.js";
-import type { GateConfig } from "./create-gate.js";
+import { ADMIN_AGENT_NAME, type GateBuiltins } from "../contract/builtins.js";
 import type { GateEnv } from "../contract/env.js";
 import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
+import type { GateConfig } from "./create-gate.js";
 
 /**
- * The installed gate: one adapter, its options and optional built-ins per isolate.
+ * The installed gate: one adapter, its options and built-ins per isolate.
  *
  * A module-level slot rather than a value threaded through every call, because
  * core's callers include Workflow and Durable Object entrypoints the runtime
@@ -19,14 +19,14 @@ import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
 interface InstalledGate {
   adapter: GateAdapter<GateEnv>;
   options: GateOptions;
-  builtins?: GateBuiltins<GateEnv>;
+  builtins: GateBuiltins<GateEnv>;
 }
 
 let installed: InstalledGate | null = null;
 
 /**
  * Thrown when the gate and its deployment disagree: a contract skew, an
- * invalid option, a second install, or a read before any install.
+ * invalid configuration, a second install, or a read before any install.
  */
 export class GateSetupError extends Error {
   constructor(message: string) {
@@ -129,10 +129,19 @@ export function installGate<Env extends GateEnv>({
   }
   assertOptions(options);
   adapter.checkOptions?.(options);
+  const agents = builtins?.agents;
+  if (
+    !Array.isArray(agents) ||
+    agents.filter((agent) => agent?.name === ADMIN_AGENT_NAME).length !== 1
+  ) {
+    throw new GateSetupError(
+      `gate builtins.agents must declare Agents Admin (name "${ADMIN_AGENT_NAME}") exactly once`
+    );
+  }
   installed = {
     adapter: adapter as GateAdapter<GateEnv>,
     options,
-    builtins: builtins as GateBuiltins<GateEnv> | undefined
+    builtins: builtins as GateBuiltins<GateEnv>
   };
 }
 
@@ -162,7 +171,7 @@ export function adapter(): GateAdapter<GateEnv> {
 }
 
 /** The built-ins supplied by the deployment. Throws before install. */
-export function gateBuiltins(): GateBuiltins | undefined {
+export function gateBuiltins(): GateBuiltins {
   return requireInstalled().builtins;
 }
 

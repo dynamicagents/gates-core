@@ -1,3 +1,4 @@
+import { ADMIN_AGENT_NAME } from "../contract/builtins.js";
 import type { DispatchAgentRef } from "../dispatch/dispatch.js";
 import type { AgentRow } from "../storage/agents.js";
 import {
@@ -23,14 +24,6 @@ export interface ResolveInput {
   direct: boolean;
   text: string;
 }
-
-/**
- * The built-in woken in the admin channel. Core decides which channel that is
- * (an equality test against the configured admin channel id), so core names the
- * agent it wakes there too; every other built-in the gate declares is woken
- * in a direct conversation instead.
- */
-const ADMIN_AGENT_NAME = "admin";
 
 /**
  * Resolve which agents should receive a channel message. The Gate no longer
@@ -92,11 +85,9 @@ export async function resolveTargets(
   // of the three independent checks that keep the admin's tools inside its own
   // channel; dispatch and the mounted tenant are the other two.
   //
-  // A gate without built-ins wakes none: the names come from the installed
-  // host, and a name it does not declare is never looked up. Each name is
-  // both a registry row's name and its tenant id, which is what dispatch checks,
-  // so a row that differs is not woken here only to be refused there.
-  for (const { name } of gateBuiltins()?.agents ?? []) {
+  // The installed host names the built-ins to look up. A registry row's name
+  // and tenant id must agree, since dispatch looks up the built-in by tenant.
+  for (const { name } of gateBuiltins().agents) {
     const wakes = name === ADMIN_AGENT_NAME ? isAdmin : input.direct;
     if (!wakes) continue;
     const builtin = await getAgent(name);

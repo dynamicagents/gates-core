@@ -3,6 +3,9 @@ import type { JWK } from "jose";
 import type { ChannelRef } from "./conversation.js";
 import type { GateEnv } from "./env.js";
 
+/** The required built-in, which core confines to the admin channel. */
+export const ADMIN_AGENT_NAME = "admin";
+
 /** One of the gate's own agents, as its row in the agent registry is written. */
 export interface BuiltinAgent {
   /**
@@ -25,14 +28,15 @@ export interface BuiltinAgent {
 /**
  * The gate's own agents, hosted in the deploying Worker and called exactly
  * as a remote agent is: a signed token, the same push callback, only handed
- * over in-process. Optional in the gate configuration.
+ * over in-process. Every gate hosts Agents Admin. Additional built-ins are
+ * optional.
  *
  * Core decides an agent row is a built-in from its `kind` alone, before it
  * consults anything here, so a remote row whose tenant names a built-in is
  * never routed into one.
  */
 export interface GateBuiltins<Env extends GateEnv = GateEnv> {
-  /** The built-ins. The registry keeps a row for each, from what is said here. */
+  /** Includes Agents Admin (`admin`) exactly once. Any DM agents are optional. */
   agents: readonly BuiltinAgent[];
   /**
    * The identity a built-in tenant is called as in this channel, or `null`

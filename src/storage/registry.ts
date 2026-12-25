@@ -93,7 +93,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
    */
   #declareBuiltins(): void {
     const gate = installedGate();
-    if (!gate?.builtins) return;
+    if (!gate) return;
     this.#agents.declareBuiltins(gate.builtins.agents, {
       taskDeadlineSeconds: gate.options.defaultTaskDeadlineSeconds,
       contextScope: gate.options.defaultContextScope
