@@ -16,18 +16,18 @@
  * starts a conversation keyed by itself but may still be answered at top level.
  */
 export interface ConversationRef {
-  /** The channel, DM or group the message is in. */
+  /** The id of the channel, DM or group the message is in. */
   channelId: string;
   /**
-   * The conversation the message belongs to: its thread root, or the message
-   * itself when it starts one. Part of the A2A `contextId`, which is a remote
-   * agent's conversation memory key, so it must stay stable for the thread's
-   * lifetime.
+   * The id of the conversation the message belongs to: its thread root's id, or
+   * the message's own when it starts one. Part of the A2A `contextId`, which is a
+   * remote agent's conversation memory key, so it must stay stable for the
+   * thread's lifetime.
    */
   threadKey: string;
-  /** Where replies go. `null` posts at the channel's top level. */
+  /** The id of the thread replies go to. `null` posts at the channel's top level. */
   replyThreadId: string | null;
-  /** The message itself. */
+  /** The id of this message, unique within its channel. */
   messageId: string;
 }
 
