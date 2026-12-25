@@ -24,7 +24,7 @@ import type { GateOptions } from "./options.js";
  * so a skew fails at startup with a sentence naming both versions rather than
  * a structural-type error, or a missing method, at the first message.
  */
-export const ADAPTER_CONTRACT_VERSION = 2;
+export const ADAPTER_CONTRACT_VERSION = 1;
 
 /** Who a reply or a prompt is shown as: the agent, under its registered look. */
 export interface AgentAuthor {

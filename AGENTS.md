@@ -37,9 +37,10 @@ boundary: no Slack SDK, no `slackify-markdown`, no `@dynamicagents/agents-core` 
 every later adapter carry that platform's shape, and the agent runtime here would tie
 the gate to the agent side's release train.
 
-**A change to `GateAdapter` bumps `ADAPTER_CONTRACT_VERSION` and the minor.**
-That covers the interface and every type it names (`AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs), and what an
-adapter's ingress hands core (`InboundTurn`, `InboundStop`).
+**A change to the published `GateAdapter` contract bumps `ADAPTER_CONTRACT_VERSION` and the minor.**
+That covers the interface and every type it names (`AgentReply`, `HitlFormView`,
+`PostedHitlForm`, the conversation refs), and what an adapter's ingress hands
+core (`InboundTurn`, `InboundStop`).
 
 - `createGate` asserts the version, so an adapter built against another contract
   fails at startup with a sentence naming both, instead of a missing method at

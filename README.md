@@ -11,7 +11,7 @@ contract, `GateAdapter`.
 ```
 
 Core calls the adapter and never imports one, so an adapter package
-depends on this one and not the other way round. A change to the contract bumps
+depends on this one and not the other way round. A change to the published contract bumps
 `ADAPTER_CONTRACT_VERSION` and this package's minor; [`AGENTS.md`](AGENTS.md)
 has that rule and the invariants a change here must keep.
 
@@ -30,7 +30,7 @@ import { defineAdapter } from "@dynamicagents/gates-core";
 
 export const myAdapter = defineAdapter({
   name: "my-platform",
-  contractVersion: 2
+  contractVersion: 1
   // ...every GateAdapter method
 });
 ```
