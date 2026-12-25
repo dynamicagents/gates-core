@@ -8,11 +8,11 @@ import {
   contextIdFor,
   dispatchToAgent,
   joinAgentTask,
-  resumeAgentTask,
-  timeoutAgentTask,
   type DispatchAgentRef,
   type DispatchPayload
 } from "./dispatch.js";
+import { resumeAgentTask, timeoutAgentTask } from "../hitl/continuation.js";
+import { buildHitlResponseParts } from "../hitl/protocol.js";
 import type { TurnAuthor } from "./turn.js";
 import { HITL_TIMEOUT_TYPE, IDENTITY_CLAIM } from "@dynamicagents/g2a-protocol";
 import { InvalidEndpointError } from "../a2a/endpoint.js";
@@ -809,10 +809,14 @@ describe("joinAgentTask (remote)", () => {
     await suspendForInput(TOKEN);
     const form = await answerable("req-turn");
 
-    await resumeAgentTask(form, {
-      answers: { q1: { optionIds: ["q1.o1"] } },
-      turn: ANSWER_TURN
-    });
+    await resumeAgentTask(
+      form,
+      buildHitlResponseParts({
+        request: form.requestJson,
+        answers: { q1: { optionIds: ["q1.o1"] } },
+        turn: ANSWER_TURN
+      })
+    );
     // Whoever answered, where, and when, as the adapter resolved them: the
     // answer is a turn like any other, and its words cannot spoof a wrapper.
     expect(partsText(posts[0].message.parts)).toMatch(
@@ -892,10 +896,14 @@ describe("joinAgentTask (remote)", () => {
       const form = await answerable("req-unapproved");
 
       expect(
-        await resumeAgentTask(form, {
-          answers: { q1: { optionIds: ["q1.o1"] } },
-          turn: ANSWER_TURN
-        })
+        await resumeAgentTask(
+          form,
+          buildHitlResponseParts({
+            request: form.requestJson,
+            answers: { q1: { optionIds: ["q1.o1"] } },
+            turn: ANSWER_TURN
+          })
+        )
       ).toBe("refused");
       expect(notices()).toEqual([
         expect.stringContaining("rejected by the security policy")
@@ -913,10 +921,14 @@ describe("joinAgentTask (remote)", () => {
     const form = await answerable("req-wake");
 
     expect(
-      await resumeAgentTask(form, {
-        answers: { q1: { optionIds: ["q1.o1"] } },
-        turn: ANSWER_TURN
-      })
+      await resumeAgentTask(
+        form,
+        buildHitlResponseParts({
+          request: form.requestJson,
+          answers: { q1: { optionIds: ["q1.o1"] } },
+          turn: ANSWER_TURN
+        })
+      )
     ).toBe("resumed");
     expect(seen).toEqual(["pending"]);
     expect(await secondsLeft()).toBeGreaterThan(3000);
@@ -929,10 +941,14 @@ describe("joinAgentTask (remote)", () => {
     const form = await answerable("req-refused");
 
     expect(
-      await resumeAgentTask(form, {
-        answers: { q1: { optionIds: ["q1.o1"] } },
-        turn: ANSWER_TURN
-      })
+      await resumeAgentTask(
+        form,
+        buildHitlResponseParts({
+          request: form.requestJson,
+          answers: { q1: { optionIds: ["q1.o1"] } },
+          turn: ANSWER_TURN
+        })
+      )
     ).toBe("refused");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("awaiting-input");
   });
@@ -956,10 +972,14 @@ describe("joinAgentTask (remote)", () => {
     const form = await getHitlForm("req-working");
 
     expect(
-      await resumeAgentTask(form!, {
-        answers: { q1: { optionIds: ["q1.o1"] } },
-        turn: ANSWER_TURN
-      })
+      await resumeAgentTask(
+        form!,
+        buildHitlResponseParts({
+          request: form!.requestJson,
+          answers: { q1: { optionIds: ["q1.o1"] } },
+          turn: ANSWER_TURN
+        })
+      )
     ).toBe("resumed");
     expect((await getAgentTaskByToken(TOKEN))?.status).toBe("pending");
     expect(await secondsLeft()).toBeGreaterThan(3000);

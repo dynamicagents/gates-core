@@ -5,7 +5,7 @@ import {
   resumeAgentTask,
   timeoutAgentTask,
   type ResumeOutcome
-} from "../dispatch/dispatch.js";
+} from "./continuation.js";
 import type { TurnAuthor, TurnContext } from "../dispatch/turn.js";
 import { getChannelName } from "../storage/channels.js";
 import {
@@ -20,7 +20,13 @@ import {
   type HitlFormRow
 } from "../storage/hitl-forms.js";
 import { adapter } from "../worker/install.js";
-import { fitsMessage, isAnswered, type HitlRequest } from "./protocol.js";
+import {
+  buildHitlResponseParts,
+  fitsMessage,
+  isAnswered,
+  replyText,
+  type HitlRequest
+} from "./protocol.js";
 
 /**
  * A human-in-the-loop prompt after it was shown: answered (first answer wins),
@@ -159,7 +165,7 @@ export async function answersFit(
   { author, answers }: HitlSubmission
 ): Promise<boolean> {
   const turn = await answerTurn(ref.channelId, author);
-  return fitsMessage({ request, answers, turn });
+  return fitsMessage(replyText({ request, answers, turn }));
 }
 
 /**
@@ -206,7 +212,9 @@ export async function answerHumanPrompt(
     return { kind: "unsendable", form: promptView(form), reason: "invalid" };
   }
   const turn = await answerTurn(form.channelId, author);
-  if (!fitsMessage({ request, answers, turn })) {
+  const reply = { request, answers, turn };
+  const text = replyText(reply);
+  if (!fitsMessage(text)) {
     return { kind: "unsendable", form: promptView(form), reason: "too-long" };
   }
 
@@ -219,10 +227,10 @@ export async function answerHumanPrompt(
     return { kind: "not-open", form: current && promptView(current) };
   }
 
-  const resume: ResumeOutcome = await resumeAgentTask(claimed, {
-    answers,
-    turn
-  }).catch((err: unknown) => {
+  const resume: ResumeOutcome = await resumeAgentTask(
+    claimed,
+    buildHitlResponseParts(reply, text)
+  ).catch((err: unknown) => {
     console.error("[hitl] resume failed before any verdict", {
       requestId,
       err: err instanceof Error ? err.message : String(err)

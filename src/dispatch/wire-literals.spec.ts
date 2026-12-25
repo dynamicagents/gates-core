@@ -1,11 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import {
-  buildDispatchId,
-  contextIdFor,
-  dispatchToAgent,
-  resumeAgentTask,
-  timeoutAgentTask
-} from "./dispatch.js";
+import { buildDispatchId, contextIdFor, dispatchToAgent } from "./dispatch.js";
+import { resumeAgentTask, timeoutAgentTask } from "../hitl/continuation.js";
+import { buildHitlResponseParts } from "../hitl/protocol.js";
 import { registerAgent } from "../storage/agents.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
 import {
@@ -148,10 +144,14 @@ describe("wire literals", () => {
       const row = await parkedForm();
 
       expect(
-        await resumeAgentTask(row, {
-          answers: { q1: { optionIds: ["approve"] } },
-          turn: ANSWER_TURN
-        })
+        await resumeAgentTask(
+          row,
+          buildHitlResponseParts({
+            request: row.requestJson,
+            answers: { q1: { optionIds: ["approve"] } },
+            turn: ANSWER_TURN
+          })
+        )
       ).toBe("resumed");
 
       expect(sent).toHaveLength(1);

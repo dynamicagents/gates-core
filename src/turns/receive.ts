@@ -1,8 +1,8 @@
 import { showWorking } from "../dispatch/ledger.js";
 import { resolveTargets } from "../routing/resolve.js";
 import {
-  getOpenAgentTaskInThread,
-  getPendingAgentTasksByMessage
+  getPendingAgentTasksByMessage,
+  hasAgentWithoutOpenTask
 } from "../storage/agent-tasks.js";
 import { gateEnv } from "../worker/env.js";
 import { adapter } from "../worker/install.js";
@@ -28,24 +28,20 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
   }
 
   // An agent with a task open in the thread takes the message onto it, so only
-  // a message that starts a task shows work of its own. Shown from here rather
-  // than after the Workflow's cold start, which decides for good. A lookup that fails
-  // reads as no task open.
-  const open = await Promise.all(
-    targets.map(({ agent }) =>
-      getOpenAgentTaskInThread(agent.name, ref.channelId, ref.threadKey).catch(
-        (err: unknown) => {
-          console.error("[gate] open-task lookup failed", {
-            eventId,
-            agent: agent.name,
-            err: err instanceof Error ? err.message : String(err)
-          });
-          return null;
-        }
-      )
-    )
-  );
-  const shown = open.some((task) => !task);
+  // a message that starts a task shows work of its own. Check all the agents in
+  // one registry call before the Workflow's cold start. The Workflow decides for
+  // good, and if preflight fails, show work in the meantime.
+  const shown = await hasAgentWithoutOpenTask(
+    targets.map(({ agent }) => agent.name),
+    ref.channelId,
+    ref.threadKey
+  ).catch((err: unknown) => {
+    console.error("[gate] open-task lookup failed", {
+      eventId,
+      err: err instanceof Error ? err.message : String(err)
+    });
+    return true;
+  });
   const start = await startWorkflow(gateEnv().MESSAGE_WORKFLOW, eventId, {
     turn: { eventId, ref, text, author, at, startedBy },
     receivedAt,

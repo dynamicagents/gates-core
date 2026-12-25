@@ -242,6 +242,16 @@ export class GateRegistry extends DurableObject<GateEnv> {
     return this.#tasks.openInThread(agentName, channelId, threadKey);
   }
 
+  hasAgentWithoutOpenTask(
+    agentNames: readonly string[],
+    channelId: string,
+    threadKey: string
+  ): boolean {
+    return agentNames.some(
+      (name) => !this.#tasks.openInThread(name, channelId, threadKey)
+    );
+  }
+
   getAgentTaskByToken(token: string): AgentTaskRow | null {
     return this.#tasks.byToken(token);
   }

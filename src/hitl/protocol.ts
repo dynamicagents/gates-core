@@ -202,7 +202,7 @@ export interface HitlReply {
  * text: in words, in the `<turn>` wrapper every turn gets, naming whoever
  * answered. Anyone in the channel may, and that need not be whoever asked.
  */
-function replyText({ request, answers, turn }: HitlReply): string {
+export function replyText({ request, answers, turn }: HitlReply): string {
   return renderTurn(answersText(request, answers), turn);
 }
 
@@ -252,8 +252,8 @@ export function isAnswered(
  * measures the text part, so the headings, the wrapper and what the wrapper
  * escapes all count, in bytes.
  */
-export function fitsMessage(reply: HitlReply): boolean {
-  const { byteLength } = new TextEncoder().encode(replyText(reply));
+export function fitsMessage(text: string): boolean {
+  const { byteLength } = new TextEncoder().encode(text);
   return byteLength <= MAX_MESSAGE_TEXT_BYTES;
 }
 
@@ -261,14 +261,17 @@ export function fitsMessage(reply: HitlReply): boolean {
  * Build the parts of the resume message the gate sends back onto the task:
  * the answers in words and the structured answers.
  */
-export function buildHitlResponseParts(reply: HitlReply): Part[] {
+export function buildHitlResponseParts(
+  reply: HitlReply,
+  text = replyText(reply)
+): Part[] {
   const data: HitlResponseData = {
     type: HITL_RESPONSE_TYPE,
     requestId: reply.request.requestId,
     answeredBy: reply.turn.author.id,
     answers: reply.answers
   };
-  return [textPart(replyText(reply)), dataPart(data)];
+  return [textPart(text), dataPart(data)];
 }
 
 /** Build the parts of the timeout message sent when a HITL prompt expires. */

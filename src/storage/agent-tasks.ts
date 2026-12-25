@@ -573,6 +573,15 @@ export async function getOpenAgentTaskInThread(
   return registry().getOpenAgentTaskInThread(agentName, channelId, threadKey);
 }
 
+/** Whether any of the woken agents would need to start a task in the thread. */
+export async function hasAgentWithoutOpenTask(
+  agentNames: readonly string[],
+  channelId: string,
+  threadKey: string
+): Promise<boolean> {
+  return registry().hasAgentWithoutOpenTask(agentNames, channelId, threadKey);
+}
+
 /** Look up a pending/known task by its validation token (the callback's correlation key). */
 export async function getAgentTaskByToken(
   token: string

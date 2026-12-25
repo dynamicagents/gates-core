@@ -15,6 +15,7 @@ import {
 } from "../../test/helpers/turns.js";
 import { settleMessage } from "../dispatch/ledger.js";
 import { resolveTargets } from "../routing/resolve.js";
+import * as agentTasks from "../storage/agent-tasks.js";
 import {
   completeAgentTask,
   getAgentTaskByToken,
@@ -468,6 +469,38 @@ describe("a message in the thread of an open task", () => {
     expect(words(agents.calls[1])).toContain(reply.text);
     expect(await taskOf(reply, "alpha")).toBeNull();
     expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
+  });
+
+  it("shows work early when one agent joins and another starts a task", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(opening);
+    await flows.messagesDone(1);
+    await registerWoken(["beta"]);
+
+    const create = vi.spyOn(env.MESSAGE_WORKFLOW, "create");
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    expect(create.mock.calls[0]?.[0]?.params).toMatchObject({ shown: true });
+    expect(await taskOf(reply, "alpha")).toBeNull();
+    expect((await taskOf(reply, "beta"))?.taskId).toBe("task-beta");
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workStarted 1.2"]);
+  });
+
+  it("shows work if the registry preflight fails", async () => {
+    await registerWoken(["beta"]);
+    const create = vi
+      .spyOn(env.MESSAGE_WORKFLOW, "create")
+      .mockResolvedValue({} as WorkflowInstance);
+    const lookup = vi
+      .spyOn(agentTasks, "hasAgentWithoutOpenTask")
+      .mockRejectedValue(new Error("registry unavailable"));
+
+    await receiveTurn(reply);
+
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(create.mock.calls[0]?.[0]?.params).toMatchObject({ shown: true });
+    expect(shownOn(adapter)).toEqual(["workStarted 1.2"]);
   });
 
   it("starts its own when the agent refuses the join, and shows it then", async () => {
