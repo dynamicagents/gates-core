@@ -1,2 +1,221 @@
-# gates-core
-Shared, mandatory foundation for Dynamic Agents gates: the channel-agnostic gatekeeper machinery on Cloudflare Workers.
+# @dynamicagents/gates-core
+
+The platform-agnostic core of a Dynamic Agents gate on Cloudflare Workers.
+It holds what every gate does whatever platform people talk on: agent auth, the
+A2A crossing, routing, the life of a turn from a message to its last task's end,
+push notifications and human-in-the-loop prompts. An adapter plugs in through one
+contract, `GateAdapter`.
+
+```text
+@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-adapters (/slack)  ->  a deploying gate
+```
+
+Core calls the adapter and never imports one, so an adapter package
+depends on this one and not the other way round. A change to the published contract bumps
+`ADAPTER_CONTRACT_VERSION` and this package's minor; [`AGENTS.md`](AGENTS.md)
+has that rule and the invariants a change here must keep.
+
+## Install
+
+```bash
+npm install @dynamicagents/gates-core
+```
+
+## Use
+
+An adapter package defines its adapter:
+
+```ts
+import { defineAdapter } from "@dynamicagents/gates-core";
+
+export const myAdapter = defineAdapter({
+  name: "my-platform",
+  contractVersion: 1
+  // ...every GateAdapter method
+});
+```
+
+`contractVersion` is the adapter contract the adapter is written against, as a
+literal. `createGate` refuses an adapter whose version differs from the
+installed core's. Left out, `defineAdapter` fills it in from that same installed
+core, so the check could never fail for an adapter published on its own. The
+contract and what each member must do are in
+[`src/contract/adapter.ts`](src/contract/adapter.ts).
+
+The adapter's `routes` serve the platform's webhooks. They verify what the platform
+sent, put it in core's terms and hand it over, off the platform's ack:
+
+```ts
+import { receiveStop, receiveTurn } from "@dynamicagents/gates-core/turns";
+
+ctx.waitUntil(receiveTurn(turn)); // someone posted a message
+ctx.waitUntil(receiveStop(stop)); // someone stopped what a message started
+```
+
+Core does the rest and calls the adapter to show it: which agents the message
+wakes, whether it joins a task already open, their deadlines, what the thread is
+told when one can't be reached. `workStarted` and `workEnded` say when a message
+has agents working on it, and when it no longer does.
+
+The deploying gate installs it once, at the top level of its Worker entry
+module, so Workflow and Durable Object isolates that load the same module have
+it too:
+
+```ts
+import { env } from "cloudflare:workers";
+import { createGate } from "@dynamicagents/gates-core/worker";
+
+const gate = createGate<Env>({
+  adapter: myAdapter,
+  builtins: myBuiltins,
+  options: {
+    publicOrigin: env.PUBLIC_ORIGIN,
+    adminChannelId: env.ADMIN_CHANNEL_ID,
+    hitlTtlSeconds: 7 * 24 * 60 * 60,
+    defaultTaskDeadlineSeconds: 60 * 60,
+    taskRetentionSeconds: 30 * 24 * 60 * 60,
+    defaultContextScope: "channel"
+  }
+});
+
+// The runtime resolves a Workflow's and a Durable Object's `class_name` from the
+// entry module's exports. Re-exporting each class by name, rather than
+// destructuring one off `gate`, also lets `wrangler types` name it in `Env`.
+export {
+  CancelWorkflow,
+  GateRegistry,
+  MessageWorkflow
+} from "@dynamicagents/gates-core/worker";
+
+export default {
+  fetch: gate.fetch,
+  scheduled: gate.scheduled
+} satisfies ExportedHandler<Env>;
+```
+
+`gate.fetch` serves the public JWKS, the agents' push callback
+(`/a2a/notifications`), the built-in agents' routes and then the platform's
+webhooks, with a 404 for the rest. An entry module with routes of its own serves
+them before it calls `gate.fetch`. `gate.scheduled`
+runs the adapter's own cron hook, for an adapter that has one: core needs no cron.
+The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.ts)),
+and what the deployment decides is `GateOptions`
+([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
+
+`publicOrigin` is the address the gate is reached at, as `https://gate.example.com`
+with nothing after it. Agents know the gate by it: it is the issuer of every token
+the gate signs, where they fetch the key to check one, and where they report back.
+To change it later is to ask every agent to trust a new gate.
+
+`adminChannelId` is the id of the channel whose members administer the gate, as
+the platform spells its ids. Create that channel before the first
+deploy. Core never looks it up by name, so a rename does not move it and nothing
+at runtime can: changing it is a deploy.
+
+The deploying Worker supplies `builtins` and must declare Agents Admin with
+the name `admin` in `builtins.agents`. Core routes it in the admin channel.
+A deployment can also host a DM agent, such as Slack's onboarding agent.
+
+The example reads both from variables of the Worker, so each environment can have its
+own:
+
+```jsonc
+// wrangler.jsonc
+"vars": {
+  "PUBLIC_ORIGIN": "https://gate.example.com",
+  "ADMIN_CHANNEL_ID": "C0123456789"
+}
+```
+
+The gate keeps its channels' names, agents, tasks, prompts and configuration in
+one Durable Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY`:
+
+```jsonc
+// wrangler.jsonc
+"durable_objects": {
+  "bindings": [{ "name": "GATE_REGISTRY", "class_name": "GateRegistry" }]
+},
+"migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateRegistry"] }]
+```
+
+Each message and each stop is carried out by a Workflow of core's, which the
+deployment binds too:
+
+```jsonc
+// wrangler.jsonc
+"workflows": [
+  { "name": "message-workflow", "binding": "MESSAGE_WORKFLOW", "class_name": "MessageWorkflow" },
+  { "name": "cancel-workflow", "binding": "CANCEL_WORKFLOW", "class_name": "CancelWorkflow" }
+]
+```
+
+The registry creates and changes its own tables as it starts, and writes a row for each
+built-in agent the gate declares, so a gate has no database to create, no
+schema to migrate and nothing to seed.
+
+When moving an existing D1 gate, call `await armRegistryAlarm()` from
+`@dynamicagents/gates-core/worker` in the importing Worker after the SQLite copy
+commits. This schedules the earliest imported deadline, including overdue work,
+without waiting for another message. It is safe to repeat after checking the
+import or retrying it.
+
+`createGate` throws a `GateSetupError` for an adapter built against another
+contract version (naming both), invalid options, a missing or duplicated
+`admin` built-in, or a second install in one isolate.
+
+## Subpaths
+
+| subpath     | who calls it         | what it is                                                                                    |
+| ----------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| `.`         | an adapter package   | the adapter contract: `defineAdapter`, `GateAdapter`, its types, and `GateOptions`            |
+| `./worker`  | the entry module     | `createGate`, and the classes it exports: `GateRegistry`, `MessageWorkflow`, `CancelWorkflow` |
+| `./turns`   | an adapter's ingress | `receiveTurn` and `receiveStop`: what it hands a message or a stop to                         |
+| `./hitl`    | an adapter's prompts | an agent's question to show, a draft to keep, and `answerHumanPrompt` for a person's answer   |
+| `./storage` | an adapter's sync    | the names of the platform's channels, and values of the adapter's own                         |
+| `./agents`  | an admin's tools     | registering a remote agent, its channels, and the domains one may live on                     |
+| `./testing` | specs only           | see [Testing](#testing)                                                                       |
+
+Everything else is core's own, and no subpath reaches it. Each barrel names what it
+exports, so a new export is a line someone wrote.
+
+Core keeps the name of each channel, which only the adapter package can list: it
+passes them to `saveChannelNames`, usually from its `scheduled` hook. A channel
+with no name saved is shown to agents by its id.
+
+An adapter keeps what else it needs to remember of its platform, such as its users'
+names, with `saveAdapterValues` and `getAdapterValue`: text, under keys of its own.
+
+## Testing
+
+`./testing` is what a spec needs and a deployment never does. No runtime
+subpath imports it.
+
+| export                                                                                      | for                                                                              |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `TEST_GATE_OPTIONS`                                                                         | a valid `GateOptions` for specs                                                  |
+| `useStorageReset`                                                                           | wiping every Durable Object, the registry among them, before each case of a file |
+| `registrySql`                                                                               | one SQL statement on the registry's tables, for what no exported function does   |
+| `clearJwksCache`, `__resetGateForTests`                                                     | module state a spec file's cases would otherwise share                           |
+| `agentEndpoint`                                                                             | an agent, as the `fetch` a spec stubs: it records each call and answers it       |
+| `accepts`, `cancels`, `refuses`, `repliesInline`                                            | what that agent answers a call with                                              |
+| `makeTask`, `makeSnapshot`, `taskEnvelope`, `notificationBody`, `agentMessage` and the like | A2A values, encoded as a real agent encodes them                                 |
+| `choiceForm`, `approvalForm`                                                                | a question an agent asks a person                                                |
+| `createAgentTask`, `suspendForInput`, `createHitlForm`, `deliverHitlRequest` and the like   | what core does as a task goes along, to put one where a case starts              |
+| `adapter`, `gateOptions`                                                                    | what is installed                                                                |
+
+The registry declares the installed gate's built-ins as it starts, so a case
+that needs them installs its adapter before its first read or write.
+
+## Working on this package
+
+```bash
+npm install
+npm run check   # peer ranges, comment paths, types, prettier, eslint, tsc, build, verify:exports
+npm test        # vitest, inside real workerd
+```
+
+[`AGENTS.md`](AGENTS.md) has the rules for changing it.
+
+## License
+
+Apache-2.0

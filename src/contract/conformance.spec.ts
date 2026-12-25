@@ -1,0 +1,688 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createExecutionContext } from "cloudflare:test";
+import { TaskState, type Part } from "@a2a-js/sdk";
+import { decodeJwt } from "jose";
+import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
+import {
+  JWKS_PATH,
+  NOTIFICATION_TOKEN_HEADER
+} from "@dynamicagents/g2a-protocol";
+import { ADMIN_AGENT } from "../../test/helpers/builtins.js";
+import { testEnv as env } from "../../test/helpers/env.js";
+import { makeKey, signJwt, type TestKey } from "../../test/helpers/auth.js";
+import {
+  __resetGateForTests,
+  agentEndpoint,
+  type AgentRequest,
+  choiceForm,
+  makeTask,
+  notificationBody,
+  registrySql,
+  taskEnvelope,
+  TEST_GATE_OPTIONS,
+  useStorageReset
+} from "../testing/index.js";
+import {
+  type TestAdapter,
+  testAdapter,
+  testBuiltins,
+  type TestAdapterOptions
+} from "../../test/helpers/adapter.js";
+import { dataPart, textPart } from "../a2a/parts.js";
+import type {
+  AgentReply,
+  HitlFormView,
+  HitlPromptState,
+  PostedHitlForm
+} from "./adapter.js";
+import {
+  BuiltinUnavailableError,
+  contextIdFor,
+  dispatchToAgent,
+  type DispatchAgentRef,
+  type DispatchPayload
+} from "../dispatch/dispatch.js";
+import { cancelTaskRow } from "../dispatch/cancel.js";
+import { answerHumanPrompt, expireHitlRequests } from "../hitl/lifecycle.js";
+import { NOTIFICATIONS_PATH } from "../notifications/path.js";
+import {
+  createAgentTask,
+  getAgentTaskByToken
+} from "../storage/agent-tasks.js";
+import { registerAgent } from "../storage/agents.js";
+import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
+import { getHitlForm } from "../storage/hitl-forms.js";
+import { gateBuiltins } from "../worker/install.js";
+import { createGate, type Gate } from "../worker/create-gate.js";
+
+/**
+ * Core end to end against the in-memory test adapter: what the contract
+ * promises an adapter, and the trust decisions core keeps for itself whatever
+ * the adapter answers. Nothing here names a real adapter; a case that needed
+ * one would mean the contract is wrong.
+ */
+
+useStorageReset();
+
+/**
+ * The `contextId` a case hands `dispatchToAgent` where which one it is does not
+ * matter: the adapter decides it before the dispatch, with `contextIdFor`.
+ */
+const SENT_CONTEXT = "agent=test&channel=C1";
+
+const ORIGIN = "https://gate.test";
+const CALLBACK_URL = `${ORIGIN}${NOTIFICATIONS_PATH}`;
+const ENDPOINT = "https://agent.example.com/a2a";
+const AGENT_JKU = "https://agent.example.com/.well-known/jwks.json";
+const AGENT_KID = "agent-key-1";
+const BUILTIN_ENDPOINT = `${ORIGIN}/agents/a2a`;
+const BUILTIN_JKU = `${ORIGIN}/agents/jwks.json`;
+const ADMIN_CHANNEL = TEST_GATE_OPTIONS.adminChannelId;
+
+const ALPHA: DispatchAgentRef = {
+  name: "alpha",
+  kind: "remote",
+  a2aEndpoint: ENDPOINT,
+  tenantId: "main"
+};
+const ADMIN: DispatchAgentRef = {
+  name: "admin",
+  kind: "local",
+  a2aEndpoint: "http://admin.local",
+  tenantId: "admin"
+};
+
+/**
+ * The network: the remote agent's endpoint and its JWKS. Anything else is a
+ * request core should not have made, so it fails the call.
+ */
+function stubNetwork(agentKey: TestKey, received: AgentRequest[]): void {
+  const endpoint = agentEndpoint(received);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request =
+        input instanceof Request ? input : new Request(input, init);
+      if (request.url === AGENT_JKU) {
+        return Response.json({ keys: [agentKey.publicJwk] });
+      }
+      if (request.url.startsWith(ENDPOINT)) return endpoint(input, init);
+      throw new Error(`unexpected network request: ${request.url}`);
+    })
+  );
+}
+
+function payload(
+  eventId: string,
+  channelId = "C1",
+  text = "hello"
+): DispatchPayload {
+  return {
+    eventId,
+    text,
+    ref: { channelId, threadKey: "1700.1" },
+    channelName: null,
+    author: { id: "U1", displayName: "Ada" },
+    at: "2026-01-01T00:00:00.000Z"
+  };
+}
+
+async function recordTask(
+  token: string,
+  agentName: string,
+  eventId: string,
+  channelId = "C1"
+): Promise<void> {
+  await createAgentTask({
+    token,
+    taskId: "task-1",
+    agentName,
+    channelId,
+    messageId: "1700.1",
+    replyThreadId: "1700.1",
+    threadKey: "1700.1",
+    eventId,
+    startedBy: "U1",
+    contextId: "ctx-1"
+  });
+}
+
+/** A push callback, as an agent POSTs it. */
+async function callback(
+  key: TestKey,
+  jku: string,
+  token: string,
+  state: TaskState,
+  opts: { text?: string; parts?: Part[]; messageId?: string } = {}
+): Promise<Request> {
+  const bearer = await signJwt(key, { jku, sub: "agent", aud: CALLBACK_URL });
+  return new Request(CALLBACK_URL, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${bearer}`,
+      [NOTIFICATION_TOKEN_HEADER]: token,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify(
+      notificationBody(
+        taskEnvelope(
+          makeTask({
+            id: "task-1",
+            state,
+            text: opts.text,
+            parts: opts.parts,
+            messageId: opts.messageId ?? "m1"
+          })
+        )
+      )
+    )
+  });
+}
+
+/** A form asking one question, as the agent's input-required update carries it. */
+function hitlParts(requestId: string, labels = ["Approve", "Reject"]): Part[] {
+  return [
+    textPart("Proceed?"),
+    dataPart(
+      choiceForm(
+        requestId,
+        "Proceed?",
+        labels.map((label, i) => ({ id: `o${i}`, label }))
+      )
+    )
+  ];
+}
+
+function callsOf(adapter: TestAdapter, method: string): unknown[][] {
+  return adapter.calls.filter((c) => c.method === method).map((c) => c.args);
+}
+
+let agentKey: TestKey;
+let builtinKey: TestKey;
+let received: AgentRequest[];
+let builtinReceived: AgentRequest[];
+let adapter: TestAdapter;
+let gate: Gate;
+
+/**
+ * Install a gate over a fresh test adapter, then write what the cases read.
+ * Before any write, because the first one opens the registry, which declares
+ * the installed gate's built-ins as it starts.
+ */
+async function install(options: TestAdapterOptions = {}): Promise<void> {
+  adapter = testAdapter(options);
+  gate = createGate({
+    adapter,
+    options: TEST_GATE_OPTIONS,
+    builtins: testBuiltins(options.builtins)
+  });
+  await setAllowedRemoteAgentDomains(["agent.example.com"]);
+  await registerAgent({
+    ...ALPHA,
+    notifyOn: "mention",
+    cardSigningJku: AGENT_JKU,
+    cardSigningKid: AGENT_KID
+  });
+}
+
+/** The test gate's built-ins: an admin pinned to the admin channel. */
+function builtins(): NonNullable<TestAdapterOptions["builtins"]> {
+  return {
+    agents: [ADMIN_AGENT],
+    identityFor: vi.fn(async (tenant: string) => ({
+      key: `local:${tenant}`,
+      name: tenant,
+      kind: "local" as const
+    })),
+    endpoint: (issuer: string) => `${issuer}/agents/a2a`,
+    transport: vi.fn(() => agentEndpoint(builtinReceived)),
+    callbackKey: () => ({
+      jku: BUILTIN_JKU,
+      kid: builtinKey.publicJwk.kid as string,
+      jwk: builtinKey.publicJwk
+    }),
+    routes: async (request: Request) =>
+      new URL(request.url).pathname.startsWith("/agents/")
+        ? new Response("built-in route")
+        : null
+  };
+}
+
+beforeEach(async () => {
+  agentKey = await makeKey(AGENT_KID);
+  builtinKey = await makeKey("builtin-1");
+  received = [];
+  builtinReceived = [];
+  stubNetwork(agentKey, received);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a remote agent's task, end to end", () => {
+  beforeEach(() => install());
+
+  /** Dispatch to alpha and record its row, as the adapter's fan-out does. */
+  async function dispatched(eventId: string): Promise<string> {
+    const result = await dispatchToAgent(ALPHA, payload(eventId), SENT_CONTEXT);
+    if (result.kind !== "accepted") throw new Error("not accepted");
+    await recordTask(result.token, "alpha", eventId);
+    return result.token;
+  }
+
+  it("dispatches, then delivers the completed reply and shows its message's work as ended", async () => {
+    const token = await dispatched("Ev-done");
+    expect(received).toHaveLength(1);
+
+    const res = await gate.fetch(
+      await callback(
+        agentKey,
+        AGENT_JKU,
+        token,
+        TaskState.TASK_STATE_COMPLETED,
+        {
+          text: "all done"
+        }
+      ),
+      env,
+      createExecutionContext()
+    );
+
+    expect(res.status).toBe(200);
+    expect(callsOf(adapter, "deliver")).toEqual([
+      [
+        { channelId: "C1", replyThreadId: "1700.1" },
+        {
+          text: "all done",
+          author: { displayName: "alpha", iconUrl: null }
+        } satisfies AgentReply
+      ]
+    ]);
+    expect((await getAgentTaskByToken(token))?.status).toBe("completed");
+    expect(callsOf(adapter, "workEnded")).toEqual([
+      [{ channelId: "C1", messageId: "1700.1" }]
+    ]);
+  });
+
+  it("asks a person, sends their answer back, and marks the prompt answered", async () => {
+    const token = await dispatched("Ev-ask");
+
+    await gate.fetch(
+      await callback(
+        agentKey,
+        AGENT_JKU,
+        token,
+        TaskState.TASK_STATE_INPUT_REQUIRED,
+        { parts: hitlParts("req-ask") }
+      ),
+      env,
+      createExecutionContext()
+    );
+
+    const [askRef, form] = callsOf(adapter, "askHuman")[0] as [
+      unknown,
+      HitlFormView
+    ];
+    expect(askRef).toEqual({ channelId: "C1", replyThreadId: "1700.1" });
+    expect(form.requestId).toBe("req-ask");
+    expect(form.startedBy).toBe("U1");
+    expect((await getAgentTaskByToken(token))?.status).toBe("awaiting-input");
+
+    const answers: Record<string, HitlAnswer> = { q1: { optionIds: ["o0"] } };
+    const author = { id: "U2", displayName: "Bea" };
+    const outcome = await answerHumanPrompt("req-ask", { author, answers });
+
+    expect(outcome.kind).toBe("answered");
+    expect(received.at(-1)?.message.messageId).toBe(`${token}:r:req-ask`);
+    expect((await getAgentTaskByToken(token))?.status).toBe("pending");
+    const [posted, state] = callsOf(adapter, "updateHumanPrompt")[0] as [
+      PostedHitlForm,
+      HitlPromptState
+    ];
+    expect(state).toBe("answered");
+    expect(posted).toMatchObject({
+      requestId: "req-ask",
+      promptId: "prompt-1",
+      ref: { channelId: "C1", replyThreadId: "1700.1" },
+      answeredBy: "U2",
+      answers
+    });
+
+    // First answer wins: a second sends nothing.
+    const again = await answerHumanPrompt("req-ask", {
+      author: { id: "U3", displayName: null },
+      answers
+    });
+    expect(again.kind).toBe("not-open");
+    expect(
+      received.filter((r) => r.message.messageId.includes(":r:"))
+    ).toHaveLength(1);
+  });
+
+  it("expires an unanswered prompt and times its task out", async () => {
+    const token = await dispatched("Ev-ttl");
+    await gate.fetch(
+      await callback(
+        agentKey,
+        AGENT_JKU,
+        token,
+        TaskState.TASK_STATE_INPUT_REQUIRED,
+        { parts: hitlParts("req-ttl") }
+      ),
+      env,
+      createExecutionContext()
+    );
+    await registrySql(
+      "UPDATE da_hitl_forms SET deadline_at = 0 WHERE request_id = 'req-ttl'"
+    );
+
+    await expireHitlRequests();
+
+    expect((await getHitlForm("req-ttl"))?.status).toBe("expired");
+    expect(callsOf(adapter, "updateHumanPrompt").map((c) => c[1])).toEqual([
+      "expired"
+    ]);
+    expect(received.at(-1)?.message.messageId).toBe(`${token}:t:req-ttl`);
+  });
+
+  it("cancels the task and closes its open prompt", async () => {
+    const token = await dispatched("Ev-stop");
+    await gate.fetch(
+      await callback(
+        agentKey,
+        AGENT_JKU,
+        token,
+        TaskState.TASK_STATE_INPUT_REQUIRED,
+        { parts: hitlParts("req-stop") }
+      ),
+      env,
+      createExecutionContext()
+    );
+    const row = await getAgentTaskByToken(token);
+
+    const result = await cancelTaskRow(row!, {
+      reason: "user",
+      actorUserId: "U1"
+    });
+
+    expect(result).toEqual({ agentName: "alpha", honored: true });
+    expect(received.at(-1)?.method).toBe("CancelTask");
+    expect((await getAgentTaskByToken(token))?.status).toBe("canceled");
+    expect((await getHitlForm("req-stop"))?.status).toBe("canceled");
+    expect(callsOf(adapter, "updateHumanPrompt").map((c) => c[1])).toEqual([
+      "canceled"
+    ]);
+  });
+});
+
+describe("a built-in agent", () => {
+  beforeEach(() => install({ builtins: builtins() }));
+
+  it("is dispatched through the gate's built-in transport, never the network", async () => {
+    const result = await dispatchToAgent(
+      ADMIN,
+      payload("Ev-admin", ADMIN_CHANNEL),
+      SENT_CONTEXT
+    );
+
+    expect(result.kind).toBe("accepted");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(builtinReceived).toHaveLength(1);
+    expect(builtinReceived[0].url).toBe(BUILTIN_ENDPOINT);
+    const claims = decodeJwt(
+      builtinReceived[0].authorization?.replace(/^Bearer /, "") ?? ""
+    );
+    expect(claims.sub).toBe("local:admin");
+    expect(claims.aud).toBe(BUILTIN_ENDPOINT);
+  });
+
+  it("is never called as the admin from a channel but the admin channel", async () => {
+    await expect(
+      dispatchToAgent(ADMIN, payload("Ev-elsewhere", "C_OTHER"), SENT_CONTEXT)
+    ).rejects.toThrow();
+    expect(gateBuiltins().identityFor).not.toHaveBeenCalled();
+    expect(builtinReceived).toHaveLength(0);
+  });
+
+  it("has its push verified against the gate's built-in callback key", async () => {
+    await recordTask("tok-builtin", "admin", "Ev-b", ADMIN_CHANNEL);
+
+    const res = await gate.fetch(
+      await callback(
+        builtinKey,
+        BUILTIN_JKU,
+        "tok-builtin",
+        TaskState.TASK_STATE_COMPLETED,
+        { text: "registry updated" }
+      ),
+      env,
+      createExecutionContext()
+    );
+
+    expect(res.status).toBe(200);
+    expect(callsOf(adapter, "deliver")).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a forged callback for a built-in row", async () => {
+    await recordTask("tok-forged", "admin", "Ev-f", ADMIN_CHANNEL);
+    const forger = await makeKey(builtinKey.publicJwk.kid as string);
+
+    const res = await gate.fetch(
+      await callback(
+        forger,
+        BUILTIN_JKU,
+        "tok-forged",
+        TaskState.TASK_STATE_COMPLETED,
+        { text: "smuggled" }
+      ),
+      env,
+      createExecutionContext()
+    );
+
+    expect(res.status).toBe(401);
+    expect(callsOf(adapter, "deliver")).toHaveLength(0);
+    expect((await getAgentTaskByToken("tok-forged"))?.status).toBe("pending");
+  });
+
+  it("refuses a built-in row's callback signed with a remote agent's key", async () => {
+    await recordTask("tok-remote-key", "admin", "Ev-r", ADMIN_CHANNEL);
+
+    const res = await gate.fetch(
+      await callback(
+        agentKey,
+        AGENT_JKU,
+        "tok-remote-key",
+        TaskState.TASK_STATE_COMPLETED,
+        { text: "smuggled" }
+      ),
+      env,
+      createExecutionContext()
+    );
+
+    expect(res.status).toBe(401);
+    expect(callsOf(adapter, "deliver")).toHaveLength(0);
+  });
+});
+
+describe("a gate with a stale DM agent row", () => {
+  const onboarding: DispatchAgentRef = {
+    name: "onboarding",
+    kind: "local",
+    a2aEndpoint: "http://onboarding.local",
+    tenantId: "onboarding"
+  };
+
+  beforeEach(async () => {
+    await install({ builtins: builtins() });
+    await registerAgent({ ...onboarding, notifyOn: "channel_messages" });
+  });
+
+  it("refuses to dispatch the undeclared built-in, saying why", async () => {
+    await expect(
+      dispatchToAgent(onboarding, payload("Ev-none", "D1"), SENT_CONTEXT)
+    ).rejects.toThrow(BuiltinUnavailableError);
+    await expect(
+      dispatchToAgent(onboarding, payload("Ev-none", "D1"), SENT_CONTEXT)
+    ).rejects.toThrow(/names no instance of it/);
+    expect(gateBuiltins().identityFor).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses the undeclared built-in a context", async () => {
+    // What an adapter calls before it records a task. A fan-out that holds this
+    // row beside others has to know it is this one agent's, and final.
+    await expect(
+      contextIdFor(onboarding, "agent", {
+        channelId: "D1",
+        threadKey: "1700.1"
+      })
+    ).rejects.toThrow(BuiltinUnavailableError);
+  });
+
+  it("refuses the undeclared built-in's callback even with the host's key", async () => {
+    await recordTask("tok-orphan", "onboarding", "Ev-o", "D1");
+
+    const res = await gate.fetch(
+      await callback(
+        builtinKey,
+        BUILTIN_JKU,
+        "tok-orphan",
+        TaskState.TASK_STATE_COMPLETED,
+        { text: "hi" }
+      ),
+      env,
+      createExecutionContext()
+    );
+
+    expect(res.status).toBe(401);
+    expect((await getAgentTaskByToken("tok-orphan"))?.lastError).toContain(
+      "no signing key for the agent"
+    );
+  });
+});
+
+describe("privilege", () => {
+  beforeEach(() => install({ builtins: builtins() }));
+
+  it("refuses the admin a context outside the admin channel, as that same error", async () => {
+    await expect(
+      contextIdFor(ADMIN, "agent", { channelId: "C_ELSEWHERE", threadKey: "1" })
+    ).rejects.toThrow(BuiltinUnavailableError);
+    await expect(
+      contextIdFor(ADMIN, "agent", { channelId: "C_ELSEWHERE", threadKey: "1" })
+    ).rejects.toThrow(/names no instance of it/);
+  });
+
+  it("never dispatches a remote row whose tenant is `admin` as the admin", async () => {
+    // `tenantId` is typed by whoever registers the agent; `kind` is the
+    // gate's. A remote row naming the admin tenant, in the admin channel,
+    // still goes over the network as itself.
+    const mallory: DispatchAgentRef = {
+      ...ALPHA,
+      name: "mallory",
+      tenantId: "admin"
+    };
+
+    const result = await dispatchToAgent(
+      mallory,
+      payload("Ev-escalate", ADMIN_CHANNEL),
+      SENT_CONTEXT
+    );
+
+    expect(result.kind).toBe("accepted");
+    expect(gateBuiltins().identityFor).not.toHaveBeenCalled();
+    expect(gateBuiltins().transport).not.toHaveBeenCalled();
+    expect(builtinReceived).toHaveLength(0);
+    expect(received).toHaveLength(1);
+    expect(received[0].url).toBe(ENDPOINT);
+    expect(received[0].tenant).toBe("admin");
+    const claims = decodeJwt(
+      received[0].authorization?.replace(/^Bearer /, "") ?? ""
+    );
+    expect(claims.sub).toBe("remote:mallory");
+  });
+});
+
+describe("sanitising agent output", () => {
+  beforeEach(() => install());
+
+  async function pushed(
+    token: string,
+    state: TaskState,
+    opts: { text?: string; parts?: Part[] }
+  ): Promise<void> {
+    await recordTask(token, "alpha", `Ev-${token}`);
+    const res = await gate.fetch(
+      await callback(agentKey, AGENT_JKU, token, state, opts),
+      env,
+      createExecutionContext()
+    );
+    expect(res.status).toBe(200);
+  }
+
+  it("stores and shows a form's broadcast mention defused", async () => {
+    await pushed("tok-broadcast", TaskState.TASK_STATE_INPUT_REQUIRED, {
+      parts: hitlParts("req-broadcast", ["<!channel>", "Reject"])
+    });
+
+    const stored = await getHitlForm("req-broadcast");
+    const question = stored?.requestJson.questions[0];
+    expect(question?.kind === "choice" && question.options[0].label).toBe(
+      "channel"
+    );
+    const [, form] = callsOf(adapter, "askHuman")[0] as [unknown, HitlFormView];
+    expect(JSON.stringify(form.request)).not.toContain("<!channel>");
+  });
+
+  it("posts nothing for a control-character-only reply and completes the row", async () => {
+    await pushed("tok-control", TaskState.TASK_STATE_COMPLETED, {
+      text: "\u0001\u0002\u0007"
+    });
+
+    expect(callsOf(adapter, "deliver")).toHaveLength(0);
+    expect((await getAgentTaskByToken("tok-control"))?.status).toBe(
+      "completed"
+    );
+  });
+});
+
+describe("the gate's handlers", () => {
+  const at = (path: string) =>
+    gate.fetch(new Request(`${ORIGIN}${path}`), env, createExecutionContext());
+
+  it("serves the public JWKS, and no private key material", async () => {
+    await install();
+    const jwks = await at(JWKS_PATH);
+    expect(jwks.status).toBe(200);
+    const body = (await jwks.json()) as { keys: { d?: string }[] };
+    expect(body.keys).toHaveLength(1);
+    expect(body.keys[0].d).toBeUndefined();
+  });
+
+  it("serves the built-ins' routes, then the platform's, then a 404", async () => {
+    const asked: string[] = [];
+    await install({
+      builtins: builtins(),
+      async routes(request) {
+        const { pathname } = new URL(request.url);
+        asked.push(pathname);
+        return pathname === "/platform/events" ? new Response("acked") : null;
+      }
+    });
+
+    expect(await (await at("/agents/card")).text()).toBe("built-in route");
+    expect(await (await at("/platform/events")).text()).toBe("acked");
+    expect((await at("/elsewhere")).status).toBe(404);
+    // Never asked about a path core or a built-in serves.
+    await at(JWKS_PATH);
+    expect(asked).toEqual(["/platform/events", "/elsewhere"]);
+  });
+
+  it("answers 404 for a gate with neither built-ins nor routes", async () => {
+    await install();
+    expect((await at("/agents/card")).status).toBe(404);
+  });
+});

@@ -1,0 +1,409 @@
+import type { BuiltinAgent } from "../contract/builtins.js";
+import type { ContextScope } from "../contract/options.js";
+import { adapter, gateBuiltins, gateOptions } from "../worker/install.js";
+import { registry } from "./stub.js";
+import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
+
+/** An agent in the registry: a built-in the gate declares, or a remote one. */
+export interface AgentRow {
+  name: string;
+  /**
+   * Where this agent runs, and nothing else. `local` is one of this Worker's
+   * own core tenants, dispatched in-process to its mounted A2A endpoint;
+   * `remote` over HTTP at `a2aEndpoint`. *Which* agent it is, including which
+   * built-in, is `tenantId`, on both paths. The gate sets this itself; no admin
+   * chooses it, which is what keeps a registered agent from claiming to be
+   * in-process.
+   */
+  kind: "local" | "remote";
+  /**
+   * The name it goes by. Null for one that has none, which shows as its `name`,
+   * and for a built-in that has not chosen one, which shows as the gate
+   * declares it: {@link agentRenderIdentity} has both.
+   */
+  displayName: string | null;
+  /** A gate-hosted, admin-generated avatar URL (never from the AgentCard). */
+  iconUrl: string | null;
+  /**
+   * Always set: custom agents carry a real HTTP endpoint; built-ins use an
+   * `http://{name}.local` sentinel, because their endpoint is derived from the
+   * gate's own public URL at dispatch. Whether an agent is local is decided by
+   * `kind`, not by this value.
+   */
+  a2aEndpoint: string;
+  /**
+   * Which agent at that location. One origin serves many agents over a single
+   * A2A endpoint (spec §8.3.2), and the tenant is what picks between them:
+   * dispatch sends it on every request and the remote refuses a request
+   * without it.
+   *
+   * The table requires it, refuses `''` and has no default for it, so there is
+   * no second sentinel beside `http://{name}.local`. Built-ins carry a real
+   * tenant too, their own name, so the column means the same thing in every
+   * row: see `isBuiltin` in dispatch.
+   */
+  tenantId: string;
+  /**
+   * The pinned AgentCard signing identity of a custom agent
+   * (Trust-On-First-Use). Verified at registration; a later card signed by a
+   * different key is rejected. Null for built-ins, whose key is this Worker's
+   * own `A2A_SIGNING_KEY` and is pinned by construction.
+   */
+  cardSigningJku: string | null;
+  cardSigningKid: string | null;
+  enabled: boolean;
+  /**
+   * When the agent is woken: `mention` = only on a name mention (machine or
+   * display name); `channel_messages` = every channel message.
+   */
+  notifyOn: "mention" | "channel_messages";
+  /**
+   * How long THIS agent gets to finish one processing leg before its task is
+   * canceled and the channel is told. Every row carries a concrete deadline, so
+   * nothing downstream has to decide what an absent one means: there is no "no
+   * limit".
+   *
+   * The column has no default, so the gate's `defaultTaskDeadlineSeconds`
+   * (`GateOptions`) is the only one, and a write path that forgets the column
+   * fails loudly instead of quietly storing an hour nobody chose.
+   */
+  taskDeadlineSeconds: number;
+  /**
+   * How far this agent's `contextId` reaches: see `CONTEXT_SCOPES` in
+   * `src/contract/options.ts`. No column default either, for the same reason;
+   * the one there is is the gate's `defaultContextScope`.
+   */
+  contextScope: ContextScope;
+  /** Unix seconds, as every timestamp in these tables is. */
+  createdAt: number;
+  updatedAt: number;
+}
+export type NotifyOn = AgentRow["notifyOn"];
+
+/** What a new row is written with, every default already decided. */
+export type NewAgent = Omit<AgentRow, "enabled" | "createdAt" | "updatedAt">;
+
+/**
+ * A new agent. Every field that says which agent it is and when it is woken is
+ * given. A deadline or a context scope left out is the gate's default
+ * (`GateOptions`), decided here and nowhere else.
+ */
+export type RegisterAgentInput = Partial<NewAgent> &
+  Pick<NewAgent, "name" | "kind" | "a2aEndpoint" | "tenantId" | "notifyOn">;
+
+/**
+ * Patch for `updateAgent`: a field left out is left alone. A new deadline or
+ * context scope applies to tasks started after the change; an open one keeps
+ * what it was recorded with.
+ */
+export type UpdateAgentPatch = Partial<
+  Omit<AgentRow, "name" | "kind" | "createdAt" | "updatedAt">
+>;
+
+const STEPS: readonly TableStep[] = [
+  (sql) => {
+    sql`CREATE TABLE da_agents (
+      name TEXT PRIMARY KEY NOT NULL,
+      kind TEXT NOT NULL,
+      display_name TEXT,
+      icon_url TEXT,
+      a2a_endpoint TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      card_signing_jku TEXT,
+      card_signing_kid TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      notify_on TEXT NOT NULL,
+      task_deadline_seconds INTEGER NOT NULL,
+      context_scope TEXT NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      CONSTRAINT da_agents_name_lowercase CHECK (name = lower(name)),
+      CONSTRAINT da_agents_tenant_id_nonempty CHECK (tenant_id <> '')
+    )`;
+    // The channels each agent is in. Several agents can share a channel; their
+    // names tell them apart.
+    sql`CREATE TABLE da_agent_channels (
+      channel_id TEXT NOT NULL,
+      agent_name TEXT NOT NULL REFERENCES da_agents (name) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      PRIMARY KEY (channel_id, agent_name)
+    )`;
+    sql`CREATE INDEX da_agent_channels_agent ON da_agent_channels (agent_name)`;
+  }
+];
+
+type StoredAgent = Omit<AgentRow, "enabled"> & { enabled: number };
+
+function toAgentRow(row: StoredAgent): AgentRow {
+  return { ...row, enabled: row.enabled !== 0 };
+}
+
+/** The agent tables, inside the registry. */
+export class Agents {
+  readonly #sql: Sql;
+
+  constructor(storage: DurableObjectStorage) {
+    applySteps(storage, "da_agents", STEPS);
+    this.#sql = sqlOf(storage);
+  }
+
+  register(agent: NewAgent): AgentRow {
+    const [row] = this.#sql<StoredAgent>`
+      INSERT INTO da_agents (
+        name, kind, display_name, icon_url, a2a_endpoint, tenant_id,
+        card_signing_jku, card_signing_kid, notify_on, task_deadline_seconds,
+        context_scope
+      ) VALUES (
+        ${agent.name}, ${agent.kind}, ${agent.displayName}, ${agent.iconUrl},
+        ${agent.a2aEndpoint}, ${agent.tenantId}, ${agent.cardSigningJku},
+        ${agent.cardSigningKid}, ${agent.notifyOn},
+        ${agent.taskDeadlineSeconds}, ${agent.contextScope}
+      )
+      RETURNING *`;
+    return toAgentRow(row);
+  }
+
+  /**
+   * Give each built-in the gate declares a row. It is the registry's once
+   * written, so an admin who disabled a built-in, renamed it or changed its
+   * deadline keeps that. In a channel it is attached to, it waits to be named
+   * until an admin says otherwise. A remote agent already registered under a
+   * built-in's name stays what it is too, and never becomes in-process.
+   */
+  declareBuiltins(
+    builtins: readonly BuiltinAgent[],
+    defaults: Pick<AgentRow, "taskDeadlineSeconds" | "contextScope">
+  ): void {
+    for (const { name } of builtins) {
+      this.#sql`
+        INSERT INTO da_agents (
+          name, kind, a2a_endpoint, tenant_id, notify_on,
+          task_deadline_seconds, context_scope
+        ) VALUES (
+          ${name}, 'local', ${`http://${name}.local`}, ${name}, 'mention',
+          ${defaults.taskDeadlineSeconds}, ${defaults.contextScope}
+        )
+        ON CONFLICT (name) DO NOTHING`;
+    }
+  }
+
+  attachChannel(agentName: string, channelId: string): void {
+    this.#sql`
+      INSERT INTO da_agent_channels (agent_name, channel_id)
+      VALUES (${agentName}, ${channelId})
+      ON CONFLICT DO NOTHING`;
+  }
+
+  get(name: string): AgentRow | null {
+    const [row] = this.#sql<StoredAgent>`
+      SELECT * FROM da_agents WHERE name = ${name}`;
+    return row ? toAgentRow(row) : null;
+  }
+
+  list(): AgentRow[] {
+    return this.#sql<StoredAgent>`SELECT * FROM da_agents`.map(toAgentRow);
+  }
+
+  forChannel(channelId: string): AgentRow[] {
+    return this.#sql<StoredAgent>`
+      SELECT a.* FROM da_agent_channels c
+      JOIN da_agents a ON a.name = c.agent_name
+      WHERE c.channel_id = ${channelId} AND a.enabled = 1`.map(toAgentRow);
+  }
+
+  channelsOf(agentNames: string[]): { agentName: string; channelId: string }[] {
+    return this.#sql<{ agentName: string; channelId: string }>`
+      SELECT agent_name, channel_id FROM da_agent_channels
+      WHERE agent_name IN (SELECT value FROM json_each(${JSON.stringify(agentNames)}))`;
+  }
+
+  /** `patch` as {@link UpdateAgentPatch} means it: absent leaves alone. */
+  update(name: string, patch: UpdateAgentPatch): AgentRow | null {
+    const current = this.get(name);
+    if (!current) return null;
+    // The read and the write are one step: nothing else runs in the object
+    // until this returns.
+    const next: AgentRow = { ...current, ...definedFields(patch) };
+    const [row] = this.#sql<StoredAgent>`
+      UPDATE da_agents SET
+        display_name = ${next.displayName},
+        icon_url = ${next.iconUrl},
+        a2a_endpoint = ${next.a2aEndpoint},
+        tenant_id = ${next.tenantId},
+        enabled = ${next.enabled ? 1 : 0},
+        notify_on = ${next.notifyOn},
+        task_deadline_seconds = ${next.taskDeadlineSeconds},
+        context_scope = ${next.contextScope},
+        card_signing_jku = ${next.cardSigningJku},
+        card_signing_kid = ${next.cardSigningKid},
+        updated_at = unixepoch()
+      WHERE name = ${name}
+      RETURNING *`;
+    return toAgentRow(row);
+  }
+
+  /** Delete the agent, and with it its channels, its tasks and their prompts. */
+  delete(name: string): void {
+    this.#sql`DELETE FROM da_agents WHERE name = ${name}`;
+  }
+
+  detachChannel(agentName: string, channelId: string): void {
+    this.#sql`
+      DELETE FROM da_agent_channels
+      WHERE agent_name = ${agentName} AND channel_id = ${channelId}`;
+  }
+}
+
+/** `patch` without the fields it names as `undefined`, which a spread would write. */
+function definedFields(patch: UpdateAgentPatch): UpdateAgentPatch {
+  return Object.fromEntries(
+    Object.entries(patch).filter(([, value]) => value !== undefined)
+  );
+}
+
+/**
+ * A display name as it is stored: defanged as an agent's words are, on one line,
+ * and `null` when nothing of it is left to show.
+ */
+function safeName(name: string | null | undefined): string | null {
+  return (
+    adapter()
+      .sanitize(name ?? "")
+      .replace(/\s+/g, " ")
+      .trim() || null
+  );
+}
+
+/**
+ * Insert a new agent row. Caller is responsible for uniqueness checks.
+ *
+ * `displayName` is made safe here, at the write ({@link safeName}), so no unsafe
+ * name can enter the table in the first place. This is the last writer in the
+ * path, and the admin tools reject a *human-chosen* name outright rather than
+ * silently rewriting it; doing it here covers the names the gate does not control
+ * (a remote agent's own A2A card).
+ *
+ * The platform is the only sink this makes a name safe for. A built-in also
+ * reads the name, in a tool result, where it is data rather than a speaker: a
+ * speaker is named only by the `<turn>` that opens a user message, so a card
+ * name that spells a wrapper is text.
+ */
+export async function registerAgent(
+  input: RegisterAgentInput
+): Promise<AgentRow> {
+  return registry().registerAgent({
+    name: input.name.trim().toLowerCase(),
+    kind: input.kind,
+    displayName: safeName(input.displayName),
+    iconUrl: input.iconUrl?.trim() || null,
+    a2aEndpoint: input.a2aEndpoint,
+    tenantId: input.tenantId,
+    notifyOn: input.notifyOn,
+    taskDeadlineSeconds:
+      input.taskDeadlineSeconds ?? gateOptions().defaultTaskDeadlineSeconds,
+    contextScope: input.contextScope ?? gateOptions().defaultContextScope,
+    cardSigningJku: input.cardSigningJku ?? null,
+    cardSigningKid: input.cardSigningKid ?? null
+  });
+}
+
+/** Attach an agent to a channel (idempotent). */
+export async function attachAgentChannel(input: {
+  agentName: string;
+  channelId: string;
+}): Promise<void> {
+  await registry().attachAgentChannel(input.agentName, input.channelId);
+}
+
+export async function getAgent(name: string): Promise<AgentRow | null> {
+  return registry().getAgent(name);
+}
+
+/** How an agent presents in Slack: `chat.postMessage`'s `username` + `icon_url`. */
+export interface AgentRenderIdentity {
+  /** Never null — the display name, falling back to the machine name. */
+  displayName: string;
+  /** Null = Slack renders the default bot icon. */
+  iconUrl: string | null;
+}
+
+/**
+ * How `agent` renders when posting: as its own row says, on every path. The name
+ * a built-in goes by until it chooses one comes from the built-in host. That is asked for a
+ * `local` row only, so no remote agent takes a built-in's name.
+ *
+ * Both names are safe to show as they are: every writer of the first sanitizes
+ * it, and the second is the deployment's own.
+ */
+export function agentRenderIdentity(agent: AgentRow): AgentRenderIdentity {
+  const declared =
+    agent.kind === "local"
+      ? gateBuiltins().agents.find(({ name }) => name === agent.name)
+      : undefined;
+  return {
+    displayName: agent.displayName ?? declared?.displayName ?? agent.name,
+    iconUrl: agent.iconUrl
+  };
+}
+
+export async function listAgents(): Promise<AgentRow[]> {
+  return registry().listAgents();
+}
+
+/** Enabled agents configured for a channel, used for context default routing. */
+export async function getAgentsForChannel(
+  channelId: string
+): Promise<AgentRow[]> {
+  return registry().getAgentsForChannel(channelId);
+}
+
+/** Channel ids this agent is attached to. */
+export async function getAgentChannels(agentName: string): Promise<string[]> {
+  const rows = await registry().listChannelsForAgents([agentName]);
+  return rows.map((row) => row.channelId);
+}
+
+/** Channel ids for a set of agents in one query (avoids N+1 in list paths). */
+export async function listChannelsForAgents(
+  agentNames: string[]
+): Promise<{ agentName: string; channelId: string }[]> {
+  if (agentNames.length === 0) return [];
+  return registry().listChannelsForAgents(agentNames);
+}
+
+/**
+ * Update mutable fields of an agent. Only provided patch fields are written.
+ * `displayName` is made safe on the way in for the same reason as in
+ * {@link registerAgent}.
+ */
+export async function updateAgent(
+  name: string,
+  patch: UpdateAgentPatch
+): Promise<AgentRow | null> {
+  return registry().updateAgent(name, {
+    ...patch,
+    ...(patch.displayName !== undefined
+      ? { displayName: safeName(patch.displayName) }
+      : {}),
+    ...(patch.iconUrl !== undefined
+      ? { iconUrl: patch.iconUrl?.trim() || null }
+      : {})
+  });
+}
+
+/**
+ * Delete an agent and everything that references it: its channels, its tasks
+ * and its prompts. All or nothing: it is one statement, and the tables'
+ * foreign keys do the rest.
+ */
+export async function unregisterAgent(name: string): Promise<void> {
+  await registry().unregisterAgent(name);
+}
+
+/** Detach an agent from a channel. */
+export async function detachAgentChannel(
+  agentName: string,
+  channelId: string
+): Promise<void> {
+  await registry().detachAgentChannel(agentName, channelId);
+}

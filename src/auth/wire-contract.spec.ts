@@ -1,0 +1,99 @@
+import { describe, it, expect } from "vitest";
+import { decodeJwt, decodeProtectedHeader } from "jose";
+import {
+  A2A_JWS_ALG,
+  audienceFor,
+  endpointUrl,
+  jwksUrl,
+  readIdentityClaim,
+  readTenantClaim
+} from "@dynamicagents/g2a-protocol";
+import { signGateToken } from "./outbound.js";
+
+/**
+ * The wire contract with an agent — a **conformance test**.
+ *
+ * Both sides derive the contract from `@dynamicagents/g2a-protocol`, so the
+ * strings themselves are pinned once, at the source, by the package's own specs.
+ * What is left here is the part that is genuinely two-sided: **that the
+ * gate actually uses the shared package everywhere it mints.** A token can
+ * be built with a hand-written claim key, a hardcoded `jku`, or a hand-rolled
+ * audience and still look perfectly correct in isolation. So every assertion
+ * below reads the minted artifact and checks it against the package, rather
+ * than against a copy of what the package says.
+ *
+ * The gate hosts its built-in agents on `@dynamicagents/agents-core`, and
+ * still reaches them through core's A2A edge with these same tokens — so the
+ * protocol package stays the only coupling on the wire, built-in or remote.
+ */
+
+const AGENT_ORIGIN = "https://agent.example.com";
+const ENDPOINT = endpointUrl(AGENT_ORIGIN);
+const ISSUER = "https://gw.example.com";
+
+const IDENTITY = {
+  key: "remote:analytics",
+  name: "Analytics",
+  kind: "remote"
+};
+
+async function mint(
+  overrides: Partial<Parameters<typeof signGateToken>[0]> = {}
+) {
+  return signGateToken({
+    audience: audienceFor(ENDPOINT),
+    issuer: ISSUER,
+    identity: IDENTITY,
+    tenant: "generic",
+    ...overrides
+  });
+}
+
+describe("a minted token, read back through the protocol package", () => {
+  it("carries both claims where the package says to look for them", async () => {
+    // Read with the package's own readers — the same ones
+    // `@dynamicagents/agents-core` verifies with. If the gate ever
+    // spelled a claim key by hand and got it wrong, these come back empty,
+    // which is exactly what the remote would see.
+    const payload = decodeJwt(await mint()) as Record<string, unknown>;
+
+    expect(readTenantClaim(payload)).toBe("generic");
+    // Exactly what was minted, field for field: the identity carries the caller
+    // and nothing about how this gate is organized internally, which is
+    // what `workspaceId` leaving the contract in 0.7.0 settled.
+    expect(readIdentityClaim(payload)).toEqual(IDENTITY);
+  });
+
+  it("signs with the one algorithm every verifier pins", async () => {
+    const header = decodeProtectedHeader(await mint());
+    expect(header.alg).toBe(A2A_JWS_ALG);
+  });
+
+  it("advertises its keys where the package says they live", async () => {
+    // RFC 7515 §4.1.2. The remote validates this origin against its allowlist
+    // *before* fetching, so a `jku` composed by hand here is a key-resolution
+    // failure at the far end of an HTTP hop.
+    const header = decodeProtectedHeader(await mint());
+    expect(header.jku).toBe(jwksUrl(ISSUER));
+    expect(header.kid).toBeTruthy();
+  });
+
+  it("addresses the endpoint, not the origin", async () => {
+    // Every tenant of a deployment shares one endpoint and therefore one
+    // audience; the tenant claim above is what separates them. Minting
+    // `aud: origin` against an agent that advertises `origin + /a2a` is a 401
+    // on every request, and the message names the audience rather than the
+    // mistake.
+    const payload = decodeJwt(await mint());
+    expect(payload.aud).toBe(ENDPOINT);
+    expect(payload.aud).not.toBe(AGENT_ORIGIN);
+    expect(payload.iss).toBe(ISSUER);
+  });
+
+  it("refuses to sign without a tenant, rather than minting an unusable token", async () => {
+    // A tenant-less token is read by the remote as "authorizes no tenant" and
+    // refused on every request. Failing here puts the error where the cause is
+    // visible.
+    await expect(mint({ tenant: "" })).rejects.toThrow(/tenant/);
+  });
+});

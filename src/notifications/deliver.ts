@@ -1,0 +1,136 @@
+import { TaskState } from "@a2a-js/sdk";
+import { sanitizeAgentReply } from "../a2a/client.js";
+import { isTerminalTaskState, taskStateLabel } from "../a2a/parts.js";
+import { snapshotText, type TaskSnapshot } from "../a2a/snapshot.js";
+import type { AgentReply } from "../contract/adapter.js";
+import { settleMessage } from "../dispatch/ledger.js";
+import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
+import { parseHitlRequest } from "../hitl/protocol.js";
+import {
+  claimTaskUpdateDelivery,
+  completeAgentTask,
+  finishTaskUpdateDelivery,
+  getAgentTaskByToken,
+  isTerminalTaskStatus,
+  recordReceivedMessageId,
+  type AgentTaskRow
+} from "../storage/agent-tasks.js";
+import { agentRenderIdentity, type AgentRow } from "../storage/agents.js";
+import { adapter } from "../worker/install.js";
+import { deliverHitlRequest } from "./hitl.js";
+
+/** A malformed task snapshot that is safe to report to a task's owner. */
+export class TaskDeliveryValidationError extends Error {}
+
+/**
+ * Deliver one trusted task snapshot through the durable task ledger. Each
+ * notification boundary authenticates and validates its caller before invoking
+ * this function, and normalizes whatever `StreamResponse` shape it received
+ * into a {@link TaskSnapshot} first; the agent's text is sanitized here
+ * regardless of boundary, since even a built-in agent relays untrusted model
+ * output.
+ *
+ * Core hands the adapter data, never text shaped for it: the reply, its
+ * author, and for a failure the state it failed in. How a failure is marked is
+ * the adapter's.
+ */
+export async function deliverTask(
+  row: AgentTaskRow,
+  agent: AgentRow,
+  snapshot: TaskSnapshot
+): Promise<void> {
+  const { token } = row;
+  const state = snapshot.state;
+  const text = sanitizeAgentReply(snapshotText(snapshot));
+  const ref = { channelId: row.channelId, replyThreadId: row.replyThreadId };
+  // Resolved per delivery rather than carried from dispatch, so a rename or a
+  // regenerated avatar mid-turn takes effect on the reply it produced.
+  const reply = (failure?: AgentReply["failure"]): AgentReply => ({
+    text,
+    author: agentRenderIdentity(agent),
+    ...(failure ? { failure } : {})
+  });
+
+  // Human-in-the-loop. A task asks as it works: any non-terminal update carrying
+  // a HITL request DataPart is shown as a prompt, however many the task already
+  // has open (see deliverHitlRequest). `input-required` is the other half: the
+  // agent is idle, waiting on nothing but its open questions, so the row parks
+  // and the processing clock stops. An agent that asks only once it is idle
+  // sends both in one update; one that asks in prose is posted below, and the
+  // reply that answers it joins the task.
+  if (!isTerminalTaskState(state)) {
+    const updateId = snapshot.statusMessage?.messageId;
+    if (!updateId) {
+      throw new TaskDeliveryValidationError(
+        "non-terminal task updates must include a status.message.messageId; the gate uses this to deduplicate at-least-once delivery"
+      );
+    }
+
+    const hitl = parseHitlRequest(snapshot.statusMessage);
+    const park = state === TaskState.TASK_STATE_INPUT_REQUIRED;
+
+    // Record and park once. An answer or a join may have woken this task
+    // since the first delivery, so a retry must never park it again.
+    if (hitl || !text) {
+      await recordReceivedMessageId(token, updateId, park);
+      if (hitl) await deliverHitlRequest(row, agent, snapshot, hitl);
+      return;
+    }
+
+    const lease = await claimTaskUpdateDelivery(token, updateId, park);
+    if (lease) {
+      let delivered = false;
+      try {
+        await adapter().deliver(ref, reply());
+        delivered = true;
+      } finally {
+        await finishTaskUpdateDelivery(token, updateId, lease, delivered);
+      }
+    }
+    return;
+  }
+
+  // A terminal task can't be continued, so a question it still has open can no
+  // longer be answered; an agent that stopped waiting on one ends up here.
+  //
+  // Closed before the row goes terminal, not after: the boundaries drop every
+  // callback for a terminal row, so a failure past that point would never be
+  // retried and the prompt would stay live. Closing is idempotent, so a retry
+  // after a later failure repeats nothing.
+  await closeOpenHitlPrompts(token, "closed");
+
+  // A stop is an outcome the user chose, not a failure to explain, and the
+  // stop's own notice has already said so. Treat `canceled` like `completed`
+  // and stay silent; only real failures get the notice.
+  const isChosenOutcome =
+    state === TaskState.TASK_STATE_COMPLETED ||
+    state === TaskState.TASK_STATE_CANCELED;
+
+  // Post before completion so a delivery failure leaves the row pending for a
+  // retry. A replay after completion becomes a no-op at the boundary.
+  if (text || !isChosenOutcome) {
+    const answer = reply(
+      isChosenOutcome ? undefined : { state: taskStateLabel(state) }
+    );
+    // Re-read the row: the boundary's `row` was read before it verified the
+    // callback, which waits on the agent's own key host, and a stop that landed
+    // since then must still win. Taken after every await the agent can pace, so
+    // only the adapter's own call is left between this decision and the post.
+    const current = await getAgentTaskByToken(token);
+    if (!current || isTerminalTaskStatus(current.status)) {
+      console.log("[notifications] dropping callback for a finished task", {
+        agent: row.agentName,
+        taskId: row.taskId,
+        status: current?.status ?? null
+      });
+      return;
+    }
+    await adapter().deliver(ref, answer);
+  }
+
+  // Other agents woken by the same message may still be working, so what it shows
+  // comes off only with the last of its tasks.
+  if (await completeAgentTask(token)) {
+    await settleMessage(row);
+  }
+}

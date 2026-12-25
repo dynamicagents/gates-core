@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+
+  // Test-only. `@dynamicagents/gates-core` is a library and never deploys: this
+  // config exists so `@cloudflare/vitest-plugin` has a Worker to bind and
+  // `wrangler types` has a compatibility date to generate runtime types from.
+  // It is outside the published tarball (`files` in `package.json`); the
+  // deploying gate brings its own.
+  "name": "gates-core-test",
+  "main": "test/worker.ts",
+  // The deploying gate's date, so the specs run on the runtime core
+  // actually ships into.
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The registry core reads and writes, under the binding and the migration a
+  // deploying gate declares, served by the host Worker's re-export of the class.
+  "durable_objects": {
+    "bindings": [{ "name": "GATE_REGISTRY", "class_name": "GateRegistry" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GateRegistry"] }],
+  "workflows": [
+    {
+      "name": "message-workflow",
+      "binding": "MESSAGE_WORKFLOW",
+      "class_name": "MessageWorkflow"
+    },
+    {
+      "name": "cancel-workflow",
+      "binding": "CANCEL_WORKFLOW",
+      "class_name": "CancelWorkflow"
+    }
+  ]
+}
