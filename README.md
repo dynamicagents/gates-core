@@ -30,7 +30,7 @@ import { defineAdapter } from "@dynamicagents/gates-core";
 
 export const myAdapter = defineAdapter({
   name: "my-platform",
-  contractVersion: 1
+  contractVersion: 2
   // ...every GateAdapter method
 });
 ```
