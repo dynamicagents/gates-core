@@ -34,7 +34,7 @@ export interface ConversationRef {
 /**
  * What a row that stores only the channel can supply. A continuation or a
  * cancel knows where the task was dispatched and nothing about the message, so
- * an adapter method that takes this must decide from the channel alone.
+ * a built-in host that takes this must decide from the channel alone.
  */
 export type ChannelRef = Pick<ConversationRef, "channelId">;
 

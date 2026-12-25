@@ -7,15 +7,14 @@
 export {
   ADAPTER_CONTRACT_VERSION,
   defineAdapter,
-  type AdapterBuiltins,
   type AgentAuthor,
   type AgentReply,
-  type BuiltinAgent,
   type GateAdapter,
   type HitlFormView,
   type HitlPromptState,
   type PostedHitlForm
 } from "./contract/adapter.js";
+export type { BuiltinAgent, GateBuiltins } from "./contract/builtins.js";
 export type {
   ChannelRef,
   ConversationRef,

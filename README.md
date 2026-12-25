@@ -67,6 +67,7 @@ import { createGate } from "@dynamicagents/gates-core/worker";
 
 const gate = createGate<Env>({
   adapter: myAdapter,
+  builtins: myBuiltins, // Optional. The deploying Worker hosts these agents.
   options: {
     publicOrigin: env.PUBLIC_ORIGIN,
     adminChannelId: env.ADMIN_CHANNEL_ID,
@@ -145,7 +146,7 @@ deployment binds too:
 ```
 
 The registry creates and changes its own tables as it starts, and writes a row for each
-built-in agent the adapter declares, so a gate has no database to create, no
+built-in agent the gate declares, so a gate has no database to create, no
 schema to migrate and nothing to seed.
 
 When moving an existing D1 gate, call `await armRegistryAlarm()` from
@@ -198,7 +199,7 @@ subpath imports it.
 | `createAgentTask`, `suspendForInput`, `createHitlForm`, `deliverHitlRequest` and the like   | what core does as a task goes along, to put one where a case starts              |
 | `adapter`, `gateOptions`                                                                    | what is installed                                                                |
 
-The registry declares the installed adapter's built-ins as it starts, so a case
+The registry declares the installed gate's built-ins as it starts, so a case
 that needs them installs its adapter before its first read or write.
 
 ## Working on this package

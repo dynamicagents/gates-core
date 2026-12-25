@@ -2,11 +2,13 @@ import {
   ADAPTER_CONTRACT_VERSION,
   type GateAdapter
 } from "../contract/adapter.js";
+import type { GateBuiltins } from "../contract/builtins.js";
+import type { GateConfig } from "./create-gate.js";
 import type { GateEnv } from "../contract/env.js";
 import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
 
 /**
- * The installed gate: one adapter and one set of options per isolate.
+ * The installed gate: one adapter, its options and optional built-ins per isolate.
  *
  * A module-level slot rather than a value threaded through every call, because
  * core's callers include Workflow and Durable Object entrypoints the runtime
@@ -17,6 +19,7 @@ import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
 interface InstalledGate {
   adapter: GateAdapter<GateEnv>;
   options: GateOptions;
+  builtins?: GateBuiltins<GateEnv>;
 }
 
 let installed: InstalledGate | null = null;
@@ -105,10 +108,11 @@ function assertOptions(options: GateOptions): void {
  * a second install: two gates in one isolate would silently answer every read
  * with whichever came last.
  */
-export function installGate<Env extends GateEnv>(
-  adapter: GateAdapter<Env>,
-  options: GateOptions
-): void {
+export function installGate<Env extends GateEnv>({
+  adapter,
+  options,
+  builtins
+}: GateConfig<Env>): void {
   if (installed) {
     throw new GateSetupError(
       `a gate is already installed (adapter "${installed.adapter.name}"); ` +
@@ -125,7 +129,11 @@ export function installGate<Env extends GateEnv>(
   }
   assertOptions(options);
   adapter.checkOptions?.(options);
-  installed = { adapter: adapter as GateAdapter<GateEnv>, options };
+  installed = {
+    adapter: adapter as GateAdapter<GateEnv>,
+    options,
+    builtins: builtins as GateBuiltins<GateEnv> | undefined
+  };
 }
 
 /**
@@ -151,6 +159,11 @@ function requireInstalled(): InstalledGate {
 /** The installed adapter. Throws before `createGate` has run. */
 export function adapter(): GateAdapter<GateEnv> {
   return requireInstalled().adapter;
+}
+
+/** The built-ins supplied by the deployment. Throws before install. */
+export function gateBuiltins(): GateBuiltins | undefined {
+  return requireInstalled().builtins;
 }
 
 /** The installed options. Throws before `createGate` has run. */

@@ -8,7 +8,7 @@ import {
   useStorageReset
 } from "../testing/index.js";
 import { installTestAdapter } from "../../test/helpers/adapter.js";
-import type { BuiltinAgent } from "../contract/adapter.js";
+import type { BuiltinAgent } from "../contract/builtins.js";
 import { createAgentTask, getAgentTaskByToken } from "./agent-tasks.js";
 import {
   agentRenderIdentity,

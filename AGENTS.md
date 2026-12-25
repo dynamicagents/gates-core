@@ -38,8 +38,7 @@ every later adapter carry that platform's shape, and the agent runtime here woul
 the gate to the agent side's release train.
 
 **A change to `GateAdapter` bumps `ADAPTER_CONTRACT_VERSION` and the minor.**
-That covers the interface and every type it names (`AdapterBuiltins`,
-`AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs), and what an
+That covers the interface and every type it names (`AgentReply`, `HitlFormView`, `PostedHitlForm`, the conversation refs), and what an
 adapter's ingress hands core (`InboundTurn`, `InboundStop`).
 
 - `createGate` asserts the version, so an adapter built against another contract
@@ -82,12 +81,12 @@ what, so each of these stays here even where the adapter supplies an input:
   another channel, and a stored id is one something at runtime can move. The
   check is applied by routing
   ([`src/routing/resolve.ts`](src/routing/resolve.ts)) and again by dispatch
-  before it asks the adapter for the admin's identity. A continuation or a
+  before it asks the built-in host for the admin's identity. A continuation or a
   cancel aimed at the admin from another channel is refused here, whatever the
-  adapter would return.
+  built-in host would return.
 - **`isBuiltin` before any built-in identity.** Dispatch
   ([`src/dispatch/dispatch.ts`](src/dispatch/dispatch.ts)) decides a row is a
-  built-in from its `kind` alone, before it consults `adapter().builtins`. A
+  built-in from its `kind` alone, before it consults `gateBuiltins()`. A
   remote row whose tenant names a built-in therefore goes over the network as a
   remote agent and never reaches the built-in's tools. The conformance spec has
   the case.
@@ -211,8 +210,8 @@ generated empty (`wrangler types --include-env=false`), and
 [`src/worker/env.ts`](src/worker/env.ts) is the one place the isolate's `env`
 is narrowed. Specs read bindings through `test/helpers/env.ts` rather than
 widening the ambient type, which would let a stray `env.GATE_REGISTRY` in `src/`
-typecheck. A platform's credentials and the built-ins' signing key are the
-adapter's to read from the `env` core passes it, so `GateEnv` never grows them.
+typecheck. The adapter and the deployment's built-in host read their own credentials
+from the `env` core passes them, so `GateEnv` never grows those bindings.
 
 ---
 

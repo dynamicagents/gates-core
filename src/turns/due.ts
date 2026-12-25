@@ -11,6 +11,7 @@ import { takeDueWorkingMessages } from "../storage/working-messages.js";
 import { gateEnv } from "../worker/env.js";
 import { adapter } from "../worker/install.js";
 import { startWorkflow } from "./start.js";
+import { canceledTaskRef } from "./types.js";
 
 /**
  * Hand each task past its deadline to a CancelWorkflow, as a person's stop is.
@@ -25,7 +26,12 @@ async function stopExpiredTasks(): Promise<void> {
       await startWorkflow(
         gateEnv().CANCEL_WORKFLOW,
         `expired-${expired.token}`,
-        { expired }
+        {
+          expired: {
+            ...canceledTaskRef(expired),
+            deadlineSeconds: expired.deadlineSeconds
+          }
+        }
       )
     ) {
       await expiryHandled(expired.token);

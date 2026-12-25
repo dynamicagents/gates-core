@@ -1,5 +1,6 @@
 import type { HitlAnswer } from "@dynamicagents/g2a-protocol";
 import type { HitlPromptState, PostedHitlForm } from "../contract/adapter.js";
+import type { ReplyRef } from "../contract/conversation.js";
 import {
   resumeAgentTask,
   timeoutAgentTask,
@@ -12,11 +13,14 @@ import {
   claimHitlAnswer,
   expireStaleHitlForms,
   getHitlForm,
+  getHitlFormByPlatformRef,
+  hitlDraftOf,
+  type HitlDraft,
   reopenHitlForm,
   type HitlFormRow
 } from "../storage/hitl-forms.js";
 import { adapter } from "../worker/install.js";
-import { fitsMessage, isAnswered } from "./protocol.js";
+import { fitsMessage, isAnswered, type HitlRequest } from "./protocol.js";
 
 /**
  * A human-in-the-loop prompt after it was shown: answered (first answer wins),
@@ -90,6 +94,41 @@ export async function closeOpenHitlPrompts(
   }
 }
 
+/** A stored prompt in the terms its adapter needs to present and answer it. */
+export interface HitlPrompt {
+  requestId: string;
+  request: HitlRequest;
+  status: HitlFormRow["status"];
+  answeredBy: string | null;
+  agentName: string;
+  ref: ReplyRef;
+}
+
+function promptView(row: HitlFormRow): HitlPrompt {
+  return {
+    requestId: row.requestId,
+    request: row.requestJson,
+    status: row.status,
+    answeredBy: row.answeredBy,
+    agentName: row.agentName,
+    ref: { channelId: row.channelId, replyThreadId: row.replyThreadId }
+  };
+}
+
+/** Read a prompt and just the draft of the person interacting with it. */
+export async function getHumanPrompt(
+  ref: { requestId: string } | { platformRef: string },
+  userId: string
+): Promise<(HitlPrompt & { draft?: HitlDraft }) | null> {
+  const row =
+    "requestId" in ref
+      ? await getHitlForm(ref.requestId)
+      : await getHitlFormByPlatformRef(ref.platformRef);
+  if (!row) return null;
+  const draft = hitlDraftOf(row, userId);
+  return { ...promptView(row), ...(draft ? { draft } : {}) };
+}
+
 /** A person's answers to a prompt, as the adapter captured them. */
 export interface HitlSubmission {
   /** Whoever answered. */
@@ -100,7 +139,7 @@ export interface HitlSubmission {
 
 /** The turn a person's answers are sent in: theirs, where the prompt is, now. */
 async function answerTurn(
-  { channelId }: HitlFormRow,
+  channelId: string,
   author: TurnAuthor
 ): Promise<TurnContext> {
   return {
@@ -116,11 +155,11 @@ async function answerTurn(
  * adapter asks it while the person can still shorten what they wrote.
  */
 export async function answersFit(
-  form: HitlFormRow,
+  { request, ref }: Pick<HitlPrompt, "request" | "ref">,
   { author, answers }: HitlSubmission
 ): Promise<boolean> {
-  const turn = await answerTurn(form, author);
-  return fitsMessage({ request: form.requestJson, answers, turn });
+  const turn = await answerTurn(ref.channelId, author);
+  return fitsMessage({ request, answers, turn });
 }
 
 /**
@@ -140,10 +179,10 @@ export async function answersFit(
  *   wrote it). The prompt has been updated to `answered`.
  */
 export type HumanAnswerOutcome =
-  | { kind: "not-open"; form: HitlFormRow | null }
-  | { kind: "unsendable"; form: HitlFormRow; reason: "invalid" | "too-long" }
-  | { kind: "reopened"; form: HitlFormRow }
-  | { kind: "answered"; form: HitlFormRow; resume: ResumeOutcome };
+  | { kind: "not-open"; form: HitlPrompt | null }
+  | { kind: "unsendable"; form: HitlPrompt; reason: "invalid" | "too-long" }
+  | { kind: "reopened"; form: HitlPrompt }
+  | { kind: "answered"; form: HitlPrompt; resume: ResumeOutcome };
 
 /**
  * Record a person's answer to a prompt and hand it to the task. First answer
@@ -158,15 +197,17 @@ export async function answerHumanPrompt(
   { author, answers }: HitlSubmission
 ): Promise<HumanAnswerOutcome> {
   const form = await getHitlForm(requestId);
-  if (form?.status !== "awaiting") return { kind: "not-open", form };
+  if (form?.status !== "awaiting") {
+    return { kind: "not-open", form: form && promptView(form) };
+  }
 
   const request = form.requestJson;
   if (!isAnswered(request, answers)) {
-    return { kind: "unsendable", form, reason: "invalid" };
+    return { kind: "unsendable", form: promptView(form), reason: "invalid" };
   }
-  const turn = await answerTurn(form, author);
+  const turn = await answerTurn(form.channelId, author);
   if (!fitsMessage({ request, answers, turn })) {
-    return { kind: "unsendable", form, reason: "too-long" };
+    return { kind: "unsendable", form: promptView(form), reason: "too-long" };
   }
 
   const claimed = await claimHitlAnswer(requestId, {
@@ -174,7 +215,8 @@ export async function answerHumanPrompt(
     answers
   });
   if (!claimed) {
-    return { kind: "not-open", form: await getHitlForm(requestId) };
+    const current = await getHitlForm(requestId);
+    return { kind: "not-open", form: current && promptView(current) };
   }
 
   const resume: ResumeOutcome = await resumeAgentTask(claimed, {
@@ -189,10 +231,13 @@ export async function answerHumanPrompt(
   });
 
   if (resume === "undelivered" && (await reopenHitlForm(requestId))) {
-    return { kind: "reopened", form: claimed };
+    return {
+      kind: "reopened",
+      form: { ...promptView(claimed), status: "awaiting", answeredBy: null }
+    };
   }
   await markHitlPromptResolved(claimed, "answered");
-  return { kind: "answered", form: claimed, resume };
+  return { kind: "answered", form: promptView(claimed), resume };
 }
 
 /**

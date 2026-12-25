@@ -23,6 +23,7 @@ import {
 } from "../storage/agent-tasks.js";
 import {
   attachAgentChannel,
+  getAgent,
   unregisterAgent,
   updateAgent
 } from "../storage/agents.js";
@@ -144,6 +145,73 @@ describe("a message", () => {
       expect.stringContaining("an edit")
     ]);
     expect(words(agents.calls[1])).not.toContain("look");
+  });
+
+  it("persists the edit once and captures only the dispatch fields for both agents", async () => {
+    await registerWoken(["beta"]);
+    await updateAgent("alpha", { notifyOn: "mention" });
+    await updateAgent("beta", { notifyOn: "mention" });
+    const create = vi
+      .spyOn(env.MESSAGE_WORKFLOW, "create")
+      .mockResolvedValue({} as WorkflowInstance);
+    const text = "edited text ".repeat(350);
+    const turn = {
+      ...turnOf("1.1"),
+      text,
+      routingText: "alpha before the edit, beta after it"
+    };
+
+    await receiveTurn(turn);
+
+    const params = create.mock.calls[0]?.[0]?.params as MessageWorkflowParams;
+    expect(params.turn).not.toHaveProperty("routingText");
+    expect(params.turn).not.toHaveProperty("direct");
+    expect(params.targets.map(({ agent }) => agent.name).sort()).toEqual([
+      "alpha",
+      "beta"
+    ]);
+    for (const target of params.targets) {
+      expect(Object.keys(target).sort()).toEqual(["agent", "channelName"]);
+      expect(Object.keys(target.agent).sort()).toEqual([
+        "a2aEndpoint",
+        "contextScope",
+        "kind",
+        "name",
+        "tenantId"
+      ]);
+    }
+    expect(JSON.stringify(params).split(text)).toHaveLength(2);
+  });
+
+  it("dispatches a persisted turn from before the target projection", async () => {
+    await using flows = await watchWorkflows();
+    const turn = {
+      ...turnOf("1.1"),
+      text: "the edit",
+      routingText: "the old message mentions alpha"
+    };
+    const agent = (await getAgent("alpha"))!;
+    await env.MESSAGE_WORKFLOW.create({
+      id: turn.eventId,
+      params: {
+        turn,
+        receivedAt: Date.now(),
+        shown: false,
+        targets: [
+          {
+            kind: "agent",
+            agent,
+            text: turn.routingText,
+            channelName: "general"
+          }
+        ]
+      }
+    });
+    await flows.messagesDone(1);
+
+    expect(agents.calls).toHaveLength(1);
+    expect(words(agents.calls[0])).toContain("the edit");
+    expect(words(agents.calls[0])).not.toContain("old message");
   });
 
   it("is handled once, however often the platform delivers it", async () => {

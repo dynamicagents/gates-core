@@ -13,7 +13,7 @@ export interface InboundTurn {
   ref: ConversationRef;
   /**
    * Whether the channel is a direct conversation with one person, which wakes the
-   * adapter's built-ins. Whether it is the admin channel is core's to say.
+   * gate's built-ins. Whether it is the admin channel is core's to say.
    */
   direct: boolean;
   /** The text the agents read, before the `<turn>` wrapper. */
@@ -30,9 +30,12 @@ export interface InboundTurn {
   startedBy: string;
 }
 
+/** The turn fields needed after routing. */
+export type RoutedTurn = Omit<InboundTurn, "direct" | "routingText">;
+
 /** What a MessageWorkflow is started with. Frozen, as its steps are. */
 export interface MessageWorkflowParams {
-  turn: InboundTurn;
+  turn: RoutedTurn;
   /** When the gate took the message, in unix milliseconds: a stop since is its. */
   receivedAt: number;
   /** The agents the message wakes, resolved once. Never empty. */
@@ -54,4 +57,22 @@ export interface InboundStop {
  * What a CancelWorkflow is started with: a person's stop, or a task its deadline
  * has ended. Frozen, as its steps are.
  */
-export type CancelWorkflowParams = InboundStop | { expired: AgentTaskRow };
+export type CancelWorkflowParams = InboundStop | { expired: ExpiredTaskRef };
+
+/** What the stop needs after the registry has decided which tasks it ended. */
+export type CanceledTaskRef = Pick<
+  AgentTaskRow,
+  "token" | "channelId" | "messageId" | "replyThreadId"
+>;
+
+export type ExpiredTaskRef = CanceledTaskRef &
+  Pick<AgentTaskRow, "deadlineSeconds">;
+
+export function canceledTaskRef({
+  token,
+  channelId,
+  messageId,
+  replyThreadId
+}: CanceledTaskRef): CanceledTaskRef {
+  return { token, channelId, messageId, replyThreadId };
+}

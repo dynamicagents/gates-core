@@ -47,7 +47,7 @@ export {
 export { approvalForm, choiceForm } from "./forms.js";
 
 /** What is installed, and what was sent: for asserting on, never for a gate to read. */
-export { adapter, gateOptions } from "../worker/install.js";
+export { adapter, gateBuiltins, gateOptions } from "../worker/install.js";
 export { dataOf, partsText } from "../a2a/parts.js";
 export { renderTurn } from "../dispatch/turn.js";
 
@@ -67,5 +67,6 @@ export { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 export {
   cancelHitlFormsByToken,
   createHitlForm,
+  getHitlForm,
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";

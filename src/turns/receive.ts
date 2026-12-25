@@ -16,7 +16,7 @@ import type { InboundStop, InboundTurn } from "./types.js";
  */
 export async function receiveTurn(turn: InboundTurn): Promise<void> {
   const receivedAt = Date.now();
-  const { eventId, ref } = turn;
+  const { eventId, ref, text, author, at, startedBy } = turn;
   const targets = await resolveTargets({
     channelId: ref.channelId,
     direct: turn.direct,
@@ -47,7 +47,7 @@ export async function receiveTurn(turn: InboundTurn): Promise<void> {
   );
   const shown = open.some((task) => !task);
   const start = await startWorkflow(gateEnv().MESSAGE_WORKFLOW, eventId, {
-    turn,
+    turn: { eventId, ref, text, author, at, startedBy },
     receivedAt,
     targets,
     shown

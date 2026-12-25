@@ -1,3 +1,4 @@
+import type { DispatchAgentRef } from "../dispatch/dispatch.js";
 import type { AgentRow } from "../storage/agents.js";
 import {
   agentRenderIdentity,
@@ -6,15 +7,12 @@ import {
 } from "../storage/agents.js";
 import { getChannelName } from "../storage/channels.js";
 import { isAdminChannel } from "../storage/configs.js";
-import { adapter } from "../worker/install.js";
+import { gateBuiltins } from "../worker/install.js";
 import { findAllAgentNameMentions } from "./parse.js";
 
-/** A resolved agent target plus the cleaned prompt. */
+/** The dispatch settings captured when routing wakes an agent. */
 export interface ResolvedTarget {
-  kind: "agent";
-  agent: AgentRow;
-  /** Original user text. */
-  text: string;
+  agent: DispatchAgentRef & Pick<AgentRow, "contextScope">;
   /** Display name of the channel, resolved once for the whole fan-out. */
   channelName: string | null;
 }
@@ -29,7 +27,7 @@ export interface ResolveInput {
 /**
  * The built-in woken in the admin channel. Core decides which channel that is
  * (an equality test against the configured admin channel id), so core names the
- * agent it wakes there too; every other built-in the adapter declares is woken
+ * agent it wakes there too; every other built-in the gate declares is woken
  * in a direct conversation instead.
  */
 const ADMIN_AGENT_NAME = "admin";
@@ -43,7 +41,7 @@ const ADMIN_AGENT_NAME = "admin";
  *   - `channel_messages` agents on the channel → always.
  *   - `mention` agents on the channel → only when named (machine or display name).
  *   - The admin channel → the `admin` built-in (always).
- *   - Direct channels   → every other built-in the installed adapter declares
+ *   - Direct channels   → every other built-in the gate declares
  *                         (always; a DM is an implicit mention).
  * Returns an empty list when nothing applies — the caller stays silent.
  */
@@ -56,14 +54,19 @@ export async function resolveTargets(
   const channelName = await getChannelName(input.channelId);
 
   const byName = new Map<string, ResolvedTarget>();
-  const add = (agent: AgentRow) => {
-    if (!byName.has(agent.name))
-      byName.set(agent.name, {
-        kind: "agent",
-        agent,
-        text,
+  const add = ({
+    name,
+    kind,
+    a2aEndpoint,
+    tenantId,
+    contextScope
+  }: AgentRow) => {
+    if (!byName.has(name)) {
+      byName.set(name, {
+        agent: { name, kind, a2aEndpoint, tenantId, contextScope },
         channelName
       });
+    }
   };
 
   // Channel agents: proactive always; mention-only when named (machine or display).
@@ -89,11 +92,11 @@ export async function resolveTargets(
   // of the three independent checks that keep the admin's tools inside its own
   // channel; dispatch and the mounted tenant are the other two.
   //
-  // An adapter without built-ins wakes none: the names come from the installed
-  // adapter, and a name it does not declare is never looked up. Each name is
+  // A gate without built-ins wakes none: the names come from the installed
+  // host, and a name it does not declare is never looked up. Each name is
   // both a registry row's name and its tenant id, which is what dispatch checks,
   // so a row that differs is not woken here only to be refused there.
-  for (const { name } of adapter().builtins?.agents ?? []) {
+  for (const { name } of gateBuiltins()?.agents ?? []) {
     const wakes = name === ADMIN_AGENT_NAME ? isAdmin : input.direct;
     if (!wakes) continue;
     const builtin = await getAgent(name);

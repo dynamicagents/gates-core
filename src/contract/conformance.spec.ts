@@ -25,6 +25,7 @@ import {
 import {
   type TestAdapter,
   testAdapter,
+  testBuiltins,
   type TestAdapterOptions
 } from "../../test/helpers/adapter.js";
 import { dataPart, textPart } from "../a2a/parts.js";
@@ -51,6 +52,7 @@ import {
 import { registerAgent } from "../storage/agents.js";
 import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import { getHitlForm } from "../storage/hitl-forms.js";
+import { gateBuiltins } from "../worker/install.js";
 import { createGate, type Gate } from "../worker/create-gate.js";
 
 /**
@@ -205,11 +207,15 @@ let gate: Gate;
 /**
  * Install a gate over a fresh test adapter, then write what the cases read.
  * Before any write, because the first one opens the registry, which declares
- * the installed adapter's built-ins as it starts.
+ * the installed gate's built-ins as it starts.
  */
 async function install(options: TestAdapterOptions = {}): Promise<void> {
   adapter = testAdapter(options);
-  gate = createGate({ adapter, options: TEST_GATE_OPTIONS });
+  gate = createGate({
+    adapter,
+    options: TEST_GATE_OPTIONS,
+    builtins: testBuiltins(options.builtins)
+  });
   await setAllowedRemoteAgentDomains(["agent.example.com"]);
   await registerAgent({
     ...ALPHA,
@@ -219,7 +225,7 @@ async function install(options: TestAdapterOptions = {}): Promise<void> {
   });
 }
 
-/** The test adapter's built-ins: an admin pinned to the admin channel. */
+/** The test gate's built-ins: an admin pinned to the admin channel. */
 function builtins(): NonNullable<TestAdapterOptions["builtins"]> {
   return {
     agents: BUILTIN_AGENTS.filter(({ name }) => name === "admin"),
@@ -414,7 +420,7 @@ describe("a remote agent's task, end to end", () => {
 describe("a built-in agent", () => {
   beforeEach(() => install({ builtins: builtins() }));
 
-  it("is dispatched through the adapter's transport, never the network", async () => {
+  it("is dispatched through the gate's built-in transport, never the network", async () => {
     const result = await dispatchToAgent(
       ADMIN,
       payload("Ev-admin", ADMIN_CHANNEL),
@@ -436,11 +442,11 @@ describe("a built-in agent", () => {
     await expect(
       dispatchToAgent(ADMIN, payload("Ev-elsewhere", "C_OTHER"), SENT_CONTEXT)
     ).rejects.toThrow();
-    expect(adapter.builtins?.identityFor).not.toHaveBeenCalled();
+    expect(gateBuiltins()!.identityFor).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
   });
 
-  it("has its push verified against the adapter's callback key", async () => {
+  it("has its push verified against the gate's built-in callback key", async () => {
     await recordTask("tok-builtin", "admin", "Ev-b", ADMIN_CHANNEL);
 
     const res = await gate.fetch(
@@ -501,7 +507,7 @@ describe("a built-in agent", () => {
   });
 });
 
-describe("an adapter with no built-ins", () => {
+describe("a gate with no built-ins", () => {
   beforeEach(() => install());
 
   it("refuses to dispatch a built-in row, saying why", async () => {
@@ -581,8 +587,8 @@ describe("privilege", () => {
     );
 
     expect(result.kind).toBe("accepted");
-    expect(adapter.builtins?.identityFor).not.toHaveBeenCalled();
-    expect(adapter.builtins?.transport).not.toHaveBeenCalled();
+    expect(gateBuiltins()!.identityFor).not.toHaveBeenCalled();
+    expect(gateBuiltins()!.transport).not.toHaveBeenCalled();
     expect(builtinReceived).toHaveLength(0);
     expect(received).toHaveLength(1);
     expect(received[0].url).toBe(ENDPOINT);
@@ -669,7 +675,7 @@ describe("the gate's handlers", () => {
     expect(asked).toEqual(["/platform/events", "/elsewhere"]);
   });
 
-  it("answers 404 for an adapter with neither built-ins nor routes", async () => {
+  it("answers 404 for a gate with neither built-ins nor routes", async () => {
     await install();
     expect((await at("/agents/card")).status).toBe(404);
   });

@@ -8,6 +8,7 @@ import { renderTurn } from "../dispatch/turn.js";
 import {
   answerHumanPrompt,
   answersFit,
+  getHumanPrompt,
   closeOpenHitlPrompts
 } from "./lifecycle.js";
 import { createAgentTask, suspendForInput } from "../storage/agent-tasks.js";
@@ -16,6 +17,8 @@ import { setAllowedRemoteAgentDomains } from "../storage/configs.js";
 import {
   createHitlForm,
   getHitlForm,
+  saveHitlDraft,
+  saveHitlFormPlatformRef,
   setHitlFormPromptMessageId
 } from "../storage/hitl-forms.js";
 import {
@@ -101,6 +104,31 @@ function updates(): unknown[] {
     .map((c) => c.args[1]);
 }
 
+describe("getHumanPrompt", () => {
+  it("returns the same prompt by either reference and only the caller's draft", async () => {
+    const draft = { page: 1, layoutVersion: 2, answers: ANSWERS };
+    await saveHitlFormPlatformRef("req-1", "platform-ref");
+    await saveHitlDraft("req-1", AUTHOR.id, draft);
+    await saveHitlDraft("req-1", "U3", { page: 0, answers: {} });
+    const expected = {
+      requestId: "req-1",
+      request: choiceForm("req-1"),
+      status: "awaiting",
+      answeredBy: null,
+      agentName: "alpha",
+      ref: { channelId: "C1", replyThreadId: "1.1" }
+    };
+
+    expect(await getHumanPrompt({ requestId: "req-1" }, AUTHOR.id)).toEqual({
+      ...expected,
+      draft
+    });
+    expect(await getHumanPrompt({ platformRef: "platform-ref" }, "U4")).toEqual(
+      expected
+    );
+  });
+});
+
 describe("answerHumanPrompt", () => {
   it("re-opens the prompt when the answer never reaches the agent", async () => {
     // Every attempt fails without a verdict; the retry pauses are skipped.
@@ -179,7 +207,7 @@ describe("answerHumanPrompt", () => {
 
 describe("answersFit", () => {
   const fits = async (text: string) =>
-    answersFit((await getHitlForm("req-1"))!, {
+    answersFit((await getHumanPrompt({ requestId: "req-1" }, AUTHOR.id))!, {
       author: AUTHOR,
       answers: { q1: { text } }
     });
@@ -210,12 +238,12 @@ describe("answersFit", () => {
   });
 
   it("counts the headings several answers are sent under", async () => {
-    const form = (await getHitlForm("req-1"))!;
+    const form = (await getHumanPrompt({ requestId: "req-1" }, AUTHOR.id))!;
     const [question] = choiceForm("req-1").questions;
     const two = {
       ...form,
-      requestJson: {
-        ...form.requestJson,
+      request: {
+        ...form.request,
         questions: [question, { ...question, id: "q2" }]
       }
     };

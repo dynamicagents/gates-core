@@ -12,7 +12,11 @@ import {
 } from "../../test/helpers/turns.js";
 import { testEnv as env } from "../../test/helpers/env.js";
 import { resolveTargets } from "../routing/resolve.js";
-import { completeAgentTask, suspendForInput } from "../storage/agent-tasks.js";
+import {
+  completeAgentTask,
+  stopMessage,
+  suspendForInput
+} from "../storage/agent-tasks.js";
 import { refuses, useStorageReset } from "../testing/index.js";
 import {
   installTestAdapter,
@@ -75,6 +79,26 @@ describe("a stop", () => {
     ).toEqual(["alpha", "beta"]);
     expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
     expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workEnded 1.1"]);
+  });
+
+  it("cancels using a full task row cached before the projection", async () => {
+    await using flows = await watchWorkflows();
+    await receiveTurn(turn);
+    await flows.messagesDone(1);
+    const cached = await stopMessage(STOP.message, STOP.eventId);
+    expect(cached[0]).toMatchObject({
+      taskId: "task-alpha",
+      status: "pending"
+    });
+    await flows.stops.modifyAll((m) =>
+      m.mockStepResult({ name: "resolve-tasks" }, cached)
+    );
+
+    await receiveStop(STOP);
+    await flows.stopsDone(1);
+
+    expect(methods()).toEqual(["SendMessage", "CancelTask"]);
+    expect(noticesOf(adapter)).toEqual(["🛑 Stopped."]);
   });
 
   it("says which agents would not stop, beside those that did", async () => {

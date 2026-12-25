@@ -13,15 +13,13 @@ export {
 export {
   answerHumanPrompt,
   answersFit,
+  getHumanPrompt,
+  type HitlPrompt,
   type HitlSubmission,
   type HumanAnswerOutcome
 } from "./lifecycle.js";
 export {
-  getHitlForm,
-  getHitlFormByPlatformRef,
-  hitlDraftOf,
   saveHitlDraft,
   saveHitlFormPlatformRef,
-  type HitlDraft,
-  type HitlFormRow
+  type HitlDraft
 } from "../storage/hitl-forms.js";

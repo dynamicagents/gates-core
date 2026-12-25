@@ -11,7 +11,7 @@ import {
 import { getAgent, type AgentRow } from "../storage/agents.js";
 import { getAllowedRemoteAgentDomains } from "../storage/configs.js";
 import { gateEnv } from "../worker/env.js";
-import { adapter, gateOptions } from "../worker/install.js";
+import { gateBuiltins, gateOptions } from "../worker/install.js";
 import { deliverTask, TaskDeliveryValidationError } from "./deliver.js";
 import { NOTIFICATIONS_PATH } from "./path.js";
 
@@ -53,7 +53,7 @@ async function pinnedKeyOf(
   origin: string
 ): Promise<PinnedKey | null> {
   if (agent.kind === "local") {
-    const own = adapter().builtins?.callbackKey(gateEnv(), origin);
+    const own = gateBuiltins()?.callbackKey(gateEnv(), origin);
     return own ? { ...own, key: async () => own.jwk } : null;
   }
   const { cardSigningJku: jku, cardSigningKid: kid } = agent;

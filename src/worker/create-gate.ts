@@ -1,16 +1,18 @@
 import { JWKS_PATH } from "@dynamicagents/g2a-protocol";
 import { getPublicJwks } from "../auth/outbound.js";
 import type { GateAdapter } from "../contract/adapter.js";
+import type { GateBuiltins } from "../contract/builtins.js";
 import type { GateEnv } from "../contract/env.js";
 import type { GateOptions } from "../contract/options.js";
 import { handleAgentCallback } from "../notifications/callback.js";
 import { NOTIFICATIONS_PATH } from "../notifications/path.js";
 import { installGate } from "./install.js";
 
-/** What a deploying gate hands core: its adapter and its options. */
+/** What a deploying gate hands core: its adapter, options and optional built-ins. */
 export interface GateConfig<Env extends GateEnv = GateEnv> {
   adapter: GateAdapter<Env>;
   options: GateOptions;
+  builtins?: GateBuiltins<Env>;
 }
 
 /** The installed gate: the handlers the Worker's entry module exports. */
@@ -44,8 +46,8 @@ export interface Gate<Env extends GateEnv = GateEnv> {
 export function createGate<Env extends GateEnv>(
   config: GateConfig<Env>
 ): Gate<Env> {
-  installGate(config.adapter, config.options);
-  const { adapter } = config;
+  installGate(config);
+  const { adapter, builtins } = config;
 
   return {
     async fetch(request, env, ctx) {
@@ -71,7 +73,7 @@ export function createGate<Env extends GateEnv>(
       // in-process; it is public because a card has to be, and the
       // gate's token, minted for that tenant, is what guards it.
       return (
-        (await adapter.builtins?.routes(request, env)) ??
+        (await builtins?.routes(request, env)) ??
         (await adapter.routes?.(request, env, ctx)) ??
         new Response("Not found", { status: 404 })
       );

@@ -1,8 +1,5 @@
-import {
-  defineAdapter,
-  type GateAdapter,
-  type AdapterBuiltins
-} from "../../src/contract/adapter.js";
+import { defineAdapter, type GateAdapter } from "../../src/contract/adapter.js";
+import type { GateBuiltins } from "../../src/contract/builtins.js";
 import type { GateOptions } from "../../src/contract/options.js";
 import { TEST_GATE_OPTIONS } from "../../src/testing/index.js";
 import { installGate } from "../../src/worker/install.js";
@@ -22,17 +19,17 @@ import { installGate } from "../../src/worker/install.js";
 export interface TestAdapterCall {
   method: Exclude<
     keyof GateAdapter,
-    "name" | "contractVersion" | "builtins" | "routes" | "checkOptions"
+    "name" | "contractVersion" | "routes" | "checkOptions"
   >;
   args: unknown[];
 }
 
-/** The built-ins a test adapter declares: who always, behaviour as needed. */
-export type TestAdapterBuiltins = Pick<AdapterBuiltins, "agents"> &
-  Partial<Omit<AdapterBuiltins, "agents">>;
+/** The built-ins a test gate declares: who always, behaviour as needed. */
+export type TestAdapterBuiltins = Pick<GateBuiltins, "agents"> &
+  Partial<Omit<GateBuiltins, "agents">>;
 
 export interface TestAdapterOptions {
-  /** Declare built-ins; omitted, the adapter has none. */
+  /** Declare built-ins; omitted, the gate has none. */
   builtins?: TestAdapterBuiltins;
   /** The adapter's own cron work; omitted, the adapter declares none. */
   scheduled?: GateAdapter["scheduled"];
@@ -80,8 +77,22 @@ function defuse(text: string): string {
 }
 
 function notDeclared(method: string): never {
-  throw new Error(
-    `testAdapter: builtins.${method} was not given to this test adapter`
+  throw new Error(`testBuiltins: ${method} was not given to this test gate`);
+}
+
+/** Supply the built-ins a test gate can host. */
+export function testBuiltins(
+  declared?: TestAdapterBuiltins
+): GateBuiltins | undefined {
+  return (
+    declared && {
+      agents: declared.agents,
+      identityFor: declared.identityFor ?? (() => notDeclared("identityFor")),
+      endpoint: declared.endpoint ?? (() => notDeclared("endpoint")),
+      transport: declared.transport ?? (() => notDeclared("transport")),
+      callbackKey: declared.callbackKey ?? (() => notDeclared("callbackKey")),
+      routes: declared.routes ?? (() => notDeclared("routes"))
+    }
   );
 }
 
@@ -96,16 +107,6 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
     }
   };
   let prompts = 0;
-
-  const declared = options.builtins;
-  const builtins: AdapterBuiltins | undefined = declared && {
-    agents: declared.agents,
-    identityFor: declared.identityFor ?? (() => notDeclared("identityFor")),
-    endpoint: declared.endpoint ?? (() => notDeclared("endpoint")),
-    transport: declared.transport ?? (() => notDeclared("transport")),
-    callbackKey: declared.callbackKey ?? (() => notDeclared("callbackKey")),
-    routes: declared.routes ?? (() => notDeclared("routes"))
-  };
 
   const adapter = defineAdapter({
     name: "test",
@@ -140,8 +141,7 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
           }
         }
       : {}),
-    ...(options.routes ? { routes: options.routes } : {}),
-    ...(builtins ? { builtins } : {})
+    ...(options.routes ? { routes: options.routes } : {})
   });
   return Object.assign(adapter, { calls, failing });
 }
@@ -156,6 +156,10 @@ export function installTestAdapter(
   gateOptions: GateOptions = TEST_GATE_OPTIONS
 ): TestAdapter {
   const adapter = testAdapter(options);
-  installGate(adapter, gateOptions);
+  installGate({
+    adapter,
+    options: gateOptions,
+    builtins: testBuiltins(options.builtins)
+  });
   return adapter;
 }

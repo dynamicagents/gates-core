@@ -1,6 +1,6 @@
 {
   "name": "@dynamicagents/gates-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The foundation of a Dynamic Agents gate on Cloudflare Workers: the platform-agnostic machinery every gate runs, and the contract its adapter implements.",
   "keywords": [
     "a2a",

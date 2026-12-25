@@ -2,8 +2,9 @@ import type { HitlAnswer, HitlRequestData } from "@dynamicagents/g2a-protocol";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
-/** One person's way through a paged form: the page they are on, and their answers so far. */
+/** One person's answers so far and the adapter's position in the form. */
 export interface HitlDraft {
+  /** A page index interpreted by the adapter. */
   page: number;
   answers: Record<string, HitlAnswer>;
   /** Which pagination rules the adapter used to assign the page number. */

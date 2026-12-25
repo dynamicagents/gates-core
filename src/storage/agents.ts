@@ -1,10 +1,10 @@
-import type { BuiltinAgent } from "../contract/adapter.js";
+import type { BuiltinAgent } from "../contract/builtins.js";
 import type { ContextScope } from "../contract/options.js";
-import { adapter, gateOptions } from "../worker/install.js";
+import { adapter, gateBuiltins, gateOptions } from "../worker/install.js";
 import { registry } from "./stub.js";
 import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 
-/** An agent in the registry: a built-in the adapter declares, or a remote one. */
+/** An agent in the registry: a built-in the gate declares, or a remote one. */
 export interface AgentRow {
   name: string;
   /**
@@ -18,7 +18,7 @@ export interface AgentRow {
   kind: "local" | "remote";
   /**
    * The name it goes by. Null for one that has none, which shows as its `name`,
-   * and for a built-in that has not chosen one, which shows as the adapter
+   * and for a built-in that has not chosen one, which shows as the gate
    * declares it: {@link agentRenderIdentity} has both.
    */
   displayName: string | null;
@@ -164,7 +164,7 @@ export class Agents {
   }
 
   /**
-   * Give each built-in the adapter declares a row. It is the registry's once
+   * Give each built-in the gate declares a row. It is the registry's once
    * written, so an admin who disabled a built-in, renamed it or changed its
    * deadline keeps that. In a channel it is attached to, it waits to be named
    * until an admin says otherwise. A remote agent already registered under a
@@ -329,7 +329,7 @@ export interface AgentRenderIdentity {
 
 /**
  * How `agent` renders when posting: as its own row says, on every path. The name
- * a built-in goes by until it chooses one is the adapter's. That is asked for a
+ * a built-in goes by until it chooses one comes from the built-in host. That is asked for a
  * `local` row only, so no remote agent takes a built-in's name.
  *
  * Both names are safe to show as they are: every writer of the first sanitizes
@@ -338,7 +338,7 @@ export interface AgentRenderIdentity {
 export function agentRenderIdentity(agent: AgentRow): AgentRenderIdentity {
   const declared =
     agent.kind === "local"
-      ? adapter().builtins?.agents.find(({ name }) => name === agent.name)
+      ? gateBuiltins()?.agents.find(({ name }) => name === agent.name)
       : undefined;
   return {
     displayName: agent.displayName ?? declared?.displayName ?? agent.name,

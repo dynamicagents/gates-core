@@ -37,7 +37,7 @@ import {
 } from "../storage/configs.js";
 import type { HitlFormRow } from "../storage/hitl-forms.js";
 import { gateEnv } from "../worker/env.js";
-import { adapter, gateOptions } from "../worker/install.js";
+import { adapter, gateBuiltins, gateOptions } from "../worker/install.js";
 import { renderTurn, type TurnAuthor } from "./turn.js";
 
 /** The subset of an agent registry row the dispatcher needs (Rpc-serializable). */
@@ -80,7 +80,7 @@ export interface DispatchPayload {
 
 /**
  * A built-in agent row nothing can serve where the turn is: the installed
- * adapter declares no built-ins, or names no instance of this one in that
+ * gate declares no built-ins, or names no instance of this one in that
  * channel (the admin outside the admin channel, say). A fact about the
  * deployment, not a transient error: retrying the same call cannot succeed.
  */
@@ -93,8 +93,8 @@ export class BuiltinUnavailableError extends Error {
 
 function noBuiltinsMessage(agent: Pick<DispatchAgentRef, "name">): string {
   return (
-    `agent "${agent.name}" is a built-in (kind "local"), but adapter ` +
-    `"${adapter().name}" declares no built-ins, so nothing can serve it`
+    `agent "${agent.name}" is a built-in (kind "local"), but this gate ` +
+    `declares no built-ins, so nothing can serve it`
   );
 }
 
@@ -191,7 +191,7 @@ export function buildContextId(
 }
 
 /**
- * Whether an agent is one of the adapter's built-ins, hosted in this Worker.
+ * Whether an agent is one of the gate's built-ins, hosted in this Worker.
  *
  * Two decisions, deliberately kept on two different fields:
  *
@@ -204,8 +204,8 @@ export function buildContextId(
  * The `kind` guard has to come first and has to stay on `kind`. Routing off
  * `tenantId` alone would let a **remote agent registered with `tenantId:
  * "admin"` be dispatched into this gate's own admin**: privilege
- * escalation through a field an admin types. The adapter's built-ins are
- * consulted only after this check, so no adapter can reopen that hole.
+ * escalation through a field an admin types. The gate's built-ins are
+ * consulted only after this check.
  */
 function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
   return agent.kind === "local";
@@ -215,7 +215,7 @@ function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
  * The identity a built-in is dispatched as, derived from the channel the turn
  * is in, so a continuation or a cancel, which know the channel and nothing
  * about the person, reach the same instance the dispatch did. Null when the
- * adapter does not name one, or declares no built-ins at all (logged).
+ * gate names no instance or declares no built-ins at all (logged).
  *
  * The admin-channel check stays here, in core, rather than in the adapter: it
  * is one of the gate's independent guards on the admin's tools (the
@@ -226,7 +226,7 @@ async function builtinIdentity(
   agent: Pick<DispatchAgentRef, "name" | "tenantId">,
   channelId: string
 ): Promise<RemoteIdentity | null> {
-  const builtins = adapter().builtins;
+  const builtins = gateBuiltins();
   if (!builtins) {
     console.error(`[dispatch] ${noBuiltinsMessage(agent)}`);
     return null;
@@ -244,7 +244,7 @@ async function builtinIdentity(
  * A remote agent is dialed over HTTPS at its registered endpoint, after the
  * SSRF and approved-domain checks. A built-in is hosted in this Worker: its
  * endpoint is derived rather than stored, the domain policy does not apply to
- * our own origin, and the request is handed over in-process by the adapter's
+ * our own origin, and the request is handed over in-process by the gate's
  * built-in transport instead of leaving the isolate. Everything else (the
  * signed token, the tenant, the push callback) is the same on both.
  */
@@ -263,7 +263,7 @@ async function targetFor(
   let endpoint = agent.a2aEndpoint;
   let transport: typeof fetch | undefined;
   if (isBuiltin(agent)) {
-    const builtins = adapter().builtins;
+    const builtins = gateBuiltins();
     if (!builtins) throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
     endpoint = builtins.endpoint(publicOrigin);
     transport = builtins.transport(gateEnv());
@@ -283,7 +283,7 @@ async function targetFor(
   };
 }
 
-/** The identity an agent is called as, or null for a built-in the adapter names no instance of there. */
+/** The identity an agent is called as, or null for a built-in the gate names no instance of there. */
 async function identityFor(
   agent: DispatchAgentRef,
   channelId: string
@@ -295,7 +295,7 @@ async function identityFor(
 
 /**
  * {@link identityFor} where an identity has to exist. The router only wakes a
- * built-in in a channel where the adapter names an instance of it, but a row can still
+ * built-in in a channel where the gate names an instance of it, but a row can still
  * arrive without one: attached to a channel by hand, or resolved before the
  * admin channel or the installed built-ins changed. That throws
  * {@link BuiltinUnavailableError}, so a caller can tell it from a failure worth
@@ -308,9 +308,9 @@ async function requireIdentityFor(
   const identity = await identityFor(agent, channelId);
   if (!identity) {
     throw new BuiltinUnavailableError(
-      adapter().builtins
+      gateBuiltins()
         ? `agent "${agent.name}" is a built-in (tenant "${agent.tenantId}"), ` +
-            "but the adapter names no instance of it in this channel"
+            "but the gate names no instance of it in this channel"
         : noBuiltinsMessage(agent)
     );
   }
@@ -498,7 +498,7 @@ async function send(
 
 /**
  * Dispatch a user message to an agent over A2A. Every agent, remote or one of
- * the adapter's built-ins on this Worker, is called the same way (see
+ * the gate's built-ins on this Worker, is called the same way (see
  * {@link targetFor}): a signed token, an accept-first `SendMessage`, and a
  * reply delivered later to the push callback.
  *
@@ -683,7 +683,7 @@ async function sendTaskContinuation(
 
   const identity = await identityFor(agent, row.channelId);
   if (!identity) {
-    console.error("[hitl] continuation: adapter names no instance", {
+    console.error("[hitl] continuation: gate names no instance", {
       agent: agent.name,
       channelId: row.channelId,
       requestId: row.requestId

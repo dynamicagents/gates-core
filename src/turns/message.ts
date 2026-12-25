@@ -30,7 +30,7 @@ import {
   type CreateAgentTaskInput
 } from "../storage/agent-tasks.js";
 import { adapter } from "../worker/install.js";
-import type { InboundTurn, MessageWorkflowParams } from "./types.js";
+import type { RoutedTurn, MessageWorkflowParams } from "./types.js";
 
 /** Tell the conversation something, once per agent. A failure is only logged. */
 type Notice = (text: string, agentName?: string) => Promise<void>;
@@ -64,7 +64,7 @@ const started = (row: AgentTaskRow | null): Route =>
  * and every later join will send.
  */
 async function taskFor(
-  turn: InboundTurn,
+  turn: RoutedTurn,
   { agent }: ResolvedTarget
 ): Promise<CreateAgentTaskInput> {
   return {
@@ -121,10 +121,7 @@ async function routeTo(
   }
 }
 
-function payloadFor(
-  turn: InboundTurn,
-  target: ResolvedTarget
-): DispatchPayload {
+function payloadFor(turn: RoutedTurn, target: ResolvedTarget): DispatchPayload {
   return {
     eventId: turn.eventId,
     text: turn.text,
@@ -163,7 +160,7 @@ function unreachableText(agentName: string, err: unknown): string {
  * to stop here exactly when whoever stopped the task had no id to ask with.
  */
 async function sendTask(
-  turn: InboundTurn,
+  turn: RoutedTurn,
   target: ResolvedTarget,
   token: string
 ): Promise<string | null> {
@@ -278,7 +275,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
   /** Send a recorded task. Returns what the conversation should be told, if anything. */
   async #dispatch(
     step: WorkflowStep,
-    turn: InboundTurn,
+    turn: RoutedTurn,
     target: ResolvedTarget,
     token: string
   ): Promise<string | null> {
@@ -311,7 +308,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
    */
   async #join(
     step: WorkflowStep,
-    turn: InboundTurn,
+    turn: RoutedTurn,
     target: ResolvedTarget,
     task: OpenTask,
     notice: Notice
