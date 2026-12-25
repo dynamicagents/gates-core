@@ -158,6 +158,15 @@ const STEPS: readonly TableStep[] = [
     // Join lookup: the task an agent still has open in a thread.
     sql`CREATE INDEX da_agent_tasks_thread
       ON da_agent_tasks (agent_name, channel_id, thread_key)`;
+  },
+  (sql) => {
+    sql`CREATE TABLE da_task_update_deliveries (
+      token TEXT NOT NULL REFERENCES da_agent_tasks (token) ON DELETE CASCADE,
+      message_id TEXT NOT NULL,
+      lease_id TEXT,
+      lease_until INTEGER,
+      PRIMARY KEY (token, message_id)
+    ) WITHOUT ROWID`;
   }
 ];
 
@@ -184,6 +193,9 @@ const TERMINAL = JSON.stringify(TERMINAL_TASK_STATUSES);
  * last by 10+20+40+80+160 = 310 seconds.
  */
 const DELIVERY_RETRY_GRACE_SECONDS = 6 * 60;
+
+/** Give an interrupted post a chance to finish before attempting it again. */
+const UPDATE_DELIVERY_LEASE_SECONDS = 60;
 
 /**
  * Whether a task is over. The notification boundaries ask this before routing a
@@ -349,7 +361,11 @@ export class AgentTasks {
    * the thread was yet to be told of them is dropped. Not the error itself once
    * it has been told: a task tells of one only.
    */
-  recordReceivedMessageId(token: string, messageId: string): boolean {
+  recordReceivedMessageId(
+    token: string,
+    messageId: string,
+    park = false
+  ): boolean {
     return (
       this.#sql`
         UPDATE da_agent_tasks SET
@@ -359,7 +375,11 @@ export class AgentTasks {
             ELSE received_message_ids || ',' || ${messageId}
           END,
           last_error = CASE WHEN error_due_at IS NULL THEN last_error END,
-          error_due_at = NULL
+          error_due_at = NULL,
+          status = CASE WHEN ${Number(park)} THEN 'awaiting-input' ELSE status END,
+          budget_left = CASE WHEN ${Number(park)}
+            THEN max(0, expires_at - unixepoch()) ELSE budget_left END,
+          expires_at = CASE WHEN ${Number(park)} THEN NULL ELSE expires_at END
         WHERE token = ${token} AND status = 'pending'
           AND instr(
             ',' || coalesce(received_message_ids, '') || ',',
@@ -367,6 +387,56 @@ export class AgentTasks {
           ) = 0
         RETURNING token`.length > 0
     );
+  }
+
+  /**
+   * Claim a prose update to post. Keep a pending delivery until it succeeds,
+   * independently of recording the update or parking the task. The registry
+   * runs these writes in one transaction.
+   */
+  claimUpdateDelivery(
+    token: string,
+    messageId: string,
+    park: boolean
+  ): string | null {
+    if (this.recordReceivedMessageId(token, messageId, park)) {
+      this.#sql`
+        INSERT INTO da_task_update_deliveries (token, message_id)
+        VALUES (${token}, ${messageId})`;
+    }
+    const [pending] = this.#sql<{ leaseUntil: number | null }>`
+      SELECT delivery.lease_until
+      FROM da_task_update_deliveries delivery
+      JOIN da_agent_tasks task ON task.token = delivery.token
+      WHERE delivery.token = ${token} AND delivery.message_id = ${messageId}
+        AND task.status NOT IN (SELECT value FROM json_each(${TERMINAL}))`;
+    if (!pending) return null;
+    if (pending.leaseUntil !== null && pending.leaseUntil > Date.now() / 1000) {
+      throw new Error("Another callback is delivering this task update");
+    }
+    const leaseId = crypto.randomUUID();
+    this.#sql`
+      UPDATE da_task_update_deliveries
+      SET lease_id = ${leaseId}, lease_until = unixepoch() + ${UPDATE_DELIVERY_LEASE_SECONDS}
+      WHERE token = ${token} AND message_id = ${messageId}`;
+    return leaseId;
+  }
+
+  finishUpdateDelivery(
+    token: string,
+    messageId: string,
+    leaseId: string,
+    delivered: boolean
+  ): void {
+    if (delivered) {
+      this.#sql`
+        DELETE FROM da_task_update_deliveries
+        WHERE token = ${token} AND message_id = ${messageId} AND lease_id = ${leaseId}`;
+    } else {
+      this.#sql`
+        UPDATE da_task_update_deliveries SET lease_id = NULL, lease_until = NULL
+        WHERE token = ${token} AND message_id = ${messageId} AND lease_id = ${leaseId}`;
+    }
   }
 
   suspendForInput(token: string): boolean {
@@ -453,13 +523,15 @@ export async function findOrCreateAgentTask(
 }
 
 /**
- * Stop a message: from this call on it is given no task, and those it has open
- * are returned, for the caller to end.
+ * Stop a message and end its open tasks atomically. The returned rows describe
+ * the tasks to cancel upstream. A replay of the same Workflow instance takes
+ * the same rows, even if a newer turn has since arrived on that message.
  */
 export async function stopMessage(
-  message: MessageRef
+  message: MessageRef,
+  instanceId?: string
 ): Promise<AgentTaskRow[]> {
-  return registry().stopMessage(message);
+  return registry().stopMessage(message, instanceId);
 }
 
 /** Whether a message has been stopped since it came, in unix milliseconds. */
@@ -552,9 +624,8 @@ export async function recordAgentTaskError(
 }
 
 /**
- * Record that an intermediate update's `messageId` has been received (and its
- * text posted to Slack) for a task, so an at-least-once push retry does not
- * double-post the same progress message. The append-if-absent is a single
+ * Record that an intermediate update's `messageId` has been received for a task,
+ * parking the task if requested. The append-if-absent is a single
  * atomic UPDATE (no app-side read-modify-write, so concurrent callbacks can't
  * race): it only appends when the id is not already present in the
  * comma-delimited `received_message_ids` set. Returns `true` when a row was
@@ -571,12 +642,36 @@ export async function recordAgentTaskError(
  */
 export async function recordReceivedMessageId(
   token: string,
-  messageId: string
+  messageId: string,
+  park = false
 ): Promise<boolean> {
-  return registry().recordReceivedMessageId(
+  return registry().recordReceivedMessageId(token, updateKey(messageId), park);
+}
+
+export async function claimTaskUpdateDelivery(
+  token: string,
+  messageId: string,
+  park: boolean
+): Promise<string | null> {
+  return registry().claimTaskUpdateDelivery(token, updateKey(messageId), park);
+}
+
+export async function finishTaskUpdateDelivery(
+  token: string,
+  messageId: string,
+  leaseId: string,
+  delivered: boolean
+): Promise<void> {
+  await registry().finishTaskUpdateDelivery(
     token,
-    messageId.replace(/[\s,]/g, "")
+    updateKey(messageId),
+    leaseId,
+    delivered
   );
+}
+
+function updateKey(messageId: string): string {
+  return messageId.replace(/[\s,]/g, "");
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   createAgentTask,
   getAgentTaskByToken,
   resumeFromInput,
+  stopMessage,
   STARTED_BY_PROCESS
 } from "../storage/agent-tasks.js";
 import { claimHitlAnswer, getHitlForm } from "../storage/hitl-forms.js";
@@ -122,6 +123,41 @@ function delivered(): unknown[][] {
 }
 
 describe("deliverTask: HITL input-required branch", () => {
+  it("retries a failed prose prompt without parking the task a second time", async () => {
+    const snapshot = hitlTask("req-prose-retry", { withDataPart: false });
+    adapter.failing.add("deliver");
+    await expect(deliver(snapshot)).rejects.toThrow();
+    expect((await getAgentTaskByToken("tok-del"))?.status).toBe(
+      "awaiting-input"
+    );
+
+    adapter.failing.delete("deliver");
+    await resumeFromInput("tok-del");
+    await deliver(snapshot);
+    await deliver(snapshot);
+
+    expect(delivered()).toHaveLength(2);
+    expect((await getAgentTaskByToken("tok-del"))?.status).toBe("pending");
+  });
+
+  it("drops a reply between recording the stop and canceling upstream", async () => {
+    const row = (await getAgentTaskByToken("tok-del"))!;
+    const agent = (await getAgent("remoteagent"))!;
+    await stopMessage(row, "stop-in-flight-delivery");
+    await deliverTask(
+      row,
+      agent,
+      makeSnapshot({
+        id: "task-1",
+        contextId: "ctx-1",
+        state: TaskState.TASK_STATE_COMPLETED,
+        parts: [textPart("Late reply")]
+      })
+    );
+    expect(delivered()).toHaveLength(0);
+    expect((await getAgentTaskByToken("tok-del"))?.status).toBe("canceled");
+  });
+
   it("asks the adapter, persists the request, and parks the task", async () => {
     await deliver(hitlTask("req-del-1"));
 

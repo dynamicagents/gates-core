@@ -6,7 +6,8 @@ import {
   resumeFromInput,
   getAgentTaskByToken,
   getPendingAgentTasksByMessage,
-  completeAgentTask
+  completeAgentTask,
+  stopMessage
 } from "./agent-tasks.js";
 import {
   createHitlForm,
@@ -137,6 +138,31 @@ describe("hitl-forms model", () => {
       ]);
       const winners = [first, second].filter((r) => r !== null);
       expect(winners).toHaveLength(1);
+    });
+
+    it("refuses an overdue answer even when the expiry alarm is late", async () => {
+      await showForm(input("req-late"));
+      await registrySql(
+        "UPDATE da_hitl_forms SET deadline_at = unixepoch() - 1"
+      );
+      expect(
+        await claimHitlAnswer("req-late", {
+          answeredBy: "U1",
+          answers: { q1: { optionIds: ["a"] } }
+        })
+      ).toBeNull();
+      expect((await getHitlForm("req-late"))?.status).toBe("awaiting");
+    });
+
+    it("refuses an answer after its task stops and before prompt cleanup", async () => {
+      await showForm(input("req-stopped"));
+      await stopMessage({ channelId: "C1", messageId: "1700.1" });
+      expect(
+        await claimHitlAnswer("req-stopped", {
+          answeredBy: "U1",
+          answers: { q1: { optionIds: ["a"] } }
+        })
+      ).toBeNull();
     });
 
     it("returns null for an already-answered, expired, or unknown request", async () => {

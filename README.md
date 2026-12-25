@@ -148,6 +148,12 @@ The registry creates and changes its own tables as it starts, and writes a row f
 built-in agent the adapter declares, so a gate has no database to create, no
 schema to migrate and nothing to seed.
 
+When moving an existing D1 gate, call `await armRegistryAlarm()` from
+`@dynamicagents/gates-core/worker` in the importing Worker after the SQLite copy
+commits. This schedules the earliest imported deadline, including overdue work,
+without waiting for another message. It is safe to repeat after checking the
+import or retrying it.
+
 `createGate` throws a `GateSetupError` for an adapter built against another
 contract version (naming both), an option core or the adapter refuses, or a second
 install in one isolate.

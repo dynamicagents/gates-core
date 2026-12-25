@@ -24,6 +24,7 @@ import {
   type HitlFormRow
 } from "./hitl-forms.js";
 import { Stops } from "./stops.js";
+import { registry } from "./stub.js";
 import { WorkingMessages } from "./working-messages.js";
 
 /** How long the alarm leaves what it could not settle before trying again. */
@@ -38,6 +39,11 @@ const SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /** Where the time of the next such ring is kept, in unix milliseconds. */
 const SWEEP_AT = "sweep_at";
+
+/** Recompute the registry's next alarm after an out-of-band data import. */
+export async function armRegistryAlarm(): Promise<void> {
+  await registry().armAlarm();
+}
 
 /**
  * The gate's registry: its channels' names, its agents, their tasks and prompts,
@@ -128,7 +134,11 @@ export class GateRegistry extends DurableObject<GateEnv> {
    * more often than any delay given here, and would put its alarm off for good.
    */
   #setAlarm(): void {
-    void this.ctx.storage.setAlarm(this.#nextDue());
+    void this.armAlarm();
+  }
+
+  armAlarm(): Promise<void> {
+    return this.ctx.storage.setAlarm(this.#nextDue());
   }
 
   // Channels: src/storage/channels.ts
@@ -261,8 +271,31 @@ export class GateRegistry extends DurableObject<GateEnv> {
     this.#tasks.rejectionReported(token);
   }
 
-  recordReceivedMessageId(token: string, messageId: string): boolean {
-    return this.#tasks.recordReceivedMessageId(token, messageId);
+  recordReceivedMessageId(
+    token: string,
+    messageId: string,
+    park = false
+  ): boolean {
+    return this.#tasks.recordReceivedMessageId(token, messageId, park);
+  }
+
+  claimTaskUpdateDelivery(
+    token: string,
+    messageId: string,
+    park: boolean
+  ): string | null {
+    return this.ctx.storage.transactionSync(() =>
+      this.#tasks.claimUpdateDelivery(token, messageId, park)
+    );
+  }
+
+  finishTaskUpdateDelivery(
+    token: string,
+    messageId: string,
+    leaseId: string,
+    delivered: boolean
+  ): void {
+    this.#tasks.finishUpdateDelivery(token, messageId, leaseId, delivered);
   }
 
   suspendForInput(token: string): boolean {
@@ -290,9 +323,24 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   // Stops: src/storage/stops.ts
 
-  stopMessage(message: MessageRef): AgentTaskRow[] {
-    this.#stops.save(message);
-    return this.#tasks.pendingByMessage(message.channelId, message.messageId);
+  stopMessage(message: MessageRef, instanceId?: string): AgentTaskRow[] {
+    return this.ctx.storage.transactionSync(() => {
+      const previous =
+        instanceId === undefined
+          ? undefined
+          : this.#stops.workflowTasks(instanceId);
+      if (previous !== undefined) return previous;
+
+      this.#stops.save(message);
+      const tasks = this.#tasks.pendingByMessage(
+        message.channelId,
+        message.messageId
+      );
+      for (const { token } of tasks) this.#tasks.finish(token, "canceled");
+      if (instanceId !== undefined)
+        this.#stops.saveWorkflowTasks(instanceId, tasks);
+      return tasks;
+    });
   }
 
   isMessageStopped(message: MessageRef, receivedAt: number): boolean {
@@ -324,6 +372,14 @@ export class GateRegistry extends DurableObject<GateEnv> {
 
   getHitlForm(requestId: string): HitlFormRow | null {
     return this.#forms.get(requestId);
+  }
+
+  getHitlFormByPlatformRef(platformRef: string): HitlFormRow | null {
+    return this.#forms.getByPlatformRef(platformRef);
+  }
+
+  saveHitlFormPlatformRef(requestId: string, platformRef: string): void {
+    this.#forms.savePlatformRef(requestId, platformRef);
   }
 
   claimHitlPromptDelivery(requestId: string, leaseSeconds: number): boolean {

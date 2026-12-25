@@ -7,11 +7,12 @@ import { settleMessage } from "../dispatch/ledger.js";
 import { closeOpenHitlPrompts } from "../hitl/lifecycle.js";
 import { parseHitlRequest } from "../hitl/protocol.js";
 import {
+  claimTaskUpdateDelivery,
   completeAgentTask,
+  finishTaskUpdateDelivery,
   getAgentTaskByToken,
   isTerminalTaskStatus,
   recordReceivedMessageId,
-  suspendForInput,
   type AgentTaskRow
 } from "../storage/agent-tasks.js";
 import { agentRenderIdentity, type AgentRow } from "../storage/agents.js";
@@ -65,22 +66,26 @@ export async function deliverTask(
       );
     }
 
-    // Claimed once per update, and only on a row that works: a parked row's
-    // agent is idle, so an update arriving then is a progress line from before
-    // the park, and what wakes a parked task (an answer, a joined message, an
-    // expiry) un-parks it as the gate sends it. A redelivery repeats
-    // nothing, the park least of all: it would stop the clock of a task an
-    // answer or a join has since resumed. The park goes before the post, so a
-    // post that fails and is retried still leaves the task parked.
-    const isNew = await recordReceivedMessageId(token, updateId);
-    if (isNew && state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-      await suspendForInput(token);
-    }
     const hitl = parseHitlRequest(snapshot.statusMessage);
-    if (hitl) {
-      await deliverHitlRequest(row, agent, snapshot, hitl);
-    } else if (isNew && text) {
-      await adapter().deliver(ref, reply());
+    const park = state === TaskState.TASK_STATE_INPUT_REQUIRED;
+
+    // Record and park once. An answer or a join may have woken this task
+    // since the first delivery, so a retry must never park it again.
+    if (hitl || !text) {
+      await recordReceivedMessageId(token, updateId, park);
+      if (hitl) await deliverHitlRequest(row, agent, snapshot, hitl);
+      return;
+    }
+
+    const lease = await claimTaskUpdateDelivery(token, updateId, park);
+    if (lease) {
+      let delivered = false;
+      try {
+        await adapter().deliver(ref, reply());
+        delivered = true;
+      } finally {
+        await finishTaskUpdateDelivery(token, updateId, lease, delivered);
+      }
     }
     return;
   }

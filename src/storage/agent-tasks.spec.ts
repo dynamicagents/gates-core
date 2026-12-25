@@ -582,15 +582,23 @@ describe("agent-tasks model", () => {
         receivedAt
       );
 
-      const tasks = await stopMessage(message);
+      const tasks = await stopMessage(message, "stop-message");
 
       expect(tasks.map(({ token }) => token)).toEqual(["had"]);
+      expect(await getAgentTaskByToken("had")).toMatchObject({
+        status: "canceled",
+        expiresAt: null
+      });
       const late = input("late-sibling", { ...message, threadKey: "9.9" });
       expect(await createAgentTask(late, receivedAt)).toBeNull();
       expect(await findOrCreateAgentTask(late, receivedAt)).toBeNull();
       expect(await getAgentTaskByToken("late-sibling")).toBeNull();
       // An edit of it, say, that came after the stop.
       expect(await createAgentTask(late, Date.now() + 1000)).not.toBeNull();
+      expect(await stopMessage(message, "stop-message")).toEqual(tasks);
+      expect((await getAgentTaskByToken("late-sibling"))?.status).toBe(
+        "pending"
+      );
     });
   });
 

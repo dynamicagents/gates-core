@@ -154,6 +154,12 @@ describe("the registry's tables", () => {
       "created_at",
       "completed_at"
     ],
+    da_task_update_deliveries: [
+      "token",
+      "message_id",
+      "lease_id",
+      "lease_until"
+    ],
     da_hitl_forms: [
       "request_id",
       "token",
@@ -171,10 +177,12 @@ describe("the registry's tables", () => {
       "drafts_json",
       "created_at",
       "deadline_at",
-      "answered_at"
+      "answered_at",
+      "platform_ref"
     ],
     da_working_messages: ["channel_id", "message_id", "shown_at", "check_at"],
     da_stops: ["channel_id", "message_id", "stopped_at"],
+    da_stop_workflow_tasks: ["instance_id", "tasks_json", "stopped_at"],
     da_configs: ["key", "value", ...TIMES],
     da_schema: ["owner", "version"]
   };

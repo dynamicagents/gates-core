@@ -45,7 +45,9 @@ export class CancelWorkflow extends WorkflowEntrypoint<
     const tasks =
       "expired" in stop
         ? [stop.expired]
-        : await step.do("resolve-tasks", () => stopMessage(stop.message));
+        : await step.do("resolve-tasks", () =>
+            stopMessage(stop.message, event.instanceId)
+          );
     // Stopped before it had any: its MessageWorkflow starts none, and says so.
     if (tasks.length === 0) return;
 

@@ -6,6 +6,8 @@ import { applySteps, sqlOf, type Sql, type TableStep } from "./tables.js";
 export interface HitlDraft {
   page: number;
   answers: Record<string, HitlAnswer>;
+  /** Which pagination rules the adapter used to assign the page number. */
+  layoutVersion?: number;
 }
 
 /**
@@ -22,8 +24,7 @@ export interface HitlDraft {
  */
 export interface HitlFormRow {
   /**
-   * The agent-chosen unique id of this prompt, carried in the platform's controls
-   * and echoed back on the interaction. {@link createHitlForm} is idempotent on
+   * The agent-chosen unique id of this prompt. {@link createHitlForm} is idempotent on
    * it so an at-least-once push redelivery does not double-post the prompt.
    */
   requestId: string;
@@ -106,18 +107,27 @@ const STEPS: readonly TableStep[] = [
     // Expiry sweep: open prompts by deadline.
     sql`CREATE INDEX da_hitl_forms_deadline
       ON da_hitl_forms (status, deadline_at)`;
+  },
+  (sql) => {
+    sql`ALTER TABLE da_hitl_forms ADD COLUMN platform_ref TEXT`;
+    sql`CREATE UNIQUE INDEX da_hitl_forms_platform_ref
+      ON da_hitl_forms (platform_ref) WHERE platform_ref IS NOT NULL`;
   }
 ];
 
 type JsonColumn = "requestJson" | "answersJson" | "draftsJson";
 
 type StoredHitlForm = Omit<HitlFormRow, JsonColumn> & {
+  platformRef: string | null;
   requestJson: string;
   answersJson: string | null;
   draftsJson: string | null;
 };
 
-function toHitlFormRow(row: StoredHitlForm): HitlFormRow {
+function toHitlFormRow({
+  platformRef: _platformRef,
+  ...row
+}: StoredHitlForm): HitlFormRow {
   return {
     ...row,
     requestJson: JSON.parse(row.requestJson) as HitlRequestData,
@@ -162,6 +172,18 @@ export class HitlForms {
     const [row] = this.#sql<StoredHitlForm>`
       SELECT * FROM da_hitl_forms WHERE request_id = ${requestId}`;
     return row ? toHitlFormRow(row) : null;
+  }
+
+  getByPlatformRef(platformRef: string): HitlFormRow | null {
+    const [row] = this.#sql<StoredHitlForm>`
+      SELECT * FROM da_hitl_forms WHERE platform_ref = ${platformRef}`;
+    return row ? toHitlFormRow(row) : null;
+  }
+
+  savePlatformRef(requestId: string, platformRef: string): void {
+    this.#sql`
+      UPDATE da_hitl_forms SET platform_ref = ${platformRef}
+      WHERE request_id = ${requestId}`;
   }
 
   claimPromptDelivery(requestId: string, leaseSeconds: number): boolean {
@@ -214,6 +236,11 @@ export class HitlForms {
         answers_json = ${JSON.stringify(input.answers)},
         answered_at = unixepoch()
       WHERE request_id = ${requestId} AND status = 'awaiting'
+        AND deadline_at > unixepoch()
+        AND token IN (
+          SELECT token FROM da_agent_tasks
+          WHERE status IN ('pending', 'awaiting-input')
+        )
       RETURNING *`;
     return row ? toHitlFormRow(row) : null;
   }
@@ -310,6 +337,23 @@ export async function getHitlForm(
   return registry().getHitlForm(requestId) as Promise<HitlFormRow | null>;
 }
 
+/** Look up a prompt by the short reference its adapter put in a control. */
+export async function getHitlFormByPlatformRef(
+  platformRef: string
+): Promise<HitlFormRow | null> {
+  return registry().getHitlFormByPlatformRef(
+    platformRef
+  ) as Promise<HitlFormRow | null>;
+}
+
+/** Bind a platform control reference before posting the form. */
+export async function saveHitlFormPlatformRef(
+  requestId: string,
+  platformRef: string
+): Promise<void> {
+  await registry().saveHitlFormPlatformRef(requestId, platformRef);
+}
+
 /**
  * Take over asking the adapter for a form no delivery recorded a prompt for.
  * One statement, so of any number of deliveries only one gets `true`. It
@@ -388,7 +432,8 @@ export interface ClaimHitlAnswerInput {
 
 /**
  * Atomically claim a HITL request for an answer. The single conditional
- * `UPDATE … WHERE status='awaiting' RETURNING` makes this first-click-wins: two
+ * `UPDATE … WHERE status='awaiting' AND deadline_at > unixepoch() RETURNING`
+ * makes this first-click-wins before the deadline: two
  * humans racing on the same prompt (or a Slack retry) yield exactly one non-null
  * result; the loser gets `null` and the caller surfaces "already answered". The
  * full claimed row is returned so the caller can resume the task without a

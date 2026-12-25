@@ -18,8 +18,10 @@ export {
 } from "./lifecycle.js";
 export {
   getHitlForm,
+  getHitlFormByPlatformRef,
   hitlDraftOf,
   saveHitlDraft,
+  saveHitlFormPlatformRef,
   type HitlDraft,
   type HitlFormRow
 } from "../storage/hitl-forms.js";

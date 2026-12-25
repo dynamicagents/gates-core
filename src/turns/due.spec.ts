@@ -37,6 +37,7 @@ import {
   getHitlForm,
   reopenHitlForm
 } from "../storage/hitl-forms.js";
+import { armRegistryAlarm } from "../storage/registry.js";
 import { registry } from "../storage/stub.js";
 import { receiveTurn } from "./receive.js";
 
@@ -383,6 +384,28 @@ describe("a message still showing its work", () => {
 });
 
 describe("the alarm", () => {
+  it("settles an imported task without another message or task write", async () => {
+    await registerWoken(["alpha"], HOUR);
+    await using flows = await watchWorkflows();
+    await registrySql(`
+      INSERT INTO da_agent_tasks (
+        token, task_id, agent_name, channel_id, message_id, thread_key,
+        event_id, started_by, context_id, deadline_seconds, expires_at
+      ) VALUES (
+        'imported-task', 'task-a', 'alpha', 'C1', '1.1', '1.1',
+        'Ev1', 'U1', 'ctx-a', 60, unixepoch() - 1
+      )
+    `);
+    expect(await alarmIn()).toBeNull();
+
+    await armRegistryAlarm();
+    await flows.stopsDone(1);
+
+    expect((await getAgentTaskByToken("imported-task"))?.status).toBe(
+      "canceled"
+    );
+  });
+
   it("is set for what is due first, and never put off by more work", async () => {
     await registerWoken(["alpha"], 600);
     await using flows = await watchWorkflows();
