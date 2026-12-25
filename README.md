@@ -67,7 +67,7 @@ import { createGate } from "@dynamicagents/gates-core/worker";
 
 const gate = createGate<Env>({
   adapter: myAdapter,
-  builtins: myBuiltins, // Optional. The deploying Worker hosts these agents.
+  builtins: myBuiltins,
   options: {
     publicOrigin: env.PUBLIC_ORIGIN,
     adminChannelId: env.ADMIN_CHANNEL_ID,
@@ -111,6 +111,10 @@ To change it later is to ask every agent to trust a new gate.
 the platform spells its ids. Create that channel before the first
 deploy. Core never looks it up by name, so a rename does not move it and nothing
 at runtime can: changing it is a deploy.
+
+The deploying Worker supplies `builtins` and must declare Agents Admin with
+the name `admin` in `builtins.agents`. Core routes it in the admin channel.
+A deployment can also host a DM agent, such as Slack's onboarding agent.
 
 The example reads both from variables of the Worker, so each environment can have its
 own:
@@ -156,8 +160,8 @@ without waiting for another message. It is safe to repeat after checking the
 import or retrying it.
 
 `createGate` throws a `GateSetupError` for an adapter built against another
-contract version (naming both), an option core or the adapter refuses, or a second
-install in one isolate.
+contract version (naming both), invalid options, a missing or duplicated
+`admin` built-in, or a second install in one isolate.
 
 ## Subpaths
 

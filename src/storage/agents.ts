@@ -338,7 +338,7 @@ export interface AgentRenderIdentity {
 export function agentRenderIdentity(agent: AgentRow): AgentRenderIdentity {
   const declared =
     agent.kind === "local"
-      ? gateBuiltins()?.agents.find(({ name }) => name === agent.name)
+      ? gateBuiltins().agents.find(({ name }) => name === agent.name)
       : undefined;
   return {
     displayName: agent.displayName ?? declared?.displayName ?? agent.name,

@@ -44,17 +44,19 @@ async function refuse(
 
 /**
  * The key an agent's callbacks must be signed with, or null when the gate holds
- * none for it. A remote agent's was pinned at registration. A built-in's is
- * this deployment's own, so nothing is fetched for it. Decided by `kind`, never
- * by tenant.
+ * none for it. A remote agent's was pinned at registration. A declared
+ * built-in uses the deployment's own key. The row's kind selects the path.
  */
 async function pinnedKeyOf(
   agent: AgentRow,
   origin: string
 ): Promise<PinnedKey | null> {
   if (agent.kind === "local") {
-    const own = gateBuiltins()?.callbackKey(gateEnv(), origin);
-    return own ? { ...own, key: async () => own.jwk } : null;
+    const builtins = gateBuiltins();
+    if (!builtins.agents.some(({ name }) => name === agent.tenantId))
+      return null;
+    const own = builtins.callbackKey(gateEnv(), origin);
+    return { ...own, key: async () => own.jwk };
   }
   const { cardSigningJku: jku, cardSigningKid: kid } = agent;
   if (!jku || !kid) return null;

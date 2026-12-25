@@ -1,6 +1,9 @@
 import { abortAllDurableObjects } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
-import { BUILTIN_AGENTS } from "../../test/helpers/builtins.js";
+import {
+  ADMIN_AGENT as ADMIN,
+  ONBOARDING_AGENT as ONBOARDING
+} from "../../test/helpers/builtins.js";
 import {
   __resetGateForTests,
   choiceForm,
@@ -24,14 +27,14 @@ import { createHitlForm, getHitlForm, saveHitlDraft } from "./hitl-forms.js";
 
 useStorageReset();
 
-/** Deploy a gate whose adapter declares `agents`: a deploy restarts the object. */
-async function deploy(agents?: readonly BuiltinAgent[]): Promise<void> {
+/** Deploy a gate with these built-ins. A deploy restarts the registry object. */
+async function deploy(
+  agents: readonly BuiltinAgent[] = [ADMIN]
+): Promise<void> {
   await abortAllDurableObjects();
   __resetGateForTests();
-  installTestAdapter(agents ? { builtins: { agents } } : {});
+  installTestAdapter({ builtins: { agents } });
 }
-
-const [ADMIN, ONBOARDING] = BUILTIN_AGENTS;
 
 const REMOTE = {
   name: "alpha",
@@ -41,7 +44,7 @@ const REMOTE = {
   notifyOn: "mention"
 } as const;
 
-describe("the built-ins an adapter declares", () => {
+describe("the built-ins a gate declares", () => {
   it("get their rows as the registry starts, and no second one later", async () => {
     await deploy([ADMIN]);
     expect((await listAgents()).map(({ name }) => name)).toEqual(["admin"]);
@@ -72,7 +75,7 @@ describe("the built-ins an adapter declares", () => {
     await deploy();
     const remote = await registerAgent({ ...REMOTE, name: "onboarding" });
 
-    await deploy([ONBOARDING]);
+    await deploy([ADMIN, ONBOARDING]);
     expect(await getAgent("onboarding")).toEqual(remote);
   });
 

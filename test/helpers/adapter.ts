@@ -3,6 +3,7 @@ import type { GateBuiltins } from "../../src/contract/builtins.js";
 import type { GateOptions } from "../../src/contract/options.js";
 import { TEST_GATE_OPTIONS } from "../../src/testing/index.js";
 import { installGate } from "../../src/worker/install.js";
+import { ADMIN_AGENT } from "./builtins.js";
 
 /**
  * An in-memory adapter: what a spec installs so core runs end to end without a
@@ -29,7 +30,7 @@ export type TestAdapterBuiltins = Pick<GateBuiltins, "agents"> &
   Partial<Omit<GateBuiltins, "agents">>;
 
 export interface TestAdapterOptions {
-  /** Declare built-ins; omitted, the gate has none. */
+  /** Override the built-ins. The default test gate hosts only Agents Admin. */
   builtins?: TestAdapterBuiltins;
   /** The adapter's own cron work; omitted, the adapter declares none. */
   scheduled?: GateAdapter["scheduled"];
@@ -82,18 +83,16 @@ function notDeclared(method: string): never {
 
 /** Supply the built-ins a test gate can host. */
 export function testBuiltins(
-  declared?: TestAdapterBuiltins
-): GateBuiltins | undefined {
-  return (
-    declared && {
-      agents: declared.agents,
-      identityFor: declared.identityFor ?? (() => notDeclared("identityFor")),
-      endpoint: declared.endpoint ?? (() => notDeclared("endpoint")),
-      transport: declared.transport ?? (() => notDeclared("transport")),
-      callbackKey: declared.callbackKey ?? (() => notDeclared("callbackKey")),
-      routes: declared.routes ?? (() => notDeclared("routes"))
-    }
-  );
+  declared: TestAdapterBuiltins = { agents: [ADMIN_AGENT] }
+): GateBuiltins {
+  return {
+    agents: declared.agents,
+    identityFor: declared.identityFor ?? (() => notDeclared("identityFor")),
+    endpoint: declared.endpoint ?? (() => notDeclared("endpoint")),
+    transport: declared.transport ?? (() => notDeclared("transport")),
+    callbackKey: declared.callbackKey ?? (() => notDeclared("callbackKey")),
+    routes: declared.routes ?? (async () => null)
+  };
 }
 
 /** Build a recording in-memory adapter. */

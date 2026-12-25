@@ -17,6 +17,7 @@ import {
 } from "../a2a/endpoint.js";
 import { buildMessage, textPart } from "../a2a/parts.js";
 import { signGateToken, type RemoteIdentity } from "../auth/outbound.js";
+import { ADMIN_AGENT_NAME } from "../contract/builtins.js";
 import type { ConversationRef } from "../contract/conversation.js";
 import {
   buildHitlResponseParts,
@@ -80,8 +81,7 @@ export interface DispatchPayload {
 
 /**
  * A built-in agent row nothing can serve where the turn is: the installed
- * gate declares no built-ins, or names no instance of this one in that
- * channel (the admin outside the admin channel, say). A fact about the
+ * gate names no instance of it in that channel. A fact about the
  * deployment, not a transient error: retrying the same call cannot succeed.
  */
 export class BuiltinUnavailableError extends Error {
@@ -90,16 +90,6 @@ export class BuiltinUnavailableError extends Error {
     this.name = "BuiltinUnavailableError";
   }
 }
-
-function noBuiltinsMessage(agent: Pick<DispatchAgentRef, "name">): string {
-  return (
-    `agent "${agent.name}" is a built-in (kind "local"), but this gate ` +
-    `declares no built-ins, so nothing can serve it`
-  );
-}
-
-/** The built-in tenant whose identity is pinned to the admin channel. */
-const ADMIN_TENANT = "admin";
 
 /** Encode bytes as a fixed-length lowercase-alphanumeric (base36) id. */
 function base36Id(bytes: Uint8Array, length: number): string {
@@ -215,7 +205,7 @@ function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
  * The identity a built-in is dispatched as, derived from the channel the turn
  * is in, so a continuation or a cancel, which know the channel and nothing
  * about the person, reach the same instance the dispatch did. Null when the
- * gate names no instance or declares no built-ins at all (logged).
+ * gate names no instance.
  *
  * The admin-channel check stays here, in core, rather than in the adapter: it
  * is one of the gate's independent guards on the admin's tools (the
@@ -223,16 +213,12 @@ function isBuiltin(agent: Pick<AgentRow, "kind">): boolean {
  * aimed at the admin from somewhere that is not its channel.
  */
 async function builtinIdentity(
-  agent: Pick<DispatchAgentRef, "name" | "tenantId">,
+  agent: Pick<DispatchAgentRef, "tenantId">,
   channelId: string
 ): Promise<RemoteIdentity | null> {
   const builtins = gateBuiltins();
-  if (!builtins) {
-    console.error(`[dispatch] ${noBuiltinsMessage(agent)}`);
-    return null;
-  }
   if (!builtins.agents.some(({ name }) => name === agent.tenantId)) return null;
-  if (agent.tenantId === ADMIN_TENANT && !isAdminChannel(channelId)) {
+  if (agent.tenantId === ADMIN_AGENT_NAME && !isAdminChannel(channelId)) {
     return null;
   }
   return builtins.identityFor(agent.tenantId, { channelId });
@@ -264,7 +250,6 @@ async function targetFor(
   let transport: typeof fetch | undefined;
   if (isBuiltin(agent)) {
     const builtins = gateBuiltins();
-    if (!builtins) throw new BuiltinUnavailableError(noBuiltinsMessage(agent));
     endpoint = builtins.endpoint(publicOrigin);
     transport = builtins.transport(gateEnv());
   }
@@ -308,10 +293,8 @@ async function requireIdentityFor(
   const identity = await identityFor(agent, channelId);
   if (!identity) {
     throw new BuiltinUnavailableError(
-      gateBuiltins()
-        ? `agent "${agent.name}" is a built-in (tenant "${agent.tenantId}"), ` +
-            "but the gate names no instance of it in this channel"
-        : noBuiltinsMessage(agent)
+      `agent "${agent.name}" is a built-in (tenant "${agent.tenantId}"), ` +
+        "but the gate names no instance of it in this channel"
     );
   }
   return identity;
