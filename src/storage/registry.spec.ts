@@ -230,6 +230,34 @@ describe("unregistering an agent", () => {
     expect(await getAgentTaskByToken("tok-beta")).not.toBeNull();
     expect(await getHitlForm("req-beta")).not.toBeNull();
   });
+
+  it("refuses a built-in, and leaves all of it", async () => {
+    await deploy([ADMIN, ONBOARDING]);
+    for (const { name } of [ADMIN, ONBOARDING]) {
+      await updateAgent(name, { displayName: "Ops", enabled: false });
+      await attachAgentChannel({ agentName: name, channelId: "C1" });
+      await createAgentTask(task(name, `tok-${name}`));
+      const before = await getAgent(name);
+
+      await expect(unregisterAgent(name)).rejects.toThrow(
+        `"${name}" is a built-in agent`
+      );
+
+      expect(await getAgent(name)).toEqual(before);
+      expect(await getAgentChannels(name)).toEqual(["C1"]);
+      expect(await getAgentTaskByToken(`tok-${name}`)).not.toBeNull();
+    }
+  });
+
+  it("deletes a remote agent that holds a built-in's name", async () => {
+    await deploy();
+    await registerAgent({ ...REMOTE, name: "onboarding" });
+    await deploy([ADMIN, ONBOARDING]);
+
+    await unregisterAgent("onboarding");
+
+    expect(await getAgent("onboarding")).toBeNull();
+  });
 });
 
 function task(agentName: string, token: string) {

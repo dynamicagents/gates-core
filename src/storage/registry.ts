@@ -186,11 +186,17 @@ export class GateRegistry extends DurableObject<GateEnv> {
   /**
    * Its open tasks go with it, so their messages are looked at for having no
    * work left to show: found by those tasks, so before they are deleted.
+   *
+   * `false` for a built-in, with nothing touched. It is the gate's to declare, and
+   * the next start would give it a new row without what an admin had decided. Read
+   * from `kind`, so a remote agent under a built-in's name can still go.
    */
-  unregisterAgent(name: string): void {
+  unregisterAgent(name: string): boolean {
+    if (this.#agents.get(name)?.kind === "local") return false;
     this.#working.checkNow(name);
     this.#agents.delete(name);
     this.#setAlarm();
+    return true;
   }
 
   detachAgentChannel(agentName: string, channelId: string): void {

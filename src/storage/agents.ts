@@ -392,12 +392,20 @@ export async function updateAgent(
 }
 
 /**
- * Delete an agent and everything that references it: its channels, its tasks
- * and its prompts. All or nothing: it is one statement, and the tables'
+ * Delete a remote agent and everything that references it: its channels, its
+ * tasks and its prompts. All or nothing: it is one statement, and the tables'
  * foreign keys do the rest.
+ *
+ * Throws for a built-in, whose row stays as it is: {@link updateAgent} turns one
+ * off.
  */
 export async function unregisterAgent(name: string): Promise<void> {
-  await registry().unregisterAgent(name);
+  const deleted = await registry().unregisterAgent(name);
+  // Not `!deleted`: during a deploy the registry can still be the release before,
+  // which deletes and answers nothing.
+  if (deleted === false) {
+    throw new Error(`"${name}" is a built-in agent and cannot be unregistered`);
+  }
 }
 
 /** Detach an agent from a channel. */
