@@ -139,13 +139,20 @@ one Durable Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY
 ```
 
 Each message and each stop is carried out by a Workflow of core's, which the
-deployment binds too:
+deployment binds too. Cloudflare scopes Workflow `name` values to the account,
+so check that those names are available before deploying a new gate. Keep the
+`binding` and `class_name` values as shown.
+[Wrangler Workflows configuration](https://developers.cloudflare.com/workers/wrangler/configuration/#workflows)
 
 ```jsonc
 // wrangler.jsonc
+// For a new gate, prefix every Workflow name with its deployed Worker name.
+// Use a distinct prefix for each gate and environment in the same account.
+// When updating an existing gate, keep its current Workflow names.
+"name": "my-gate",
 "workflows": [
-  { "name": "message-workflow", "binding": "MESSAGE_WORKFLOW", "class_name": "MessageWorkflow" },
-  { "name": "cancel-workflow", "binding": "CANCEL_WORKFLOW", "class_name": "CancelWorkflow" }
+  { "name": "my-gate-message-workflow", "binding": "MESSAGE_WORKFLOW", "class_name": "MessageWorkflow" },
+  { "name": "my-gate-cancel-workflow", "binding": "CANCEL_WORKFLOW", "class_name": "CancelWorkflow" }
 ]
 ```
 
