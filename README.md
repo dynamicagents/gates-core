@@ -131,6 +131,12 @@ own:
 }
 ```
 
+A built-in starts with the gate's `defaultContextScope`, unless it declares a
+`contextScope` of its own in `builtins.agents`. A DM agent whose conversation is the
+whole channel declares `channel`, so it doesn't start afresh at each message on a gate
+whose default is `thread`. The scope is written when the built-in's row is created: one
+declared later leaves an existing row as it is.
+
 The gate keeps its channels' names, agents, tasks, prompts and configuration in
 one Durable Object, `GateRegistry`, which the deployment binds as `GATE_REGISTRY`:
 
@@ -172,7 +178,8 @@ import or retrying it.
 
 `createGate` throws a `GateSetupError` for an adapter built against another
 contract version (naming both), invalid options, a missing or duplicated
-`admin` built-in, or a second install in one isolate.
+`admin` built-in, a built-in's invalid `contextScope`, or a second install in one
+isolate.
 
 ## Subpaths
 

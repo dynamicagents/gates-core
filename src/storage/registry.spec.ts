@@ -8,6 +8,7 @@ import {
   __resetGateForTests,
   choiceForm,
   registrySql,
+  TEST_GATE_OPTIONS,
   useStorageReset
 } from "../testing/index.js";
 import { installTestAdapter } from "../../test/helpers/adapter.js";
@@ -69,6 +70,23 @@ describe("the built-ins a gate declares", () => {
 
     await deploy([{ name: "admin", displayName: "Operations" }]);
     expect(await getAgent("admin")).toMatchObject(decided);
+  });
+
+  it("start with the context scope they declare, or the gate's default", async () => {
+    // The default these specs install with, so the row below can only be its own.
+    expect(TEST_GATE_OPTIONS.defaultContextScope).toBe("channel");
+    await deploy([ADMIN, { ...ONBOARDING, contextScope: "thread" }]);
+
+    expect((await getAgent("admin"))?.contextScope).toBe("channel");
+    expect((await getAgent("onboarding"))?.contextScope).toBe("thread");
+  });
+
+  it("keep the context scope of a row that already exists", async () => {
+    await deploy([ADMIN, ONBOARDING]);
+    expect((await getAgent("onboarding"))?.contextScope).toBe("channel");
+
+    await deploy([ADMIN, { ...ONBOARDING, contextScope: "thread" }]);
+    expect((await getAgent("onboarding"))?.contextScope).toBe("channel");
   });
 
   it("never take over a remote agent registered under the same name", async () => {

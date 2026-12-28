@@ -50,6 +50,14 @@ function isOrigin(value: unknown): value is string {
   return url !== null && url.protocol === "https:" && url.origin === value;
 }
 
+function assertContextScope(what: string, scope: unknown): void {
+  if (!(CONTEXT_SCOPES as readonly unknown[]).includes(scope)) {
+    throw new GateSetupError(
+      `${what} must be one of ${CONTEXT_SCOPES.join(", ")}, got ${String(scope)}`
+    );
+  }
+}
+
 function assertOptions(options: GateOptions): void {
   if (!isOrigin(options.publicOrigin)) {
     // Compared letter by letter by every agent, so a trailing slash is another
@@ -84,16 +92,10 @@ function assertOptions(options: GateOptions): void {
       );
     }
   }
-  if (
-    !(CONTEXT_SCOPES as readonly unknown[]).includes(
-      options.defaultContextScope
-    )
-  ) {
-    throw new GateSetupError(
-      `gate option defaultContextScope must be one of ${CONTEXT_SCOPES.join(", ")}, ` +
-        `got ${String(options.defaultContextScope)}`
-    );
-  }
+  assertContextScope(
+    "gate option defaultContextScope",
+    options.defaultContextScope
+  );
   if (options.taskRetentionSeconds <= options.hitlTtlSeconds) {
     throw new GateSetupError(
       `gate option taskRetentionSeconds (${options.taskRetentionSeconds}) must exceed ` +
@@ -137,6 +139,12 @@ export function installGate<Env extends GateEnv>({
     throw new GateSetupError(
       `gate builtins.agents must declare Agents Admin (name "${ADMIN_AGENT_NAME}") exactly once`
     );
+  }
+  for (const { name, contextScope } of agents) {
+    // Its row keeps what is written first, and no admin can change it there.
+    if (contextScope !== undefined) {
+      assertContextScope(`built-in "${name}": contextScope`, contextScope);
+    }
   }
   installed = {
     adapter: adapter as GateAdapter<GateEnv>,
