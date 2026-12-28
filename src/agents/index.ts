@@ -1,7 +1,7 @@
 /**
- * `@dynamicagents/gates-core/agents`: what the agent that administers a gate calls.
- * Registering a remote agent (`verifyAgent`, then `registerAgent`), which channels an
- * agent is in, and which domains one may live on.
+ * `@dynamicagents/gates-core/agents`: what a gate's built-in agents call. Registering
+ * a remote agent (`verifyAgent`, then `registerAgent`), which channels an agent is in,
+ * which domains one may live on, and the options the gate was installed with.
  */
 
 export {
@@ -31,3 +31,4 @@ export {
   type RegisterAgentInput,
   type UpdateAgentPatch
 } from "../storage/agents.js";
+export { gateOptions } from "../worker/install.js";
