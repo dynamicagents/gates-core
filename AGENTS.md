@@ -85,6 +85,10 @@ what, so each of these stays here even where the adapter supplies an input:
   before it asks the built-in host for the admin's identity. A continuation or a
   cancel aimed at the admin from another channel is refused here, whatever the
   built-in host would return.
+- **Who reads the admin channel and direct messages.** Routing wakes only built-ins in
+  either, so a row that attaches an agent there gives it nothing. The admin's tools
+  refuse to write such a row, to tell the admin why, and routing does not count on them:
+  a gate may bring built-ins of its own.
 - **`isBuiltin` before any built-in identity.** Dispatch
   ([`src/dispatch/dispatch.ts`](src/dispatch/dispatch.ts)) decides a row is a
   built-in from its `kind` alone, before it consults `gateBuiltins()`. A

@@ -114,9 +114,11 @@ at runtime can: changing it is a deploy.
 
 The deploying Worker supplies `builtins` and must declare Agents Admin with
 the name `admin` in `builtins.agents`. Core routes it in the admin channel.
-A deployment can also host a DM agent, such as Slack's onboarding agent. Built-ins read
-the gate's address, admin channel and defaults with `gateOptions()`, from `./agents`, so
-the deployment writes them once, for `createGate`.
+A deployment can also host a DM agent, such as Slack's onboarding agent. Only built-ins
+are woken in the admin channel and in direct messages: a registered agent works in the
+other channels it is attached to. Built-ins read the gate's address, admin channel and
+defaults with `gateOptions()`, from `./agents`, so the deployment writes them once, for
+`createGate`.
 
 The example reads both from variables of the Worker, so each environment can have its
 own:

@@ -97,11 +97,25 @@ describe("resolveTargets — built-in context routing", () => {
     expect(await resolve({ channelId: "D999", text: "hi" })).toEqual([]);
   });
 
+  it("wakes no agent attached to the admin channel or to direct messages", async () => {
+    // The admin's tools refuse to attach one there. Routing does not count on it.
+    const builtins = { C_ADMIN: "admin", D999: "onboarding" };
+    for (const [channelId, builtin] of Object.entries(builtins)) {
+      for (const agentName of ["sales", "weather", "onboarding"]) {
+        await attachAgentChannel({ agentName, channelId });
+      }
+      // Sales wakes on every message where it may, and weather is named.
+      const woken = await resolve({ channelId, text: "weather, onboarding?" });
+      expect(names(woken)).toEqual([builtin]);
+    }
+  });
+
   it("takes the adapter's word for whether a channel is direct", async () => {
+    await attachAgentChannel({ agentName: "sales", channelId: "C_PRIVATE" });
     const inside = (direct: boolean) =>
       resolveTargets({ channelId: "C_PRIVATE", direct, text: "hi" });
     expect(names(await inside(true))).toEqual(["onboarding"]);
-    expect(await inside(false)).toEqual([]);
+    expect(names(await inside(false))).toEqual(["sales"]);
   });
 });
 
