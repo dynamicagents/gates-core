@@ -175,7 +175,10 @@ export function gateBuiltins(): GateBuiltins {
   return requireInstalled().builtins;
 }
 
-/** The installed options. Throws before `createGate` has run. */
+/**
+ * The installed options. Throws before `createGate` has run. The built-ins read them here
+ * too, so a deployment writes its address, admin channel and defaults once.
+ */
 export function gateOptions(): GateOptions {
   return requireInstalled().options;
 }

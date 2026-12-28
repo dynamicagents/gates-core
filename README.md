@@ -114,7 +114,9 @@ at runtime can: changing it is a deploy.
 
 The deploying Worker supplies `builtins` and must declare Agents Admin with
 the name `admin` in `builtins.agents`. Core routes it in the admin channel.
-A deployment can also host a DM agent, such as Slack's onboarding agent.
+A deployment can also host a DM agent, such as Slack's onboarding agent. Built-ins read
+the gate's address, admin channel and defaults with `gateOptions()`, from `./agents`, so
+the deployment writes them once, for `createGate`.
 
 The example reads both from variables of the Worker, so each environment can have its
 own:
@@ -179,7 +181,7 @@ contract version (naming both), invalid options, a missing or duplicated
 | `./turns`   | an adapter's ingress | `receiveTurn` and `receiveStop`: what it hands a message or a stop to                         |
 | `./hitl`    | an adapter's prompts | an agent's question to show, a draft to keep, and `answerHumanPrompt` for a person's answer   |
 | `./storage` | an adapter's sync    | the names of the platform's channels, and values of the adapter's own                         |
-| `./agents`  | an admin's tools     | registering a remote agent, its channels, and the domains one may live on                     |
+| `./agents`  | the built-in agents  | registering a remote agent, its channels, the domains one may live on, and the gate's options |
 | `./testing` | specs only           | see [Testing](#testing)                                                                       |
 
 Everything else is core's own, and no subpath reaches it. Each barrel names what it
