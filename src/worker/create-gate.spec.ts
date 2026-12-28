@@ -11,6 +11,7 @@ import {
   type TestAdapterOptions
 } from "../../test/helpers/adapter.js";
 import { ADMIN_AGENT, ONBOARDING_AGENT } from "../../test/helpers/builtins.js";
+import type { BuiltinAgent } from "../contract/builtins.js";
 import { createGate, type Gate } from "./create-gate.js";
 import { adapter, GateSetupError } from "./install.js";
 
@@ -40,6 +41,20 @@ describe("built-ins", () => {
   ])("requires one Agents Admin in $agents", ({ agents }) => {
     expect(() => gateWith({ builtins: { agents } })).toThrow(
       'must declare Agents Admin (name "admin") exactly once'
+    );
+    expect(() => adapter()).toThrow(GateSetupError);
+  });
+
+  it("refuses a context scope that is not one of the scopes", () => {
+    const contextScope = "workspace" as BuiltinAgent["contextScope"];
+    expect(() =>
+      gateWith({
+        builtins: {
+          agents: [ADMIN_AGENT, { ...ONBOARDING_AGENT, contextScope }]
+        }
+      })
+    ).toThrow(
+      'built-in "onboarding": contextScope must be one of agent, channel, thread, got workspace'
     );
     expect(() => adapter()).toThrow(GateSetupError);
   });

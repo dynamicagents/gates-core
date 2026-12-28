@@ -164,24 +164,27 @@ export class Agents {
   }
 
   /**
-   * Give each built-in the gate declares a row. It is the registry's once
-   * written, so an admin who disabled a built-in, renamed it or changed its
-   * deadline keeps that. In a channel it is attached to, it waits to be named
-   * until an admin says otherwise. A remote agent already registered under a
-   * built-in's name stays what it is too, and never becomes in-process.
+   * Give each built-in the gate declares a row, with the context scope it
+   * declares or else the gate's default. The row is the registry's once written:
+   * an admin who disabled a built-in, renamed it or changed its deadline keeps
+   * that, and a scope declared later does not reach it. In a channel it is
+   * attached to, it waits to be named until an admin says otherwise. A remote
+   * agent already registered under a built-in's name stays what it is too, and
+   * never becomes in-process.
    */
   declareBuiltins(
     builtins: readonly BuiltinAgent[],
     defaults: Pick<AgentRow, "taskDeadlineSeconds" | "contextScope">
   ): void {
-    for (const { name } of builtins) {
+    for (const { name, contextScope } of builtins) {
       this.#sql`
         INSERT INTO da_agents (
           name, kind, a2a_endpoint, tenant_id, notify_on,
           task_deadline_seconds, context_scope
         ) VALUES (
           ${name}, 'local', ${`http://${name}.local`}, ${name}, 'mention',
-          ${defaults.taskDeadlineSeconds}, ${defaults.contextScope}
+          ${defaults.taskDeadlineSeconds},
+          ${contextScope ?? defaults.contextScope}
         )
         ON CONFLICT (name) DO NOTHING`;
     }

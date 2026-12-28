@@ -61,10 +61,10 @@ export interface GateOptions {
    */
   taskRetentionSeconds: number;
   /**
-   * The context scope written to an agent registered without one: which of
-   * its messages share one session (see {@link CONTEXT_SCOPES}). Like the
-   * deadline, the column has no database default, so this is the one place it
-   * is written.
+   * The context scope written to an agent registered without one, and to a
+   * built-in that declares none: which of its messages share one session (see
+   * {@link CONTEXT_SCOPES}). Like the deadline, the column has no database
+   * default.
    */
   defaultContextScope: ContextScope;
 }

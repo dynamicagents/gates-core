@@ -2,6 +2,7 @@ import type { RemoteIdentity } from "@dynamicagents/g2a-protocol";
 import type { JWK } from "jose";
 import type { ChannelRef } from "./conversation.js";
 import type { GateEnv } from "./env.js";
+import type { ContextScope } from "./options.js";
 
 /** The required built-in, which core confines to the admin channel. */
 export const ADMIN_AGENT_NAME = "admin";
@@ -23,6 +24,15 @@ export interface BuiltinAgent {
   name: string;
   /** The name it shows until it is given one of its own (`updateAgent`). */
   displayName: string;
+  /**
+   * Which of its messages share one session, written to its row when the row is
+   * created. Without one it gets the gate's `defaultContextScope`.
+   *
+   * For a built-in that is made for one scope, such as a DM agent whose
+   * conversation is the whole channel: under a gate's default of `thread` it
+   * would start afresh at every new message.
+   */
+  contextScope?: ContextScope;
 }
 
 /**
