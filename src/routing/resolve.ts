@@ -31,19 +31,24 @@ export interface ResolveInput {
  * and each agent classifies internally whether to respond.
  *
  * Selection:
- *   - `channel_messages` agents on the channel → always.
- *   - `mention` agents on the channel → only when named (machine or display name).
- *   - The admin channel → the `admin` built-in (always).
- *   - Direct channels   → every other built-in the gate declares
- *                         (always; a DM is an implicit mention).
+ *   - The admin channel → the `admin` built-in, always, and no attached agent.
+ *   - Direct channels   → every other built-in the gate declares, always (a DM is
+ *                         an implicit mention), and no attached agent.
+ *   - Any other channel → the agents attached to it: `channel_messages` ones
+ *                         always, `mention` ones only when named (machine or
+ *                         display name).
  * Returns an empty list when nothing applies — the caller stays silent.
  */
 export async function resolveTargets(
   input: ResolveInput
 ): Promise<ResolvedTarget[]> {
   const text = input.text;
-  const channelEntries = await getAgentsForChannel(input.channelId);
   const isAdmin = isAdminChannel(input.channelId);
+  // An agent woken by a message reads it, so attaching one to the admin channel or
+  // to somebody's direct messages gives it nothing. The admin's tools refuse to,
+  // and this holds without them.
+  const channelEntries =
+    isAdmin || input.direct ? [] : await getAgentsForChannel(input.channelId);
   const channelName = await getChannelName(input.channelId);
 
   const byName = new Map<string, ResolvedTarget>();

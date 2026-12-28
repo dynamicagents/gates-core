@@ -106,7 +106,7 @@ describe("a message", () => {
     expect(adapter.calls).toEqual([]);
   });
 
-  it("wakes a built-in where it is direct, and not in a channel", async () => {
+  it("wakes a built-in alone where it is direct, and not in a channel", async () => {
     const create = vi
       .spyOn(env.MESSAGE_WORKFLOW, "create")
       .mockResolvedValue({} as WorkflowInstance);
@@ -114,6 +114,7 @@ describe("a message", () => {
     await receiveTurn(turnOf("1.1"));
     await receiveTurn({ ...turnOf("1.2"), direct: true });
 
+    // Alpha is attached to the channel, and still sleeps where it is direct.
     // Direct is not the admin channel, so the admin sleeps through both.
     expect(
       create.mock.calls.map(([start]) =>
@@ -121,7 +122,7 @@ describe("a message", () => {
           ({ agent }) => agent.name
         )
       )
-    ).toEqual([["alpha"], ["alpha", "onboarding"]]);
+    ).toEqual([["alpha"], ["onboarding"]]);
   });
 
   it("wakes by the routing text, and sends the text", async () => {
