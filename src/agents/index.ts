@@ -20,7 +20,6 @@ export {
   attachAgentChannel,
   detachAgentChannel,
   getAgent,
-  getAgentChannels,
   listAgents,
   listChannelsForAgents,
   registerAgent,

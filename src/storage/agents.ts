@@ -360,12 +360,6 @@ export async function getAgentsForChannel(
   return registry().getAgentsForChannel(channelId);
 }
 
-/** Channel ids this agent is attached to. */
-export async function getAgentChannels(agentName: string): Promise<string[]> {
-  const rows = await registry().listChannelsForAgents([agentName]);
-  return rows.map((row) => row.channelId);
-}
-
 /** Channel ids for a set of agents in one query (avoids N+1 in list paths). */
 export async function listChannelsForAgents(
   agentNames: string[]

@@ -1,8 +1,9 @@
 # AGENTS.md: working in `@dynamicagents/gates-core`
 
 The platform-agnostic core of a Dynamic Agents gate. It is consumed by
-`@dynamicagents/gates-adapters`, whose subpaths are adapters, and deployed by
-`slack-gate` (Looping AI's gate), which installs an adapter and hosts the built-in agents.
+`@dynamicagents/gates-adapters`, whose subpaths are adapters, and by
+`@dynamicagents/gates-builtins`, the built-in agents a gate hosts. A gate, such as
+`slack-gate` (Looping AI's), installs all three.
 [`README.md`](README.md) covers what the package is, how a gate is installed and
 what each subpath holds. This file holds the rules for changing it.
 
@@ -32,10 +33,10 @@ Three words, one meaning each, in code and in prose:
 gate installs with `createGate`. The interface lives here because core is
 the caller, the same way `AgentPlugin` lives in `@dynamicagents/agents-core`. The
 `no-restricted-imports` rule in [`eslint.config.js`](eslint.config.js) holds the
-boundary: no Slack SDK, no `slackify-markdown`, no `@dynamicagents/agents-core` and no
-`@dynamicagents/gates-adapters`. A platform's type reaching core would make
-every later adapter carry that platform's shape, and the agent runtime here would tie
-the gate to the agent side's release train.
+boundary: no Slack SDK, no `slackify-markdown`, no `@dynamicagents/agents-core`, no
+`@dynamicagents/gates-adapters` and no `@dynamicagents/gates-builtins`. A platform's
+type reaching core would make every later adapter carry that platform's shape, and the
+agent runtime here would tie the gate to the agent side's release train.
 
 **A change to the published `GateAdapter` contract bumps `ADAPTER_CONTRACT_VERSION` and the minor.**
 That covers the interface and every type it names (`AgentReply`, `HitlFormView`,
