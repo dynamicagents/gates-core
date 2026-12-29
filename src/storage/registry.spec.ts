@@ -18,7 +18,7 @@ import {
   agentRenderIdentity,
   attachAgentChannel,
   getAgent,
-  getAgentChannels,
+  listChannelsForAgents,
   listAgents,
   registerAgent,
   unregisterAgent,
@@ -240,11 +240,12 @@ describe("unregistering an agent", () => {
     await unregisterAgent("alpha");
 
     expect(await getAgent("alpha")).toBeNull();
-    expect(await getAgentChannels("alpha")).toEqual([]);
     expect(await getAgentTaskByToken("tok-alpha")).toBeNull();
     expect(await getHitlForm("req-alpha")).toBeNull();
     expect(await getAgent("beta")).not.toBeNull();
-    expect(await getAgentChannels("beta")).toEqual(["C1"]);
+    expect(await listChannelsForAgents(["alpha", "beta"])).toEqual([
+      { agentName: "beta", channelId: "C1" }
+    ]);
     expect(await getAgentTaskByToken("tok-beta")).not.toBeNull();
     expect(await getHitlForm("req-beta")).not.toBeNull();
   });
@@ -262,7 +263,9 @@ describe("unregistering an agent", () => {
       );
 
       expect(await getAgent(name)).toEqual(before);
-      expect(await getAgentChannels(name)).toEqual(["C1"]);
+      expect(await listChannelsForAgents([name])).toEqual([
+        { agentName: name, channelId: "C1" }
+      ]);
       expect(await getAgentTaskByToken(`tok-${name}`)).not.toBeNull();
     }
   });

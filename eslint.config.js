@@ -3,10 +3,10 @@ import tseslint from "typescript-eslint";
 const LINTED_FILES = ["src/**/*.ts", "test/**/*.ts"];
 
 /**
- * The boundary. Core calls the installed adapter; it never imports one, the agent
- * runtime, or an adapter package. A platform's type reaching core would make every
- * future adapter carry Slack's shape, and `@dynamicagents/agents-core` here would
- * tie the gate to the agent runtime's release train.
+ * The boundary. Core calls the installed adapter and built-ins; it never imports an
+ * adapter, the built-in agents or the agent runtime. A platform's type reaching core
+ * would make every future adapter carry Slack's shape, and `@dynamicagents/agents-core`
+ * here would tie the gate to the agent runtime's release train.
  */
 const BOUNDARY_MESSAGE =
   "gates-core is platform-agnostic: reach a platform through the GateAdapter " +
@@ -41,7 +41,11 @@ export default tseslint.config(
             { name: "slackify-markdown", message: BOUNDARY_MESSAGE },
             { name: "@dynamicagents/agents-core", message: BOUNDARY_MESSAGE },
             { name: "@dynamicagents/core", message: BOUNDARY_MESSAGE },
-            { name: "@dynamicagents/gates-adapters", message: BOUNDARY_MESSAGE }
+            {
+              name: "@dynamicagents/gates-adapters",
+              message: BOUNDARY_MESSAGE
+            },
+            { name: "@dynamicagents/gates-builtins", message: BOUNDARY_MESSAGE }
           ],
           patterns: [
             {
@@ -51,7 +55,8 @@ export default tseslint.config(
                 "slackify-markdown/*",
                 "@dynamicagents/agents-core/*",
                 "@dynamicagents/core/*",
-                "@dynamicagents/gates-adapters/*"
+                "@dynamicagents/gates-adapters/*",
+                "@dynamicagents/gates-builtins/*"
               ],
               message: BOUNDARY_MESSAGE
             }

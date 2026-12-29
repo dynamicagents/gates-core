@@ -7,7 +7,7 @@ push notifications and human-in-the-loop prompts. An adapter plugs in through on
 contract, `GateAdapter`.
 
 ```text
-@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-adapters (/slack)  ->  a deploying gate
+@dynamicagents/g2a-protocol  ->  gates-core  ->  gates-adapters (/slack)  ->  gates-builtins (/slack)  ->  a deploying gate
 ```
 
 Core calls the adapter and never imports one, so an adapter package
@@ -112,11 +112,15 @@ the platform spells its ids. Create that channel before the first
 deploy. Core never looks it up by name, so a rename does not move it and nothing
 at runtime can: changing it is a deploy.
 
-The deploying Worker supplies `builtins` and must declare Agents Admin with
-the name `admin` in `builtins.agents`. Core routes it in the admin channel.
-A deployment can also host a DM agent, such as Slack's onboarding agent. Only built-ins
-are woken in the admin channel and in direct messages: a registered agent works in the
-other channels it is attached to. Built-ins read the gate's address, admin channel and
+`builtins` are the agents a gate hosts in its own Worker, and
+[`@dynamicagents/gates-builtins`](https://github.com/dynamicagents/gates-builtins) has them
+ready: Agents Admin, which core requires under the name `admin` and routes in the admin
+channel, and an onboarding agent for direct messages. A Slack gate passes its
+`slackBuiltins`, and an adapter of your own gets the same agents through its
+`createBuiltins`.
+
+Only built-ins are woken in the admin channel and in direct messages: a registered agent
+works in the other channels it is attached to. Built-ins read the gate's address, admin channel and
 defaults with `gateOptions()`, from `./agents`, so the deployment writes them once, for
 `createGate`.
 
