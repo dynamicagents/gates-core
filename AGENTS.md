@@ -164,6 +164,20 @@ token both sides verify. Update them by hand, and only as part of a deliberate
 wire change: a change there re-keys every remote agent. The names both sides
 spell identically belong to `@dynamicagents/g2a-protocol`, not here.
 
+### A default is a deployed gate's value
+
+A gate states `hitlTtlSeconds`, `defaultTaskDeadlineSeconds`, `taskRetentionSeconds` and
+`defaultContextScope` only to change them, and runs on `GATE_OPTION_DEFAULTS`
+([`src/contract/options.ts`](src/contract/options.ts)) for the rest. So changing a default
+changes every deployed gate that never stated it, at its next update, with nobody there
+deciding so and no build naming it. **That is a minor**, and its pull request's title says
+which default moved. [`src/contract/adapter.spec.ts`](src/contract/adapter.spec.ts) writes
+each value out as a literal, so none moves unnoticed.
+
+A default is filled in once, as the gate is installed. What core, the built-ins and an
+adapter's `checkOptions` read is `Required<GateOptions>`, so nothing after that decides what
+an absent option means.
+
 ### The registry's tables are live data
 
 Everything core keeps is in one Durable Object per gate, `GateRegistry`

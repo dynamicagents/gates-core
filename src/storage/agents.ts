@@ -65,7 +65,7 @@ export interface AgentRow {
    *
    * The column has no default, so the gate's `defaultTaskDeadlineSeconds`
    * (`GateOptions`) is the only one, and a write path that forgets the column
-   * fails loudly instead of quietly storing an hour nobody chose.
+   * fails loudly instead of quietly storing a deadline that is not the gate's.
    */
   taskDeadlineSeconds: number;
   /**

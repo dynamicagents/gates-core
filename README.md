@@ -70,11 +70,7 @@ const gate = createGate<Env>({
   builtins: myBuiltins,
   options: {
     publicOrigin: env.PUBLIC_ORIGIN,
-    adminChannelId: env.ADMIN_CHANNEL_ID,
-    hitlTtlSeconds: 7 * 24 * 60 * 60,
-    defaultTaskDeadlineSeconds: 60 * 60,
-    taskRetentionSeconds: 30 * 24 * 60 * 60,
-    defaultContextScope: "channel"
+    adminChannelId: env.ADMIN_CHANNEL_ID
   }
 });
 
@@ -100,7 +96,8 @@ them before it calls `gate.fetch`. `gate.scheduled`
 runs the adapter's own cron hook, for an adapter that has one: core needs no cron.
 The bindings core reads are `GateEnv` ([`src/contract/env.ts`](src/contract/env.ts)),
 and what the deployment decides is `GateOptions`
-([`src/contract/options.ts`](src/contract/options.ts)), with no defaults.
+([`src/contract/options.ts`](src/contract/options.ts)): its address and its admin
+channel, and whichever of [the defaults](#defaults) it changes.
 
 `publicOrigin` is the address the gate is reached at, as `https://gate.example.com`
 with nothing after it. Agents know the gate by it: it is the issuer of every token
@@ -184,6 +181,21 @@ import or retrying it.
 contract version (naming both), invalid options, a missing or duplicated
 `admin` built-in, a built-in's invalid `contextScope`, or a second install in one
 isolate.
+
+### Defaults
+
+A gate states one of these in `options` only to change it:
+
+| option                       | left out    | what it decides                                                                      |
+| ---------------------------- | ----------- | ------------------------------------------------------------------------------------ |
+| `hitlTtlSeconds`             | 7 days      | how long a question waits for a person before the gate closes it and tells the agent |
+| `defaultTaskDeadlineSeconds` | 1 hour      | how long an agent registered without a deadline has for one leg of a task            |
+| `taskRetentionSeconds`       | 30 days     | how long the gate remembers a task, which has to be longer than `hitlTtlSeconds`     |
+| `defaultContextScope`        | `"channel"` | which messages share one session with an agent registered without a scope            |
+
+The first three are a whole number of seconds, and the scope is `"agent"`, `"channel"` or
+`"thread"`. A patch never changes a default, so a gate that leaves one out keeps its value
+until it moves to a new minor.
 
 ## Subpaths
 

@@ -10,12 +10,30 @@ import {
 } from "./adapter.js";
 import type { GateOptions } from "./options.js";
 
-const OPTIONS: GateOptions = {
+/** All a gate has to state. */
+const REQUIRED: GateOptions = {
   publicOrigin: "https://gate.test",
-  adminChannelId: "C_ADMIN",
-  hitlTtlSeconds: 7 * 24 * 60 * 60,
-  defaultTaskDeadlineSeconds: 60 * 60,
-  taskRetentionSeconds: 30 * 24 * 60 * 60,
+  adminChannelId: "C_ADMIN"
+};
+
+/** Every option stated, none as core's default, so one that is ignored shows. */
+const OPTIONS: Required<GateOptions> = {
+  ...REQUIRED,
+  hitlTtlSeconds: 2 * 24 * 60 * 60,
+  defaultTaskDeadlineSeconds: 2 * 60 * 60,
+  taskRetentionSeconds: 10 * 24 * 60 * 60,
+  defaultContextScope: "thread"
+};
+
+/**
+ * What a gate that states none of the four runs on. Written out rather than read
+ * from `GATE_OPTION_DEFAULTS`: every deployed gate that left one out changes with it,
+ * so a change here is a minor (`AGENTS.md`, "A default is a deployed gate's value").
+ */
+const DEFAULTS = {
+  hitlTtlSeconds: 604_800,
+  defaultTaskDeadlineSeconds: 3_600,
+  taskRetentionSeconds: 2_592_000,
   defaultContextScope: "channel"
 };
 
@@ -57,6 +75,58 @@ describe("createGate", () => {
 
     expect(adapter()).toBe(installed);
     expect(gateOptions()).toEqual(OPTIONS);
+  });
+
+  it("runs on core's defaults for what a gate leaves out", () => {
+    createGate({ ...CONFIG, adapter: inertAdapter(), options: REQUIRED });
+
+    expect(gateOptions()).toEqual({ ...REQUIRED, ...DEFAULTS });
+  });
+
+  it.each([
+    "hitlTtlSeconds",
+    "defaultTaskDeadlineSeconds",
+    "taskRetentionSeconds",
+    "defaultContextScope"
+  ] as const)("keeps a stated %s beside the other defaults", (key) => {
+    const stated = { [key]: OPTIONS[key] };
+    createGate({
+      ...CONFIG,
+      adapter: inertAdapter(),
+      options: { ...REQUIRED, ...stated }
+    });
+
+    expect(gateOptions()).toEqual({ ...REQUIRED, ...DEFAULTS, ...stated });
+  });
+
+  it("takes an option given as undefined as left out", () => {
+    createGate({
+      ...CONFIG,
+      adapter: inertAdapter(),
+      options: {
+        ...REQUIRED,
+        hitlTtlSeconds: undefined,
+        defaultContextScope: undefined
+      }
+    });
+
+    expect(gateOptions()).toEqual({ ...REQUIRED, ...DEFAULTS });
+  });
+
+  it("shows the adapter the defaults too", () => {
+    let seen: GateOptions | undefined;
+    createGate({
+      ...CONFIG,
+      adapter: {
+        ...inertAdapter(),
+        checkOptions(options) {
+          seen = options;
+        }
+      },
+      options: REQUIRED
+    });
+
+    expect(seen).toEqual({ ...REQUIRED, ...DEFAULTS });
   });
 
   it("refuses an adapter built against another contract version, naming both", () => {
@@ -166,6 +236,16 @@ describe("createGate", () => {
         ...CONFIG,
         adapter: inertAdapter(),
         options: { ...OPTIONS, taskRetentionSeconds: OPTIONS.hitlTtlSeconds }
+      })
+    ).toThrow(/taskRetentionSeconds .* must exceed hitlTtlSeconds/);
+  });
+
+  it("refuses prompts that outlast the default retention", () => {
+    expect(() =>
+      createGate({
+        ...CONFIG,
+        adapter: inertAdapter(),
+        options: { ...REQUIRED, hitlTtlSeconds: DEFAULTS.taskRetentionSeconds }
       })
     ).toThrow(/taskRetentionSeconds .* must exceed hitlTtlSeconds/);
   });

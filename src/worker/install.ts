@@ -4,7 +4,11 @@ import {
 } from "../contract/adapter.js";
 import { ADMIN_AGENT_NAME, type GateBuiltins } from "../contract/builtins.js";
 import type { GateEnv } from "../contract/env.js";
-import { CONTEXT_SCOPES, type GateOptions } from "../contract/options.js";
+import {
+  CONTEXT_SCOPES,
+  GATE_OPTION_DEFAULTS,
+  type GateOptions
+} from "../contract/options.js";
 import type { GateConfig } from "./create-gate.js";
 
 /**
@@ -18,7 +22,7 @@ import type { GateConfig } from "./create-gate.js";
  */
 interface InstalledGate {
   adapter: GateAdapter<GateEnv>;
-  options: GateOptions;
+  options: Required<GateOptions>;
   builtins: GateBuiltins<GateEnv>;
 }
 
@@ -58,7 +62,27 @@ function assertContextScope(what: string, scope: unknown): void {
   }
 }
 
-function assertOptions(options: GateOptions): void {
+/**
+ * What the gate states, and core's default for the rest. One given as `undefined` is
+ * left out. Any other value is the gate's own, for {@link assertOptions} to judge.
+ */
+function withDefaults({
+  hitlTtlSeconds = GATE_OPTION_DEFAULTS.hitlTtlSeconds,
+  defaultTaskDeadlineSeconds = GATE_OPTION_DEFAULTS.defaultTaskDeadlineSeconds,
+  taskRetentionSeconds = GATE_OPTION_DEFAULTS.taskRetentionSeconds,
+  defaultContextScope = GATE_OPTION_DEFAULTS.defaultContextScope,
+  ...required
+}: GateOptions): Required<GateOptions> {
+  return {
+    ...required,
+    hitlTtlSeconds,
+    defaultTaskDeadlineSeconds,
+    taskRetentionSeconds,
+    defaultContextScope
+  };
+}
+
+function assertOptions(options: Required<GateOptions>): void {
   if (!isOrigin(options.publicOrigin)) {
     // Compared letter by letter by every agent, so a trailing slash is another
     // issuer to them.
@@ -112,7 +136,7 @@ function assertOptions(options: GateOptions): void {
  */
 export function installGate<Env extends GateEnv>({
   adapter,
-  options,
+  options: stated,
   builtins
 }: GateConfig<Env>): void {
   if (installed) {
@@ -129,6 +153,7 @@ export function installGate<Env extends GateEnv>({
         "so a release train can leave one lagging."
     );
   }
+  const options = withDefaults(stated);
   assertOptions(options);
   adapter.checkOptions?.(options);
   const agents = builtins?.agents;
@@ -184,10 +209,11 @@ export function gateBuiltins(): GateBuiltins {
 }
 
 /**
- * The installed options. Throws before `createGate` has run. The built-ins read them here
- * too, so a deployment writes its address, admin channel and defaults once.
+ * The installed options, with core's default for each the gate left out. Throws before
+ * `createGate` has run. The built-ins read them here too, so a deployment writes its
+ * address, admin channel and defaults once.
  */
-export function gateOptions(): GateOptions {
+export function gateOptions(): Required<GateOptions> {
   return requireInstalled().options;
 }
 
