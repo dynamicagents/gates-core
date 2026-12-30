@@ -17,10 +17,13 @@ export const CONTEXT_SCOPES = ["agent", "channel", "thread"] as const;
 export type ContextScope = (typeof CONTEXT_SCOPES)[number];
 
 /**
- * What the deployment decides: its public address, its admin channel, its timing
- * policy, and the context scope an agent gets by default. Every field is required
- * and core holds no default, so the deploying gate is the one place each value is
- * written.
+ * What the deployment decides: its public address and its admin channel, which
+ * nobody else can know, and its timing policy and the context scope an agent gets
+ * by default, which it states only to change. What each of those is when left out
+ * is {@link GATE_OPTION_DEFAULTS}.
+ *
+ * This is what a gate writes. What core and an adapter read is
+ * `Required<GateOptions>`, filled in as the gate is installed.
  */
 export interface GateOptions {
   /**
@@ -45,26 +48,44 @@ export interface GateOptions {
   adminChannelId: string;
   /**
    * How long a human-in-the-loop prompt stays open before the gate expires it
-   * and sends the agent a timeout.
+   * and sends the agent a timeout. Left out, 7 days, so an approval is not dropped
+   * over a weekend.
    */
-  hitlTtlSeconds: number;
+  hitlTtlSeconds?: number;
   /**
    * The processing budget written to an agent registered without one: how long
-   * one leg of a task may run before the gate cancels it.
+   * one leg of a task may run before the gate cancels it. Left out, 1 hour.
    */
-  defaultTaskDeadlineSeconds: number;
+  defaultTaskDeadlineSeconds?: number;
   /**
    * How long a task's correlation row is kept, counted from when the task
-   * started. One still under way is kept until it is over. Must exceed
-   * `hitlTtlSeconds`: a prompt parked for its full TTL still has to find its
-   * row when it is answered or expires.
+   * started. One still under way is kept until it is over. Left out, 30 days.
+   *
+   * Must exceed `hitlTtlSeconds`: a prompt parked for its full TTL still has to
+   * find its row when it is answered or expires. So a gate whose prompts stay open
+   * for 30 days or more states this too.
    */
-  taskRetentionSeconds: number;
+  taskRetentionSeconds?: number;
   /**
    * The context scope written to an agent registered without one, and to a
    * built-in that declares none: which of its messages share one session (see
-   * {@link CONTEXT_SCOPES}). Like the deadline, the column has no database
-   * default.
+   * {@link CONTEXT_SCOPES}). Left out, `channel`. Like the deadline, the column has
+   * no database default.
    */
-  defaultContextScope: ContextScope;
+  defaultContextScope?: ContextScope;
 }
+
+/**
+ * What a gate runs on for each option it leaves out.
+ *
+ * Changing one changes every deployed gate that never stated it, at its next
+ * update, and no build says so. So it is a minor, never a patch.
+ */
+export const GATE_OPTION_DEFAULTS = {
+  hitlTtlSeconds: 7 * 24 * 60 * 60,
+  defaultTaskDeadlineSeconds: 60 * 60,
+  taskRetentionSeconds: 30 * 24 * 60 * 60,
+  defaultContextScope: "channel"
+} as const satisfies Required<
+  Omit<GateOptions, "publicOrigin" | "adminChannelId">
+>;

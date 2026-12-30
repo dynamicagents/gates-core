@@ -144,9 +144,10 @@ export interface GateAdapter<Env extends GateEnv = GateEnv> {
   /**
    * Throws a `GateSetupError` for an option this platform cannot work with, such
    * as an `adminChannelId` that is not the shape of its ids. Called once, as the
-   * gate is installed and after core's own checks.
+   * gate is installed and after core's own checks, with core's default for each
+   * option the gate left out.
    */
-  checkOptions?(options: GateOptions): void;
+  checkOptions?(options: Required<GateOptions>): void;
   /**
    * The adapter's own share of the deployment's cron, such as listing the
    * platform's channels for `saveChannelNames`. All the gate's `scheduled` runs,
