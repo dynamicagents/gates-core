@@ -30,7 +30,7 @@ import { defineAdapter } from "@dynamicagents/gates-core";
 
 export const myAdapter = defineAdapter({
   name: "my-platform",
-  contractVersion: 1
+  contractVersion: 2
   // ...every GateAdapter method
 });
 ```
@@ -55,7 +55,14 @@ ctx.waitUntil(receiveStop(stop)); // someone stopped what a message started
 Core does the rest and calls the adapter to show it: which agents the message
 wakes, whether it joins a task already open, their deadlines, what the thread is
 told when one can't be reached. `workStarted` and `workEnded` say when a message
-has agents working on it, and when it no longer does.
+has agents working on it, and when it no longer does. `messageJoined`, which an
+adapter may leave out, says that a message went onto tasks already open, and so
+shows no work of its own.
+
+A message joins the task its agent has open in the same thread. It also joins one
+the agent is working on elsewhere in the channel, when both share a session (see
+`contextScope`) and would be answered in the same place. So with the `channel` scope,
+two messages in a row at a channel's top level are one task, with one answer.
 
 The deploying gate installs it once, at the top level of its Worker entry
 module, so Workflow and Durable Object isolates that load the same module have

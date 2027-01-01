@@ -129,8 +129,13 @@ same on every platform, so it is here and no adapter repeats it:
   is due first. It rings once a day at least, to drop old rows. There is no cron in
   core.
 - **A task is found or recorded in one call.** `findOrCreateAgentTask` gives a message
-  the task its agent has open in the thread, or a new one. A lookup and a write apart
-  would let two messages that arrive together start two.
+  a task its agent already has, or a new one. A lookup and a write apart would let two
+  messages that arrive together start two.
+- **A message joins by thread, or by session.** By thread, it joins any open task, parked
+  ones included. By session (one `contextId`), it joins only a task that is working and
+  replies where the message's own would: an agent runs a busy session's messages as one,
+  so a second task would be answered twice. A parked task's session is idle, so there the
+  message is new work, with its own sign and its own deadline.
 - **A stop is final where it is recorded.** `markAgentTaskCanceled` ends the row
   before any agent is asked, so a reply, an acceptance or a retry that lands later
   finds the task over. The stop itself is kept too (`src/storage/stops.ts`), so a

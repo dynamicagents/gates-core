@@ -450,7 +450,7 @@ describe("a message in the thread of an open task", () => {
   const opening = turnOf("1.1");
   const reply = turnOf("1.2", "1.1");
 
-  it("joins the task: none of its own, and nothing shown on it", async () => {
+  it("joins the task: none of its own, and confirmed in place of shown", async () => {
     await using flows = await watchWorkflows();
     await receiveTurn(opening);
     await flows.messagesDone(1);
@@ -469,6 +469,59 @@ describe("a message in the thread of an open task", () => {
     });
     expect(words(agents.calls[1])).toContain(reply.text);
     expect(await taskOf(reply, "alpha")).toBeNull();
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "messageJoined 1.2"]);
+  });
+
+  it("is told nothing of a confirmation that fails, and has joined all the same", async () => {
+    adapter.failing.add("messageJoined");
+    await using flows = await watchWorkflows();
+    await flows.messages.modifyAll((m) =>
+      m.disableRetryDelays([{ name: "confirm-join" }])
+    );
+    await receiveTurn(opening);
+    await flows.messagesDone(1);
+
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    expect(agents.calls[1].message.taskId).toBe("task-alpha");
+    expect(noticesOf(adapter)).toEqual([]);
+  });
+
+  it("is not confirmed when one of its agents could not be given it", async () => {
+    await registerWoken(["beta"]);
+    await using flows = await watchWorkflows();
+    await flows.messages.modifyAll(async (m) => {
+      await m.disableRetryDelays([{ name: "join:beta" }]);
+      await m.mockStepError(
+        { name: "join:beta" },
+        new Error("connection refused")
+      );
+    });
+    await receiveTurn(opening);
+    await flows.messagesDone(1);
+
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    // Alpha has it, and beta's failure is what the conversation is told.
+    expect(
+      agents.calls.filter(({ message }) => message.taskId === "task-alpha")
+    ).toHaveLength(1);
+    expect(noticesOf(adapter)).toEqual([expect.stringContaining("*beta*")]);
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
+  });
+
+  it("needs no confirmation from an adapter that has none", async () => {
+    delete adapter.messageJoined;
+    await using flows = await watchWorkflows();
+    await receiveTurn(opening);
+    await flows.messagesDone(1);
+
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    expect(agents.calls[1].message.taskId).toBe("task-alpha");
     expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
   });
 
@@ -494,7 +547,7 @@ describe("a message in the thread of an open task", () => {
       .spyOn(env.MESSAGE_WORKFLOW, "create")
       .mockResolvedValue({} as WorkflowInstance);
     const lookup = vi
-      .spyOn(agentTasks, "hasAgentWithoutOpenTask")
+      .spyOn(agentTasks, "startsAnyTask")
       .mockRejectedValue(new Error("registry unavailable"));
 
     await receiveTurn(reply);
@@ -662,5 +715,55 @@ describe("a message in the thread of an open task", () => {
 
     expect(agents.calls[1].message.taskId).toBe("task-alpha");
     expect(await taskOf(reply, "alpha")).toBeNull();
+  });
+});
+
+describe("a message at the top level while its agent works there", () => {
+  const first = turnOf("1.1");
+  const second = turnOf("1.2");
+
+  it("joins that task when both are in one session", async () => {
+    await updateAgent("alpha", { contextScope: "channel" });
+    await using flows = await watchWorkflows();
+    await receiveTurn(first);
+    await flows.messagesDone(1);
+
+    await receiveTurn(second);
+    await flows.messagesDone(2);
+
+    const task = await taskOf(first, "alpha");
+    expect(agents.calls[1]).toMatchObject({
+      message: { taskId: "task-alpha", contextId: task?.contextId },
+      push: { token: task?.token }
+    });
+    expect(await taskOf(second, "alpha")).toBeNull();
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "messageJoined 1.2"]);
+  });
+
+  it("starts its own when each thread is a session", async () => {
+    await updateAgent("alpha", { contextScope: "thread" });
+    await using flows = await watchWorkflows();
+    await receiveTurn(first);
+    await flows.messagesDone(1);
+
+    await receiveTurn(second);
+    await flows.messagesDone(2);
+
+    expect((await taskOf(second, "alpha"))?.status).toBe("pending");
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workStarted 1.2"]);
+  });
+
+  it("starts its own when that task waits on a person", async () => {
+    await updateAgent("alpha", { contextScope: "channel" });
+    await using flows = await watchWorkflows();
+    await receiveTurn(first);
+    await flows.messagesDone(1);
+    await suspendForInput((await taskOf(first, "alpha"))!.token);
+
+    await receiveTurn(second);
+    await flows.messagesDone(2);
+
+    expect((await taskOf(second, "alpha"))?.status).toBe("pending");
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1", "workStarted 1.2"]);
   });
 });

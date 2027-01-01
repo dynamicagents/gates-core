@@ -19,6 +19,7 @@ import {
   markAgentTaskCanceled,
   suspendForInput,
   isTerminalTaskStatus,
+  startsAnyTask,
   sweepStaleAgentTasks,
   type CreateAgentTaskInput
 } from "./agent-tasks.js";
@@ -571,6 +572,69 @@ describe("agent-tasks model", () => {
       expect(await findOrCreateAgentTask(first, now)).toMatchObject({
         token: "first",
         status: "completed"
+      });
+    });
+
+    describe("at a channel's top level", () => {
+      // Each is a thread of its own there, in the session `input` names.
+      const working = input("working", { messageId: "9.1", threadKey: "9.1" });
+      const next = input("next", { messageId: "9.2", threadKey: "9.2" });
+      const given = async (message: CreateAgentTaskInput) =>
+        (await findOrCreateAgentTask(message, Date.now()))?.token;
+
+      beforeEach(() => createAgentTask(working, Date.now()));
+
+      it("is the one its agent is working on in the same session", async () => {
+        expect(await startsAnyTask([next])).toBe(false);
+        expect(await given(next)).toBe("working");
+        expect(await getAgentTaskByToken("next")).toBeNull();
+      });
+
+      it.each([
+        ["another session", { contextId: "agent=remote%3Aremoteagent" }],
+        ["another place to reply", { replyThreadId: "9.0" }],
+        ["another channel", { channelId: "C2" }]
+      ])("is a new one in %s", async (_, over) => {
+        const elsewhere = { ...next, ...over };
+        expect(await startsAnyTask([elsewhere])).toBe(true);
+        expect(await given(elsewhere)).toBe("next");
+      });
+
+      it("is a new one when that task only waits on a person", async () => {
+        await suspendForInput("working");
+
+        expect(await startsAnyTask([next])).toBe(true);
+        expect(await given(next)).toBe("next");
+      });
+
+      it("is the thread's own task before another in the session", async () => {
+        const inThread = input("in-thread", {
+          messageId: "8.1",
+          threadKey: "8.0"
+        });
+        await createAgentTask(inThread, Date.now());
+        await suspendForInput("in-thread");
+
+        expect(
+          await given(input("reply", { messageId: "8.2", threadKey: "8.0" }))
+        ).toBe("in-thread");
+      });
+
+      it("is looked for by index, however many tasks are kept", async () => {
+        const plan = await registrySql(
+          `EXPLAIN QUERY PLAN SELECT * FROM da_agent_tasks
+           WHERE agent_name = 'remoteagent' AND channel_id = 'C1'
+             AND context_id = 'ctx' AND reply_thread_id IS NULL
+             AND status = 'pending'
+           ORDER BY created_at DESC LIMIT 1`
+        );
+        expect(JSON.stringify(plan)).toContain("da_agent_tasks_session");
+      });
+
+      it("starts one if any agent the message wakes has none", async () => {
+        expect(
+          await startsAnyTask([next, { ...next, agentName: "otheragent" }])
+        ).toBe(true);
       });
     });
 

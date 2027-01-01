@@ -105,10 +105,12 @@ export const noticesOf = (adapter: TestAdapter): string[] =>
     .filter(({ method }) => method === "notify")
     .map(({ args }) => args[1] as string);
 
+const SHOWN = ["workStarted", "workEnded", "messageJoined"];
+
 /** What was shown on messages, oldest first: `workStarted 1.1`. */
 export const shownOn = (adapter: TestAdapter): string[] =>
   adapter.calls
-    .filter(({ method }) => method === "workStarted" || method === "workEnded")
+    .filter(({ method }) => SHOWN.includes(method))
     .map(
       ({ method, args }) =>
         `${method} ${(args[0] as { messageId: string }).messageId}`

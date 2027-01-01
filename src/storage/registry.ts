@@ -6,7 +6,8 @@ import { installedGate } from "../worker/install.js";
 import {
   AgentTasks,
   type AgentTaskRow,
-  type CreateAgentTaskInput
+  type CreateAgentTaskInput,
+  type TaskPlace
 } from "./agent-tasks.js";
 import {
   Agents,
@@ -224,13 +225,7 @@ export class GateRegistry extends DurableObject<GateEnv> {
     const recorded = this.#tasks.byToken(task.token);
     if (recorded) return recorded;
     if (this.#stops.hasSince(task, receivedAt)) return null;
-    return (
-      this.#tasks.openInThread(
-        task.agentName,
-        task.channelId,
-        task.threadKey
-      ) ?? this.createAgentTask(task, receivedAt)
-    );
+    return this.#tasks.toJoin(task) ?? this.createAgentTask(task, receivedAt);
   }
 
   getPendingAgentTasksByMessage(
@@ -248,6 +243,11 @@ export class GateRegistry extends DurableObject<GateEnv> {
     return this.#tasks.openInThread(agentName, channelId, threadKey);
   }
 
+  startsAnyTask(places: readonly TaskPlace[]): boolean {
+    return places.some((place) => !this.#tasks.toJoin(place));
+  }
+
+  /** Called by 0.1 alone, which a deploy overlaps with. */
   hasAgentWithoutOpenTask(
     agentNames: readonly string[],
     channelId: string,
