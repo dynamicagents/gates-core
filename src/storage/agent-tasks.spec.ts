@@ -620,6 +620,17 @@ describe("agent-tasks model", () => {
         ).toBe("in-thread");
       });
 
+      it("is looked for by index, however many tasks are kept", async () => {
+        const plan = await registrySql(
+          `EXPLAIN QUERY PLAN SELECT * FROM da_agent_tasks
+           WHERE agent_name = 'remoteagent' AND channel_id = 'C1'
+             AND context_id = 'ctx' AND reply_thread_id IS NULL
+             AND status = 'pending'
+           ORDER BY created_at DESC LIMIT 1`
+        );
+        expect(JSON.stringify(plan)).toContain("da_agent_tasks_session");
+      });
+
       it("starts one if any agent the message wakes has none", async () => {
         expect(
           await startsAnyTask([next, { ...next, agentName: "otheragent" }])

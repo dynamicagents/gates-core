@@ -178,16 +178,16 @@ async function sendTask(
  * it joins the conversation the task is having, and gets no row and no deadline
  * of its own. Only an agent with no such task, or one that refuses the join,
  * starts a task here. `route` records those with none all at once, so a fast
- * answer never finds a sibling missing. A message that only joined shows no work,
- * so it is confirmed instead.
+ * answer never finds a sibling missing. A message every agent took onto an open
+ * task shows no work, so it is confirmed instead.
  *
  * Every agent accepts the turn and answers later, through the push callback, so
  * nothing here waits on a model.
  *
  * Steps: `route` → per joining agent `wake` + `join` (+ `repark`), and
  * `record-task` once refused → per starting agent `dispatch` (+ `end-task`) →
- * `settle` → `confirm-join` for a message that only joined, with a `notice`
- * wherever the conversation is told something.
+ * `settle` → `confirm-join` once every agent has joined, with a `notice` wherever
+ * the conversation is told something.
  */
 export class MessageWorkflow extends WorkflowEntrypoint<
   GateEnv,
@@ -222,7 +222,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
     if (stopped) await notice("🛑 Stopped.");
 
     let started = routes.some(({ kind }) => kind === "start");
-    let joined = false;
+    let joined = 0;
     const carried = await Promise.allSettled(
       targets.map(async (target, i) => {
         const { name } = target.agent;
@@ -230,7 +230,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
         if (route.kind === "join") {
           const { task } = route;
           const outcome = await this.#join(step, turn, target, task, notice);
-          joined ||= outcome === "joined";
+          if (outcome === "joined") joined += 1;
           if (outcome !== "refused") return;
           route = await step.do(`record-task:${name}`, async () => {
             const own = startOf(
@@ -253,7 +253,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
     if (shown || started) {
       await step.do("settle", () => settleMessage(turn.ref));
     }
-    if (joined && !started) await this.#confirmJoin(step, turn);
+    if (joined === targets.length) await this.#confirmJoin(step, turn);
     // Each agent has had its turn by now, whatever became of the others.
     for (const each of carried) {
       if (each.status === "rejected") throw each.reason;
@@ -261,7 +261,7 @@ export class MessageWorkflow extends WorkflowEntrypoint<
   }
 
   /**
-   * Confirm a message that went onto open tasks alone. Best-effort, as showing
+   * Confirm a message every agent took onto an open task. Best-effort, as showing
    * work is: the agents have it either way, so what is left of a failure once the
    * step's retries run out is logged.
    */

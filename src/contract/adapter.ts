@@ -132,8 +132,8 @@ export interface GateAdapter<Env extends GateEnv = GateEnv> {
    */
   workEnded(message: MessageRef): Promise<void>;
   /**
-   * Confirm a message that started no task, because the agents it woke took it
-   * onto tasks they have open. They have it, which is not to say a model has read
+   * Confirm a message that started no task, because every agent it woke took it
+   * onto one it has open. They have it, which is not to say a model has read
    * it. What shows the work, and stops it, stays on the messages that started
    * those tasks.
    *

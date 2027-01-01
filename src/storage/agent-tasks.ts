@@ -167,6 +167,12 @@ const STEPS: readonly TableStep[] = [
       lease_until INTEGER,
       PRIMARY KEY (token, message_id)
     ) WITHOUT ROWID`;
+  },
+  (sql) => {
+    // Join lookup: the task an agent is at work on in a session.
+    sql`CREATE INDEX da_agent_tasks_session
+      ON da_agent_tasks (agent_name, channel_id, context_id)
+      WHERE status = 'pending'`;
   }
 ];
 

@@ -488,6 +488,30 @@ describe("a message in the thread of an open task", () => {
     expect(noticesOf(adapter)).toEqual([]);
   });
 
+  it("is not confirmed when one of its agents could not be given it", async () => {
+    await registerWoken(["beta"]);
+    await using flows = await watchWorkflows();
+    await flows.messages.modifyAll(async (m) => {
+      await m.disableRetryDelays([{ name: "join:beta" }]);
+      await m.mockStepError(
+        { name: "join:beta" },
+        new Error("connection refused")
+      );
+    });
+    await receiveTurn(opening);
+    await flows.messagesDone(1);
+
+    await receiveTurn(reply);
+    await flows.messagesDone(2);
+
+    // Alpha has it, and beta's failure is what the conversation is told.
+    expect(
+      agents.calls.filter(({ message }) => message.taskId === "task-alpha")
+    ).toHaveLength(1);
+    expect(noticesOf(adapter)).toEqual([expect.stringContaining("*beta*")]);
+    expect(shownOn(adapter)).toEqual(["workStarted 1.1"]);
+  });
+
   it("needs no confirmation from an adapter that has none", async () => {
     delete adapter.messageJoined;
     await using flows = await watchWorkflows();
