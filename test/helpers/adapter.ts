@@ -47,6 +47,7 @@ export type TestAdapterFallible = Extract<
   | "notify"
   | "workStarted"
   | "workEnded"
+  | "messageJoined"
 >;
 
 export interface TestAdapter extends GateAdapter {
@@ -129,6 +130,9 @@ export function testAdapter(options: TestAdapterOptions = {}): TestAdapter {
     },
     async workEnded(message) {
       record("workEnded", [message]);
+    },
+    async messageJoined(message) {
+      record("messageJoined", [message]);
     },
     ...(options.scheduled
       ? {

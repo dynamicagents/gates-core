@@ -24,7 +24,7 @@ import type { GateOptions } from "./options.js";
  * so a skew fails at startup with a sentence naming both versions rather than
  * a structural-type error, or a missing method, at the first message.
  */
-export const ADAPTER_CONTRACT_VERSION = 1;
+export const ADAPTER_CONTRACT_VERSION = 2;
 
 /** Who a reply or a prompt is shown as: the agent, under its registered look. */
 export interface AgentAuthor {
@@ -131,6 +131,17 @@ export interface GateAdapter<Env extends GateEnv = GateEnv> {
    * later, ever more rarely.
    */
   workEnded(message: MessageRef): Promise<void>;
+  /**
+   * Confirm a message that started no task, because the agents it woke took it
+   * onto tasks they have open. They have it, which is not to say a model has read
+   * it. What shows the work, and stops it, stays on the messages that started
+   * those tasks.
+   *
+   * It is a passing sign, and the adapter takes off itself whatever it puts on.
+   * Called in a Workflow step, so it may wait to do so, and a throw or an
+   * eviction runs all of it again. Left out, the message is not confirmed.
+   */
+  messageJoined?(message: MessageRef): Promise<void>;
   /**
    * Serves what the platform calls the gate on, its webhooks, or `null` for a
    * request that is not one. Asked after core's own routes and the built-ins', so

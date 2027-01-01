@@ -6,9 +6,7 @@ import type { GateEnv } from "../contract/env.js";
 import { cancelNotHonoredText } from "../dispatch/cancel.js";
 import {
   BuiltinUnavailableError,
-  buildDispatchId,
   cancelAgentTask,
-  contextIdFor,
   dispatchToAgent,
   joinAgentTask,
   type DispatchPayload,
@@ -30,6 +28,7 @@ import {
   type CreateAgentTaskInput
 } from "../storage/agent-tasks.js";
 import { adapter } from "../worker/install.js";
+import { taskFor } from "./task.js";
 import type { RoutedTurn, MessageWorkflowParams } from "./types.js";
 
 /** Tell the conversation something, once per agent. A failure is only logged. */
@@ -49,34 +48,15 @@ const ACCEPT_POLL_MS = 500;
 type Route =
   /** It starts this task, which is recorded. */
   | { kind: "start"; token: string }
-  /** It goes onto a task the agent has open in the thread. */
+  /** It goes onto a task the agent has open. */
   | { kind: "join"; task: OpenTask }
   /** No agent can be given it, for the reason the conversation is told. */
   | { kind: "refused"; text: string }
   /** Nothing: the message was stopped, or the agent unregistered. */
   | { kind: "none" };
 
-const started = (row: AgentTaskRow | null): Route =>
+const startOf = (row: AgentTaskRow | null): Route =>
   row ? { kind: "start", token: row.token } : { kind: "none" };
-
-/**
- * The task a message would start with an agent. Its row fixes what the dispatch
- * and every later join will send.
- */
-async function taskFor(
-  turn: RoutedTurn,
-  { agent }: ResolvedTarget
-): Promise<CreateAgentTaskInput> {
-  return {
-    token: await buildDispatchId(turn.eventId, agent),
-    taskId: null,
-    agentName: agent.name,
-    ...turn.ref,
-    eventId: turn.eventId,
-    startedBy: turn.startedBy,
-    contextId: await contextIdFor(agent, agent.contextScope, turn.ref)
-  };
-}
 
 /**
  * Find the task a message is for, or record the one it starts, which sets the
@@ -109,13 +89,13 @@ async function routeTo(
   const deadline = Date.now() + ACCEPT_WAIT_MS;
   for (;;) {
     const row = await findOrCreateAgentTask(task, receivedAt);
-    if (!row || row.token === task.token) return started(row);
+    if (!row || row.token === task.token) return startOf(row);
     if (row.taskId) {
       const { token, taskId, contextId } = row;
       return { kind: "join", task: { token, taskId, contextId } };
     }
     if (Date.now() >= deadline) {
-      return started(await createAgentTask(task, receivedAt));
+      return startOf(await createAgentTask(task, receivedAt));
     }
     await scheduler.wait(ACCEPT_POLL_MS);
   }
@@ -193,18 +173,21 @@ async function sendTask(
 /**
  * One message, sent to every agent it wakes. One instance per event.
  *
- * An agent that already has a task open in the message's thread is sent the
- * message onto that task: it joins the conversation the task is having, and gets
- * no row and no deadline of its own. Only an agent with none, or one that refuses
- * the join, starts a task here. `route` records those with none all at once, so
- * a fast answer never finds a sibling missing.
+ * An agent that already has a task open in the message's thread, or is at work on
+ * one in the session the message would go to, is sent the message onto that task:
+ * it joins the conversation the task is having, and gets no row and no deadline
+ * of its own. Only an agent with no such task, or one that refuses the join,
+ * starts a task here. `route` records those with none all at once, so a fast
+ * answer never finds a sibling missing. A message that only joined shows no work,
+ * so it is confirmed instead.
  *
  * Every agent accepts the turn and answers later, through the push callback, so
  * nothing here waits on a model.
  *
  * Steps: `route` → per joining agent `wake` + `join` (+ `repark`), and
  * `record-task` once refused → per starting agent `dispatch` (+ `end-task`) →
- * `settle`, with a `notice` wherever the conversation is told something.
+ * `settle` → `confirm-join` for a message that only joined, with a `notice`
+ * wherever the conversation is told something.
  */
 export class MessageWorkflow extends WorkflowEntrypoint<
   GateEnv,
@@ -238,7 +221,8 @@ export class MessageWorkflow extends WorkflowEntrypoint<
     });
     if (stopped) await notice("🛑 Stopped.");
 
-    let showing = shown || routes.some(({ kind }) => kind === "start");
+    let started = routes.some(({ kind }) => kind === "start");
+    let joined = false;
     const carried = await Promise.allSettled(
       targets.map(async (target, i) => {
         const { name } = target.agent;
@@ -246,15 +230,16 @@ export class MessageWorkflow extends WorkflowEntrypoint<
         if (route.kind === "join") {
           const { task } = route;
           const outcome = await this.#join(step, turn, target, task, notice);
+          joined ||= outcome === "joined";
           if (outcome !== "refused") return;
           route = await step.do(`record-task:${name}`, async () => {
-            const own = started(
+            const own = startOf(
               await createAgentTask(await taskFor(turn, target), receivedAt)
             );
             if (own.kind === "start") await showWorking(turn.ref);
             return own;
           });
-          showing ||= route.kind === "start";
+          started ||= route.kind === "start";
         }
         const text =
           route.kind === "refused"
@@ -265,10 +250,33 @@ export class MessageWorkflow extends WorkflowEntrypoint<
         if (text) await notice(text, name);
       })
     );
-    if (showing) await step.do("settle", () => settleMessage(turn.ref));
+    if (shown || started) {
+      await step.do("settle", () => settleMessage(turn.ref));
+    }
+    if (joined && !started) await this.#confirmJoin(step, turn);
     // Each agent has had its turn by now, whatever became of the others.
     for (const each of carried) {
       if (each.status === "rejected") throw each.reason;
+    }
+  }
+
+  /**
+   * Confirm a message that went onto open tasks alone. Best-effort, as showing
+   * work is: the agents have it either way, so what is left of a failure once the
+   * step's retries run out is logged.
+   */
+  async #confirmJoin(step: WorkflowStep, { ref }: RoutedTurn): Promise<void> {
+    const { channelId, messageId } = ref;
+    try {
+      await step.do("confirm-join", async () => {
+        await adapter().messageJoined?.({ channelId, messageId });
+      });
+    } catch (err) {
+      console.error("[message] could not confirm a joined message", {
+        channelId,
+        messageId,
+        err: err instanceof Error ? err.message : String(err)
+      });
     }
   }
 

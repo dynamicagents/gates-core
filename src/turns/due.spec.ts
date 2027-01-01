@@ -408,6 +408,8 @@ describe("the alarm", () => {
 
   it("is set for what is due first, and never put off by more work", async () => {
     await registerWoken(["alpha"], 600);
+    // Every message its own session, so each starts a task.
+    await updateAgent("alpha", { contextScope: "thread" });
     await using flows = await watchWorkflows();
     await receiveTurn(turn);
     await flows.messagesDone(1);
@@ -423,6 +425,8 @@ describe("the alarm", () => {
 
   it("rings once a day at least, however busy or idle the gate", async () => {
     await registerWoken(["alpha"], 48 * HOUR);
+    // Every message its own session, so each starts a task.
+    await updateAgent("alpha", { contextScope: "thread" });
     await using flows = await watchWorkflows();
     await receiveTurn(turn);
     await flows.messagesDone(1);

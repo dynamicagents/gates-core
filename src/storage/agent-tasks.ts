@@ -48,8 +48,8 @@ export interface AgentTaskRow {
   replyThreadId: string | null;
   /**
    * The thread the task belongs to, as the adapter keyed it
-   * (`ConversationRef.threadKey`): what a later message is matched against to
-   * join this task instead of starting one beside it. Stored, not rebuilt from
+   * (`ConversationRef.threadKey`): what a later message is matched against first
+   * to join this task instead of starting one beside it. Stored, not rebuilt from
    * the two fields above, because only the adapter knows how it keys a thread:
    * the reply thread, or else the message, is one adapter's answer, not every
    * adapter's.
@@ -218,6 +218,12 @@ export type CreateAgentTaskInput = Omit<
   | "completedAt"
 >;
 
+/** Where a message would have its task: what decides which open one it joins. */
+export type TaskPlace = Pick<
+  CreateAgentTaskInput,
+  "agentName" | "channelId" | "threadKey" | "replyThreadId" | "contextId"
+>;
+
 /** A row as `SELECT *` reads it, with the columns only this table's statements use. */
 type StoredAgentTask = AgentTaskRow & {
   errorDueAt: number | null;
@@ -284,6 +290,38 @@ export class AgentTasks {
       ORDER BY created_at DESC
       LIMIT 1`;
     return row ? toAgentTaskRow(row) : null;
+  }
+
+  /**
+   * The task an agent is at work on in the session a message would go to, with
+   * its replies going where the message's would.
+   *
+   * Working, so not one parked on a person: its session is idle, and a message
+   * that is no reply to it is new work.
+   */
+  #workingInSession({
+    agentName,
+    channelId,
+    replyThreadId,
+    contextId
+  }: TaskPlace): AgentTaskRow | null {
+    const [row] = this.#sql<StoredAgentTask>`
+      SELECT * FROM da_agent_tasks
+      WHERE agent_name = ${agentName} AND channel_id = ${channelId}
+        AND context_id = ${contextId}
+        AND reply_thread_id IS ${replyThreadId}
+        AND status = 'pending'
+      ORDER BY created_at DESC
+      LIMIT 1`;
+    return row ? toAgentTaskRow(row) : null;
+  }
+
+  /** The open task a message joins, or null for one that starts its own. */
+  toJoin(place: TaskPlace): AgentTaskRow | null {
+    return (
+      this.openInThread(place.agentName, place.channelId, place.threadKey) ??
+      this.#workingInSession(place)
+    );
   }
 
   byToken(token: string): AgentTaskRow | null {
@@ -510,10 +548,15 @@ export async function createAgentTask(
 }
 
 /**
- * The task a message is for: the one its agent already has open in the thread,
- * or else a new one, as {@link createAgentTask}. The row's token says which. In
- * one call, so of two messages that arrive together one starts the task and the
- * other finds it.
+ * The task a message is for, which the row's token names: one its agent already
+ * has, or else a new one, as {@link createAgentTask}. In one call, so of two
+ * messages that arrive together one starts the task and the other finds it.
+ *
+ * One its agent already has is, first, the task open in the message's thread.
+ * Failing that, it is the one the agent is at work on in the session the message
+ * would go to (the same `contextId`), if it replies where the message's own
+ * would. An agent runs what a busy session is sent as one, so a second task
+ * would answer the same again, and show a second thing to stop.
  */
 export async function findOrCreateAgentTask(
   input: CreateAgentTaskInput,
@@ -557,7 +600,7 @@ export async function getPendingAgentTasksByMessage(
 
 /**
  * The task an agent still has open in a thread, if any: what a later message in
- * that thread joins instead of starting a task beside it.
+ * that thread joins instead of starting a task beside it, parked or working.
  *
  * A thread is keyed as dispatch keys an A2A context, by the adapter's
  * `threadKey`, which each task stores. So a task a top-level message started,
@@ -573,13 +616,14 @@ export async function getOpenAgentTaskInThread(
   return registry().getOpenAgentTaskInThread(agentName, channelId, threadKey);
 }
 
-/** Whether any of the woken agents would need to start a task in the thread. */
-export async function hasAgentWithoutOpenTask(
-  agentNames: readonly string[],
-  channelId: string,
-  threadKey: string
+/**
+ * Whether a message starts a task in any of these places, one for each agent it
+ * wakes, rather than joining one in all of them ({@link findOrCreateAgentTask}).
+ */
+export async function startsAnyTask(
+  places: readonly TaskPlace[]
 ): Promise<boolean> {
-  return registry().hasAgentWithoutOpenTask(agentNames, channelId, threadKey);
+  return registry().startsAnyTask(places);
 }
 
 /** Look up a pending/known task by its validation token (the callback's correlation key). */
